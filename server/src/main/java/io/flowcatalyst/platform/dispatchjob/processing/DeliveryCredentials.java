@@ -23,6 +23,9 @@ import java.util.function.Function;
 ///
 /// 1. `subscription.serviceAccountId` — an explicit override;
 /// 2. `subscription.connectionId → connection.serviceAccountId` — the normal case;
+/// 2b. no subscription, but the job names its own `connectionId` (an SDK-created
+///    job): `connection.serviceAccountId` — named, so final: a connection that no
+///    longer exists is declined with a reason, never replaced by the application's account;
 /// 3. the application's oldest active service account, via
 ///    `subscription.applicationCode` or the direct job's code first segment
 ///    (the pre-ruling rule, kept as the fallback for a job with no connection
@@ -180,6 +183,7 @@ public interface DeliveryCredentials {
                 OutboundCredentials creds = resolved.get();
                 yield Resolved.signed(creds.token(), creds.signingSecret(), creds.signedBy());
             }
+            case Signer.Declined(var reason) -> Resolved.bare(reason);
             case Signer.Nobody ignored -> Resolved.bare("no subscription, connection or application names a service account");
         };
     }
@@ -202,6 +206,11 @@ public interface DeliveryCredentials {
         /// the subscription's `applicationCode`, else the job code's first
         /// segment.
         record OfApplication(String applicationCode) implements Signer {
+        }
+
+        /// Step 2b named a connection that cannot sign — it does not exist. Final: no other
+        /// account signs in its place. `reason` is what the operator is told.
+        record Declined(String reason) implements Signer {
         }
 
         /// Step 4: nothing names an account.
@@ -227,6 +236,16 @@ public interface DeliveryCredentials {
                     return new Signer.Named(connectionAccountId, "connection " + connection.code());
                 }
             }
+        }
+
+        // 2b. A job with no subscription that names its own connection (an SDK-created job's
+        // connectionId): the connection's account signs, and a missing connection is final.
+        if (subscription == null && blankToNull(job.connectionId()) != null) {
+            Connection connection = connections.findById(job.connectionId()).orElse(null);
+            if (connection == null) {
+                return new Signer.Declined("connection " + job.connectionId() + " does not exist");
+            }
+            return new Signer.Named(connection.serviceAccountId(), "connection " + connection.code());
         }
 
         // 3. The application's oldest active account — unchanged (spec §2 step 3).

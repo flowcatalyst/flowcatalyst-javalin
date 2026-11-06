@@ -267,6 +267,58 @@ class DeliveryCredentialsTest {
         assertThat(resolved.signedBy()).isEqualTo("dc-t2-sub-sa-" + RUN);
     }
 
+    // ── T2b: a job with no subscription that names its own connection ──────
+
+    /// Step 2b (SDK `connectionId`, Go `delivery_creds.go`): the job's connection's account signs;
+    /// the same job without a `connectionId` falls to the application's account.
+    /// Mutant: drop step 2b — the connection's account is never consulted.
+    @Test
+    void t2b_aJobsOwnConnectionSignsWhenItHasNoSubscription() {
+        String appCode = "dc-t2b-app-" + RUN;
+        String appId = persistApplication(appCode);
+        String appSecret = "t2b-app-secret-" + RUN;
+        serviceAccount(appId, "t2b-app-token-" + RUN, appSecret, true, Instant.now());
+        String connSecret = "t2b-conn-secret-" + RUN;
+        String connSaId = serviceAccountWithCode(appId, "dc-t2b-conn-sa-" + RUN, "t2b-conn-token-" + RUN, connSecret, true);
+        String connId = persistConnection("dc-t2b-conn-" + RUN, connSaId);
+
+        DeliveryCredentials.Resolved withConnection = resolver().resolve(job(null, appCode + ":x:y").withConnectionId(connId));
+        assertThat(withConnection.signingSecret()).as("the job's connection's account signs").isEqualTo(connSecret);
+        assertThat(withConnection.signedBy()).isEqualTo("dc-t2b-conn-sa-" + RUN);
+
+        DeliveryCredentials.Resolved without = resolver().resolve(job(null, appCode + ":x:y"));
+        assertThat(without.signingSecret()).as("no connectionId: the application's account").isEqualTo(appSecret);
+    }
+
+    /// A job that has a subscription is signed through it; its own `connectionId` is not consulted (the
+    /// ingest route refuses a `connectionId` that is not the subscription's, so this is the delivery-time half).
+    @Test
+    void t2b_aSubscriptionWinsOverTheJobsOwnConnectionId() {
+        String appId = persistApplication("dc-t2bs-app-" + RUN);
+        String subSecret = "t2bs-sub-secret-" + RUN;
+        String subSaId = serviceAccountWithCode(appId, "dc-t2bs-sub-sa-" + RUN, "t2bs-sub-token", subSecret, true);
+        String otherSaId = serviceAccountWithCode(appId, "dc-t2bs-other-sa-" + RUN, "t2bs-other-token", "t2bs-other-secret", true);
+        String otherConnId = persistConnection("dc-t2bs-other-" + RUN, otherSaId);
+        String subId = persistSubscription("dc-t2bs-sub-" + RUN, subSaId, null);
+
+        DeliveryCredentials.Resolved resolved = resolver().resolve(job(subId, "dc-t2bs-app-" + RUN + ":x:y").withConnectionId(otherConnId));
+
+        assertThat(resolved.signingSecret()).isEqualTo(subSecret);
+    }
+
+    /// A named connection that no longer exists is final: declined with a reason, never replaced by the application's account.
+    @Test
+    void t2b_aJobConnectionThatNoLongerExistsIsDeclinedNotReplaced() {
+        String appCode = "dc-t2bm-app-" + RUN;
+        String appId = persistApplication(appCode);
+        serviceAccount(appId, "t2bm-app-token-" + RUN, "t2bm-app-secret-" + RUN, true, Instant.now());
+
+        DeliveryCredentials.Resolved resolved = resolver().resolve(job(null, appCode + ":x:y").withConnectionId("con_doesnotexist0"));
+
+        assertThat(resolved.isBare()).as("declined, never signed by the application").isTrue();
+        assertThat(resolved.reason()).isEqualTo("connection con_doesnotexist0 does not exist");
+    }
+
     // ── T3: a named account that cannot sign is declined, never replaced ───
 
     /// Mutant (×3): fall through to the application instead of declining —

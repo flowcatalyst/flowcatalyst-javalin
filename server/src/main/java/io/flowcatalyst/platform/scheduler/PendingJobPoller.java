@@ -31,7 +31,7 @@ import java.util.function.BooleanSupplier;
 ///     blocking; `wanted` = permits held;
 ///  3. increment the claim generation, THEN snapshot the in-flight set, THEN
 ///     claim `LIMIT wanted` — one plain SELECT on `msg_dispatch_jobs`, no
-///     transaction, no lock, no write — excluding paused subscriptions, the
+///     transaction, no lock, no write — excluding paused subscriptions and connections, the
 ///     groups found held in the last 5 seconds and this process's in-flight ids;
 ///  4. apply the `BLOCK_ON_ERROR` hold-back and the doomed check; the rows they
 ///     withhold are simply not submitted (still `PENDING`, claimed again);
@@ -153,7 +153,7 @@ public final class PendingJobPoller implements AutoCloseable {
             DispatchLanes.Snapshot inFlight = lanes.inFlightSnapshot();
             inFlightCount = inFlight.ids().size();
             Set<String> paused = pausedCache.pausedSubscriptionIds();
-            claimed = claim(wanted, paused, inFlight);
+            claimed = claim(wanted, paused, pausedCache.pausedConnectionIds(), inFlight);
         } catch (RuntimeException e) {
             metrics.pollErrors.increment();
             lanes.releasePermits(wanted);
@@ -192,9 +192,9 @@ public final class PendingJobPoller implements AutoCloseable {
                            int doomedSkipped) {
     }
 
-    private Claimed claim(int wanted, Set<String> paused, DispatchLanes.Snapshot inFlight) {
+    private Claimed claim(int wanted, Set<String> paused, Set<String> pausedConnections, DispatchLanes.Snapshot inFlight) {
         List<DispatchJobRepository.ClaimRow> claims =
-                repository.claimPending(wanted, paused, heldGroups.current(), inFlight.ids());
+                repository.claimPending(wanted, paused, pausedConnections, heldGroups.current(), inFlight.ids());
         heldGroupCount = heldGroups.size();
         if (claims.isEmpty()) {
             return new Claimed(0, List.of(), 0, 0);

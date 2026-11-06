@@ -38,6 +38,7 @@ import io.flowcatalyst.db.generated.tables.IamUserMfaRecoveryCodes;
 import io.flowcatalyst.db.generated.tables.MailOutbox;
 import io.flowcatalyst.db.generated.tables.MsgConnections;
 import io.flowcatalyst.db.generated.tables.MsgDispatchJobAttempts;
+import io.flowcatalyst.db.generated.tables.MsgDispatchJobKeys;
 import io.flowcatalyst.db.generated.tables.MsgDispatchJobProjectionFeed;
 import io.flowcatalyst.db.generated.tables.MsgDispatchJobs;
 import io.flowcatalyst.db.generated.tables.MsgDispatchJobsRead;
@@ -180,6 +181,7 @@ public class Indexes {
     public static final Index IDX_MSG_CONNECTIONS_STATUS = Internal.createIndex(DSL.name("idx_msg_connections_status"), MsgConnections.MSG_CONNECTIONS, new OrderField[] { MsgConnections.MSG_CONNECTIONS.STATUS }, false);
     public static final Index IDX_MSG_DISPATCH_JOB_ATTEMPTS_JOB = Internal.createIndex(DSL.name("idx_msg_dispatch_job_attempts_job"), MsgDispatchJobAttempts.MSG_DISPATCH_JOB_ATTEMPTS, new OrderField[] { MsgDispatchJobAttempts.MSG_DISPATCH_JOB_ATTEMPTS.DISPATCH_JOB_ID }, false);
     public static final Index IDX_MSG_DISPATCH_JOB_ATTEMPTS_JOB_NUMBER = Internal.createIndex(DSL.name("idx_msg_dispatch_job_attempts_job_number"), MsgDispatchJobAttempts.MSG_DISPATCH_JOB_ATTEMPTS, new OrderField[] { MsgDispatchJobAttempts.MSG_DISPATCH_JOB_ATTEMPTS.DISPATCH_JOB_ID, MsgDispatchJobAttempts.MSG_DISPATCH_JOB_ATTEMPTS.ATTEMPT_NUMBER, MsgDispatchJobAttempts.MSG_DISPATCH_JOB_ATTEMPTS.CREATED_AT }, true);
+    public static final Index IDX_MSG_DISPATCH_JOB_KEYS_CREATED = Internal.createIndex(DSL.name("idx_msg_dispatch_job_keys_created"), MsgDispatchJobKeys.MSG_DISPATCH_JOB_KEYS, new OrderField[] { MsgDispatchJobKeys.MSG_DISPATCH_JOB_KEYS.CREATED_AT }, false);
     public static final Index IDX_MSG_DISPATCH_JOBS_DIRTY = Internal.createIndex(DSL.name("idx_msg_dispatch_jobs_dirty"), MsgDispatchJobs.MSG_DISPATCH_JOBS, new OrderField[] { MsgDispatchJobs.MSG_DISPATCH_JOBS.CREATED_AT }, false);
     public static final Index IDX_MSG_DISPATCH_JOBS_READ_APPLICATION = Internal.createIndex(DSL.name("idx_msg_dispatch_jobs_read_application"), MsgDispatchJobsRead.MSG_DISPATCH_JOBS_READ, new OrderField[] { MsgDispatchJobsRead.MSG_DISPATCH_JOBS_READ.APPLICATION }, false);
     public static final Index IDX_MSG_DISPATCH_JOBS_READ_CLIENT_CREATED = Internal.createIndex(DSL.name("idx_msg_dispatch_jobs_read_client_created"), MsgDispatchJobsRead.MSG_DISPATCH_JOBS_READ, new OrderField[] { MsgDispatchJobsRead.MSG_DISPATCH_JOBS_READ.CLIENT_ID, MsgDispatchJobsRead.MSG_DISPATCH_JOBS_READ.CREATED_AT.desc() }, false);

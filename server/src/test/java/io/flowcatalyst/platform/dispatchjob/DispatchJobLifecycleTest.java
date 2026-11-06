@@ -250,4 +250,42 @@ class DispatchJobLifecycleTest {
         LIFECYCLE.insertBatch(List.of(settled));
         assertThat(rawRow(id).get("status")).isEqualTo("PENDING");
     }
+
+    // ── connection_id and the idempotency keys (V34, V35) ──────────────────
+
+    /// `connection_id` is written by the create statement and read back onto the entity.
+    /// Mutant: leave `connection_id` out of the insert.
+    @Test
+    void creationStoresTheJobsOwnConnection() {
+        DispatchJob template = REPO.findById(seedJob("PENDING", null, 1).id()).orElseThrow();
+        String id = Tsid.generate();
+        DispatchJob j = template;
+        LIFECYCLE.insertBatch(List.of(new DispatchJob(id, j.externalId(), j.kind(), code("conn"), j.source(), j.subject(),
+                j.targetUrl(), j.protocol(), j.payload(), j.payloadContentType(), j.dataOnly(), j.eventId(),
+                j.correlationId(), j.clientId(), j.subscriptionId(), j.serviceAccountId(), j.dispatchPoolId(),
+                j.messageGroup(), j.mode(), j.sequence(), j.timeoutSeconds(), j.schemaId(), j.maxRetries(),
+                j.retryStrategy(), j.status(), j.attemptCount(), j.lastError(), j.metadata(), j.idempotencyKey(),
+                j.descriptor(), j.queue(), "con_" + RUN, Instant.now(), Instant.now(), null, null, null, null, null)));
+
+        assertThat(REPO.findById(id).orElseThrow().connectionId()).isEqualTo("con_" + RUN);
+        assertThat(REPO.findById(template.id()).orElseThrow().connectionId()).as("a job created without one has none").isNull();
+    }
+
+    /// Keys past `cutoff` go, newer ones stay, and a pruned key no longer answers: the next create is a new job.
+    /// Mutant: prune with the wrong comparison (everything, or nothing).
+    @Test
+    void pruneJobKeysDeletesOnlyKeysOlderThanTheCutoff() {
+        Instant now = Instant.now();
+        DB.execute("INSERT INTO msg_dispatch_job_keys (application_code, client_id, idempotency_key, job_id, created_at) VALUES "
+                + "(?, '', 'old', 'job_old', ?::timestamptz), (?, '', 'fresh', 'job_fresh', ?::timestamptz)",
+                "prune" + RUN, now.minus(java.time.Duration.ofDays(8)).toString(),
+                "prune" + RUN, now.minus(java.time.Duration.ofDays(6)).toString());
+
+        int removed = LIFECYCLE.pruneJobKeys(now.minus(DispatchJobLifecycle.JOB_KEYS_RETENTION));
+
+        assertThat(removed).isGreaterThanOrEqualTo(1);
+        var remaining = DB.fetch("SELECT idempotency_key FROM msg_dispatch_job_keys WHERE application_code = ?", "prune" + RUN)
+                .getValues(0, String.class);
+        assertThat(remaining).containsExactly("fresh");
+    }
 }

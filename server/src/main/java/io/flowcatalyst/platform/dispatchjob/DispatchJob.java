@@ -58,6 +58,13 @@ import java.util.Objects;
 ///                            fan-out, R2) and never mutated afterward; wins
 ///                            over the subscription's own priority at publish
 ///                            time when it names a recognised value (R4)
+/// @param connectionId       optional connection the job is delivered through when it
+///                            names one itself (`connectionId` on the SDK create,
+///                            checked by `IngestJobConnections`);
+///                            pausing it holds the job, and with no subscription its
+///                            service account signs the delivery. `null` for every
+///                            other job, whose connection (if any) is its subscription's.
+///                            Not on the job's API representation
 /// @param createdAt          creation time — the partition key
 /// @param updatedAt          last change
 /// @param scheduledFor       earliest (re)dispatch time, `null` = now
@@ -97,6 +104,7 @@ public record DispatchJob(
         String idempotencyKey,
         String descriptor,
         String queue,
+        String connectionId,
         Instant createdAt,
         Instant updatedAt,
         Instant scheduledFor,
@@ -107,6 +115,23 @@ public record DispatchJob(
 
     /// The content type a job reads with when the column is `NULL` (spec §8).
     public static final String DEFAULT_PAYLOAD_CONTENT_TYPE = "application/json";
+
+    /// The shape every caller had before `connectionId` existed: a job with no connection of its own.
+    public DispatchJob(String id, String externalId, DispatchJobKind kind, String code, String source, String subject,
+                       String targetUrl, Protocol protocol, String payload, String payloadContentType,
+                       boolean dataOnly, String eventId, String correlationId, String clientId, String subscriptionId,
+                       String serviceAccountId, String dispatchPoolId, String messageGroup, DispatchMode mode,
+                       int sequence, int timeoutSeconds, String schemaId, int maxRetries, RetryStrategy retryStrategy,
+                       DispatchJobStatus status, int attemptCount, String lastError, List<Metadata> metadata,
+                       String idempotencyKey, String descriptor, String queue, Instant createdAt, Instant updatedAt,
+                       Instant scheduledFor, Instant expiresAt, Instant lastAttemptAt, Instant completedAt,
+                       Long durationMillis) {
+        this(id, externalId, kind, code, source, subject, targetUrl, protocol, payload, payloadContentType, dataOnly,
+                eventId, correlationId, clientId, subscriptionId, serviceAccountId, dispatchPoolId, messageGroup, mode,
+                sequence, timeoutSeconds, schemaId, maxRetries, retryStrategy, status, attemptCount, lastError,
+                metadata, idempotencyKey, descriptor, queue, null, createdAt, updatedAt, scheduledFor, expiresAt,
+                lastAttemptAt, completedAt, durationMillis);
+    }
 
     public DispatchJob {
         Objects.requireNonNull(id, "id");
@@ -133,6 +158,15 @@ public record DispatchJob(
         }
     }
 
+    /// This job delivered through `connection` (`null` clears it) — set once, at ingest, after the connection has been checked.
+    public DispatchJob withConnectionId(String connection) {
+        return new DispatchJob(id, externalId, kind, code, source, subject, targetUrl, protocol, payload,
+                payloadContentType, dataOnly, eventId, correlationId, clientId, subscriptionId, serviceAccountId,
+                dispatchPoolId, messageGroup, mode, sequence, timeoutSeconds, schemaId, maxRetries, retryStrategy,
+                status, attemptCount, lastError, metadata, idempotencyKey, descriptor, queue, connection, createdAt,
+                updatedAt, scheduledFor, expiresAt, lastAttemptAt, completedAt, durationMillis);
+    }
+
     public boolean isTerminal() {
         return status.isTerminal();
     }
@@ -147,7 +181,7 @@ public record DispatchJob(
         return new DispatchJob(id, externalId, kind, code, source, subject, targetUrl, protocol, payload,
                 payloadContentType, dataOnly, eventId, correlationId, clientId, subscriptionId, serviceAccountId,
                 dispatchPoolId, messageGroup, mode, sequence, timeoutSeconds, schemaId, maxRetries, retryStrategy,
-                DispatchJobStatus.PENDING, 0, null, metadata, idempotencyKey, descriptor, queue, createdAt, Instant.now(),
+                DispatchJobStatus.PENDING, 0, null, metadata, idempotencyKey, descriptor, queue, connectionId, createdAt, Instant.now(),
                 null, expiresAt, lastAttemptAt, null, null);
     }
 
@@ -171,7 +205,7 @@ public record DispatchJob(
         return new DispatchJob(id, externalId, kind, code, source, subject, targetUrl, protocol, payload,
                 payloadContentType, dataOnly, eventId, correlationId, clientId, subscriptionId, serviceAccountId,
                 dispatchPoolId, messageGroup, mode, sequence, timeoutSeconds, schemaId, maxRetries, retryStrategy,
-                newStatus, attemptCount, lastError, metadata, idempotencyKey, descriptor, queue, createdAt, now,
+                newStatus, attemptCount, lastError, metadata, idempotencyKey, descriptor, queue, connectionId, createdAt, now,
                 scheduledFor, expiresAt, lastAttemptAt, now, durationMillis);
     }
 }

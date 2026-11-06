@@ -78,6 +78,26 @@ public record Connection(
         return status == ConnectionStatus.PAUSED;
     }
 
+    /// Why this connection may not deliver work of `applicationCode` and `clientId`, or `null` when it may
+    /// (owner ruling 2026-09-21 #5). A connection signs deliveries with its service account, so an id must
+    /// not reach across tenants or applications:
+    ///
+    ///   - its client must be absent (a global connection), or equal `clientId`;
+    ///   - its application must be absent (a shared connection), or equal `applicationCode`.
+    ///
+    /// Used wherever a connection is named by a bare id (a subscription sync's `connectionId`, an
+    /// SDK-created dispatch job's `connectionId`); a lookup by code already searches only the caller's
+    /// own scopes.
+    public String scopeProblem(String applicationCode, String clientId) {
+        if (this.clientId != null && (clientId == null || !this.clientId.equals(clientId))) {
+            return "is scoped to a different client";
+        }
+        if (this.applicationCode != null && !this.applicationCode.equals(applicationCode)) {
+            return "belongs to a different application";
+        }
+        return null;
+    }
+
     // ── Transitions (spec §2) ──────────────────────────────────────────────
 
     /// → `PAUSED`. Idempotent: pausing a paused connection is not an error

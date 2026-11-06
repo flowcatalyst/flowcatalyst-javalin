@@ -104,6 +104,55 @@ class HttpDispatcherTest {
         assertThat(lastBody.get()).isEqualTo("{\"items\":[{\"z\":1,\"a\":2},{\"x\":true}]}");
     }
 
+    /// A `DISPATCH_JOB` row written by an SDK that sent `metadata` as an object (the Laravel SDK before
+    /// 2026-11-05, the TypeScript SDK) would fail the whole batch with a 400: the forwarder turns the
+    /// object into the batch's key-sorted `{key, value}` list and carries every other field as written.
+    /// Mutant: forward the payload verbatim.
+    @Test
+    void aDispatchJobObjectMetadataIsForwardedAsTheBatchesKeyValueList() throws Exception {
+        responseBody.set("{\"results\":[{\"id\":\"a\",\"status\":\"SUCCESS\"},{\"id\":\"b\",\"status\":\"SUCCESS\"},{\"id\":\"c\",\"status\":\"SUCCESS\"}]}");
+        var legacy = item("a", """
+                {"code":"integral:billing:invoice:sync","targetUrl":"https://integral.test/hook","payload":"{}",
+                 "connectionId":"con_0000000000001","idempotencyKey":"order-1","clientCode":"acme","clientId":"clt_0000000000001",
+                 "metadata":{"tenant":"acme","attempt":2,"orderId":"o-1","gone":null},"headers":{"X-A":"b"}}""");
+        var current = item("b", "{\"code\":\"integral:x:y\",\"metadata\":[{\"key\":\"orderId\",\"value\":\"o-2\"}]}");
+        var bare = item("c", "{\"code\":\"integral:x:y\"}");
+
+        dispatcher().send(OutboxItemType.DISPATCH_JOB, List.of(legacy, current, bare));
+
+        var items = io.flowcatalyst.platform.shared.json.Json.MAPPER.readTree(lastBody.get()).get("items");
+        var first = items.get(0);
+        assertThat(first.get("metadata").toString())
+                .isEqualTo("[{\"key\":\"attempt\",\"value\":\"2\"},{\"key\":\"gone\",\"value\":\"\"},"
+                        + "{\"key\":\"orderId\",\"value\":\"o-1\"},{\"key\":\"tenant\",\"value\":\"acme\"}]");
+        assertThat(first.get("connectionId").asString()).isEqualTo("con_0000000000001");
+        assertThat(first.get("idempotencyKey").asString()).isEqualTo("order-1");
+        assertThat(first.get("clientCode").asString()).isEqualTo("acme");
+        assertThat(first.get("clientId").asString()).isEqualTo("clt_0000000000001");
+        assertThat(first.get("code").asString()).isEqualTo("integral:billing:invoice:sync");
+        assertThat(items.get(1).get("metadata").toString()).as("a list is forwarded as is")
+                .isEqualTo("[{\"key\":\"orderId\",\"value\":\"o-2\"}]");
+        assertThat(items.get(2).has("metadata")).isFalse();
+    }
+
+    /// Only `DISPATCH_JOB` rows are touched: an event's payload goes out byte for byte, metadata-shaped
+    /// fields and all.
+    @Test
+    void anEventPayloadWithAnObjectMetadataFieldIsVerbatim() {
+        responseBody.set("{\"results\":[{\"id\":\"e\",\"status\":\"SUCCESS\"}]}");
+
+        dispatcher().send(OutboxItemType.EVENT, List.of(item("e", "{\"type\":\"a:b:c\",\"metadata\":{\"z\":\"1\"}}")));
+
+        assertThat(lastBody.get()).isEqualTo("{\"items\":[{\"type\":\"a:b:c\",\"metadata\":{\"z\":\"1\"}}]}");
+    }
+
+    /// What it cannot read goes out unchanged: the platform's answer for it is the one to record.
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"[1,2]", "{\"metadata\":null}", "{\"metadata\":\"x\"}", "{\"code\":\"a\"}", "{\"metadata\":[]}"})
+    void dispatchJobPayloadsItCannotReadAreLeftAlone(String payload) {
+        assertThat(HttpDispatcher.dispatchJobPayload(payload)).isEqualTo(payload);
+    }
+
     @Test
     void noTokenConfiguredOmitsTheAuthorizationHeader() {
         responseBody.set("{\"results\":[{\"id\":\"e1\",\"status\":\"SUCCESS\"}]}");

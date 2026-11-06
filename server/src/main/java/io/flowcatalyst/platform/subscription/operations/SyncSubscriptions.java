@@ -174,13 +174,10 @@ public final class SyncSubscriptions {
         }
         Connection c = connections.findById(in.connectionId())
                 .orElseThrow(() -> UseCaseException.notFound("CONNECTION_NOT_FOUND", "Connection '" + in.connectionId() + "' not found"));
-        if (c.clientId() != null && (cmd.clientId() == null || !c.clientId().equals(cmd.clientId()))) {
+        String problem = c.scopeProblem(cmd.applicationCode(), cmd.clientId());
+        if (problem != null) {
             throw UseCaseException.validation("CONNECTION_SCOPE_MISMATCH",
-                    "Subscription '" + in.code() + "': connection '" + in.connectionId() + "' is scoped to a different client");
-        }
-        if (c.applicationCode() != null && !c.applicationCode().equals(cmd.applicationCode())) {
-            throw UseCaseException.validation("CONNECTION_SCOPE_MISMATCH",
-                    "Subscription '" + in.code() + "': connection '" + in.connectionId() + "' belongs to a different application");
+                    "Subscription '" + in.code() + "': connection '" + in.connectionId() + "' " + problem);
         }
         return in.connectionId();
     }

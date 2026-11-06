@@ -106,6 +106,23 @@ class SchemaFingerprintTest {
             "COLUMN\tmsg_dispatch_pools\tapplication_id\t12\tcharacter varying\t17\t\tYES\t\tNO",
             "INDEX\tmsg_dispatch_pools\tidx_msg_dispatch_pools_application_id\tCREATE INDEX idx_msg_dispatch_pools_application_id ON public.msg_dispatch_pools USING btree (application_id)\ttrue");
 
+    /// V34 (Go `082_dispatch_job_connection.sql`) adds `msg_dispatch_jobs.connection_id`, and V35 (Go
+    /// `099_dispatch_job_keys.sql`) creates `msg_dispatch_job_keys`, both statement for statement. The
+    /// fixture is the Go schema captured at goose 57, before either, so it lacks both: named and exact,
+    /// and any other change to either table still fails. Drop the list when the fixture is next
+    /// re-captured from a Go database at 099 or later.
+    static final List<String> DISPATCH_JOB_CONNECTION_AND_KEYS_LINES_GO_082_099 = List.of(
+            "COLUMN\tmsg_dispatch_jobs\tconnection_id\t41\tcharacter varying\t17\t\tYES\t\tNO",
+            "COLUMN\tmsg_dispatch_job_keys\tapplication_code\t1\tcharacter varying\t100\t\tNO\t\tNO",
+            "COLUMN\tmsg_dispatch_job_keys\tclient_id\t2\tcharacter varying\t17\t\tNO\t''::character varying\tNO",
+            "COLUMN\tmsg_dispatch_job_keys\tcreated_at\t5\ttimestamp with time zone\t\t\tNO\tnow()\tNO",
+            "COLUMN\tmsg_dispatch_job_keys\tidempotency_key\t3\tcharacter varying\t100\t\tNO\t\tNO",
+            "COLUMN\tmsg_dispatch_job_keys\tjob_id\t4\tcharacter varying\t17\t\tNO\t\tNO",
+            "CONSTRAINT\tmsg_dispatch_job_keys\tmsg_dispatch_job_keys_pkey\tp\tPRIMARY KEY (application_code, client_id, idempotency_key)",
+            "INDEX\tmsg_dispatch_job_keys\tidx_msg_dispatch_job_keys_created\tCREATE INDEX idx_msg_dispatch_job_keys_created ON public.msg_dispatch_job_keys USING btree (created_at)\ttrue",
+            "INDEX\tmsg_dispatch_job_keys\tmsg_dispatch_job_keys_pkey\tCREATE UNIQUE INDEX msg_dispatch_job_keys_pkey ON public.msg_dispatch_job_keys USING btree (application_code, client_id, idempotency_key)\ttrue",
+            "TABLE\tmsg_dispatch_job_keys\tr\t");
+
     static boolean isArchiveTableLine(String fingerprintLine) {
         String[] fields = fingerprintLine.split("\t", -1);
         return fields.length > 1 && ARCHIVE_TABLE_GO_071.equals(fields[1]);
@@ -229,8 +246,19 @@ class SchemaFingerprintTest {
         assertThat(expected.lines().toList()).as("the fixture predates Go 078")
                 .doesNotContainAnyElementsOf(DISPATCH_POOL_OWNER_LINES_GO_078);
 
+        // V34's column and V35's table (Go 082, 099), which the fixture predates: exactly Go's lines.
+        assertThat(javaLines).as("msg_dispatch_jobs.connection_id and msg_dispatch_job_keys as Go 082 and 099 create them, exactly")
+                .containsAll(DISPATCH_JOB_CONNECTION_AND_KEYS_LINES_GO_082_099);
+        assertThat(javaLines.stream().filter(l -> l.split("\t", -1).length > 1 && "msg_dispatch_job_keys".equals(l.split("\t", -1)[1])).toList())
+                .as("msg_dispatch_job_keys has no line beyond Go 099's")
+                .containsExactlyInAnyOrderElementsOf(DISPATCH_JOB_CONNECTION_AND_KEYS_LINES_GO_082_099.stream()
+                        .filter(l -> l.contains("\tmsg_dispatch_job_keys\t")).toList());
+        assertThat(expected.lines().toList()).as("the fixture predates Go 082 and 099")
+                .doesNotContainAnyElementsOf(DISPATCH_JOB_CONNECTION_AND_KEYS_LINES_GO_082_099);
+
         var javaLinesExceptDivergent = javaLines.stream().filter(l -> !isDivergentConstraintLine(l))
                 .filter(l -> !isArchiveTableLine(l))
+                .filter(l -> !DISPATCH_JOB_CONNECTION_AND_KEYS_LINES_GO_082_099.contains(l))
                 .filter(l -> !DISPATCH_POOL_OWNER_LINES_GO_078.contains(l))
                 .filter(l -> !SCHEDULER_INDEXES_V22.contains(l)).toList();
         var expectedLinesExceptDivergent = expected.lines().filter(l -> !isDivergentConstraintLine(l))

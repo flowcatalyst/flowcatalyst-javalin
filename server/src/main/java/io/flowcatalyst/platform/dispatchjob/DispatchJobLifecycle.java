@@ -765,6 +765,166 @@ public final class DispatchJobLifecycle implements ProcessingTransitions {
         });
     }
 
+    // ── Idempotency keys (msg_dispatch_job_keys, V35) ──────────────────────
+
+    /// How long an idempotency key keeps answering the job it made. A caller's
+    /// retry comes within minutes or hours, not weeks.
+    public static final java.time.Duration JOB_KEYS_RETENTION = java.time.Duration.ofDays(7);
+
+    /// Bounds one retention `DELETE`.
+    private static final int KEY_PRUNE_CHUNK = 10_000;
+
+    /// At most this many chunks per [#pruneJobKeys] call, so one pass cannot run unbounded.
+    private static final int KEY_PRUNE_MAX_CHUNKS = 100;
+
+    /// Claims every keyed item's key in one statement, in key order (so two
+    /// batches sharing keys wait on each other rather than deadlock, and the
+    /// earlier of two items of one batch with the same key is the one that
+    /// lands), returning the ids of the jobs whose claim won.
+    private static final String CLAIM_KEYS_SQL = """
+            INSERT INTO msg_dispatch_job_keys (application_code, client_id, idempotency_key, job_id)
+            SELECT t.a, t.c, t.k, t.j
+              FROM unnest(?::text[], ?::text[], ?::text[], ?::text[], ?::int[]) AS t(a, c, k, j, n)
+             ORDER BY t.a, t.c, t.k, t.n
+            ON CONFLICT (application_code, client_id, idempotency_key) DO NOTHING
+            RETURNING job_id""";
+
+    /// The job holding each keyed item's key: the item's position among the keyed items, and the holder.
+    private static final String FIND_KEY_HOLDERS_SQL = """
+            SELECT t.n, k.job_id
+              FROM unnest(?::text[], ?::text[], ?::text[], ?::int[]) AS t(a, c, k, n)
+              JOIN msg_dispatch_job_keys k
+                ON k.application_code = t.a AND k.client_id = t.c AND k.idempotency_key = t.k""";
+
+    /// [#insertNew] honouring each job's `idempotencyKey` (Go `InsertBatchKeyed`): returns, in the
+    /// order of `jobs`, the id each one resolved to — its own when it was created, or the id of the
+    /// job that already holds its key (an earlier request's, or an earlier item's of this batch), in
+    /// which case it was not created.
+    ///
+    /// The key's scope is the job's application (the first segment of its `code`) and its client
+    /// (`''` for none): two tenants of one application using one key never answer each other's jobs.
+    /// Keys and jobs are written in ONE transaction, so if creating the jobs fails no key is kept
+    /// and a retry is never told about a job that was never made. A job that is not created (its key
+    /// is held) takes no part in the supplied-id check: a retry that sends the same `id` and key
+    /// answers the first job rather than `DUPLICATE_ID`.
+    public Result<List<String>, InsertRefusal> insertNewKeyed(List<DispatchJob> jobs, List<String> suppliedIds) {
+        List<String> out = new ArrayList<>(jobs.size());
+        List<Integer> keyed = new ArrayList<>();
+        for (int i = 0; i < jobs.size(); i++) {
+            out.add(jobs.get(i).id());
+            if (jobs.get(i).idempotencyKey() != null) keyed.add(i);
+        }
+        if (keyed.isEmpty()) return insertNew(jobs, suppliedIds).map(n -> out);
+        String[] lockIds = suppliedIds.stream().distinct().sorted().toArray(String[]::new);
+        java.util.Set<String> supplied = java.util.Set.copyOf(suppliedIds);
+        try {
+            DSL.using(dataSource, SQLDialect.POSTGRES).transaction(cfg -> {
+                DSLContext tx = DSL.using(cfg);
+                if (lockIds.length > 0) {
+                    tx.fetch("SELECT pg_advisory_xact_lock(?, k) FROM (SELECT DISTINCT hashtext(x) AS k FROM unnest(?::text[]) AS x) s ORDER BY k",
+                            SUPPLIED_ID_LOCK_CLASS, lockIds);
+                }
+                List<DispatchJob> create = new ArrayList<>(jobs.size());
+                tx.connection(conn -> {
+                    java.util.Set<String> won = claimKeys(conn, jobs, keyed, out);
+                    for (int i = 0; i < jobs.size(); i++) {
+                        if (jobs.get(i).idempotencyKey() == null || won.contains(jobs.get(i).id())) {
+                            create.add(jobs.get(i));
+                        }
+                    }
+                });
+                String[] checkIds = create.stream().map(DispatchJob::id).filter(supplied::contains)
+                        .distinct().sorted().toArray(String[]::new);
+                if (checkIds.length > 0) {
+                    List<String> taken = tx.selectDistinct(T.ID).from(T).where(T.ID.in(checkIds)).orderBy(T.ID).fetch(T.ID);
+                    if (!taken.isEmpty()) throw new IdsTakenException(taken);
+                }
+                if (!create.isEmpty()) tx.connection(conn -> insertJobs(conn, create));
+            });
+        } catch (IdsTakenException e) {
+            return Result.err(new InsertRefusal.IdsTaken(e.ids)); // thrown inside the transaction: the key claims rolled back
+        }
+        return Result.ok(out);
+    }
+
+    /// Thrown inside [#insertNewKeyed]'s transaction so the key claims roll back with the refusal.
+    private static final class IdsTakenException extends RuntimeException {
+        final List<String> ids;
+
+        IdsTakenException(List<String> ids) {
+            super("dispatch job ids already exist", null, false, false);
+            this.ids = ids;
+        }
+    }
+
+    /// Claims the keyed items' keys; rewrites `out[i]` of each to the holder's id, and returns the ids of the jobs that won theirs.
+    private static java.util.Set<String> claimKeys(Connection conn, List<DispatchJob> jobs, List<Integer> keyed,
+                                                    List<String> out) throws SQLException {
+        int n = keyed.size();
+        String[] apps = new String[n];
+        String[] clients = new String[n];
+        String[] keys = new String[n];
+        String[] jobIds = new String[n];
+        Integer[] ords = new Integer[n];
+        for (int p = 0; p < n; p++) {
+            DispatchJob j = jobs.get(keyed.get(p));
+            int colon = j.code().indexOf(':');
+            apps[p] = colon < 0 ? j.code() : j.code().substring(0, colon);
+            clients[p] = j.clientId() == null ? "" : j.clientId();
+            keys[p] = j.idempotencyKey();
+            jobIds[p] = j.id();
+            ords[p] = p;
+        }
+        java.util.Set<String> won = new java.util.HashSet<>();
+        try (PreparedStatement ps = conn.prepareStatement(CLAIM_KEYS_SQL)) {
+            ps.setArray(1, conn.createArrayOf("text", apps));
+            ps.setArray(2, conn.createArrayOf("text", clients));
+            ps.setArray(3, conn.createArrayOf("text", keys));
+            ps.setArray(4, conn.createArrayOf("text", jobIds));
+            ps.setArray(5, conn.createArrayOf("int4", ords));
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) won.add(rs.getString(1));
+            }
+        }
+        int found = 0;
+        try (PreparedStatement ps = conn.prepareStatement(FIND_KEY_HOLDERS_SQL)) {
+            ps.setArray(1, conn.createArrayOf("text", apps));
+            ps.setArray(2, conn.createArrayOf("text", clients));
+            ps.setArray(3, conn.createArrayOf("text", keys));
+            ps.setArray(4, conn.createArrayOf("int4", ords));
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    out.set(keyed.get(rs.getInt(1)), rs.getString(2));
+                    found++;
+                }
+            }
+        }
+        if (found != n) {
+            throw new SQLException("find idempotency keys: " + found + " holders for " + n + " keys");
+        }
+        return won;
+    }
+
+    /// Deletes the idempotency keys created before `cutoff`, a bounded chunk at a time; returns how many went.
+    public int pruneJobKeys(Instant cutoff) {
+        int total = 0;
+        try (Connection conn = dataSource.getConnection();
+             PreparedStatement ps = conn.prepareStatement(
+                     "DELETE FROM msg_dispatch_job_keys WHERE ctid = ANY(ARRAY("
+                             + "SELECT ctid FROM msg_dispatch_job_keys WHERE created_at < ? LIMIT ?))")) {
+            for (int chunk = 0; chunk < KEY_PRUNE_MAX_CHUNKS; chunk++) {
+                ps.setObject(1, utc(cutoff));
+                ps.setInt(2, KEY_PRUNE_CHUNK);
+                int n = ps.executeUpdate();
+                total += n;
+                if (n < KEY_PRUNE_CHUNK) break;
+            }
+        } catch (SQLException e) {
+            throw new DataAccessException("dispatch job key prune failed", e);
+        }
+        return total;
+    }
+
     /// One job fan-out raised for one (event, subscription) match.
     public record FanOutJob(String id, String code, String source, String subject, String eventId,
                             String correlationId, String clientId, String messageGroup, String payload,
@@ -818,11 +978,11 @@ public final class DispatchJobLifecycle implements ProcessingTransitions {
             + "metadata, target_url, protocol, payload, payload_content_type, data_only, service_account_id, client_id, "
             + "subscription_id, mode, dispatch_pool_id, message_group, sequence, timeout_seconds, schema_id, status, "
             + "max_retries, retry_strategy, scheduled_for, expires_at, attempt_count, last_attempt_at, completed_at, "
-            + "duration_millis, last_error, idempotency_key, descriptor, queue, created_at, updated_at";
+            + "duration_millis, last_error, idempotency_key, descriptor, queue, connection_id, created_at, updated_at";
 
-    /// 37 bound values and the `status` literal, in [#JOB_COLUMNS] order.
+    /// 38 bound values and the `status` literal, in [#JOB_COLUMNS] order.
     private static final String JOB_VALUES = "(?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
-            + "'PENDING', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+            + "'PENDING', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
 
     /// The create statement of one job.
     private static final String INSERT_JOB_SQL = "INSERT INTO msg_dispatch_jobs (" + JOB_COLUMNS
@@ -839,7 +999,7 @@ public final class DispatchJobLifecycle implements ProcessingTransitions {
                         j.timeoutSeconds(), j.schemaId(), j.maxRetries(), j.retryStrategy().wire(),
                         utc(j.scheduledFor()), utc(j.expiresAt()), j.attemptCount(), utc(j.lastAttemptAt()),
                         utc(j.completedAt()), j.durationMillis(), j.lastError(), j.idempotencyKey(), j.descriptor(),
-                        j.queue(), utc(j.createdAt()), utc(j.updatedAt())};
+                        j.queue(), j.connectionId(), utc(j.createdAt()), utc(j.updatedAt())};
                 int i = 1;
                 for (Object v : values) ps.setObject(i++, v);
                 ps.addBatch();

@@ -43,6 +43,7 @@ import io.flowcatalyst.db.generated.tables.IamUserMfaRecoveryCodes;
 import io.flowcatalyst.db.generated.tables.MailOutbox;
 import io.flowcatalyst.db.generated.tables.MsgConnections;
 import io.flowcatalyst.db.generated.tables.MsgDispatchJobAttempts;
+import io.flowcatalyst.db.generated.tables.MsgDispatchJobKeys;
 import io.flowcatalyst.db.generated.tables.MsgDispatchJobProjectionFeed;
 import io.flowcatalyst.db.generated.tables.MsgDispatchJobs;
 import io.flowcatalyst.db.generated.tables.MsgDispatchJobsRead;
@@ -125,6 +126,7 @@ import io.flowcatalyst.db.generated.tables.records.IamUserMfaRecoveryCodesRecord
 import io.flowcatalyst.db.generated.tables.records.MailOutboxRecord;
 import io.flowcatalyst.db.generated.tables.records.MsgConnectionsRecord;
 import io.flowcatalyst.db.generated.tables.records.MsgDispatchJobAttemptsRecord;
+import io.flowcatalyst.db.generated.tables.records.MsgDispatchJobKeysRecord;
 import io.flowcatalyst.db.generated.tables.records.MsgDispatchJobProjectionFeedRecord;
 import io.flowcatalyst.db.generated.tables.records.MsgDispatchJobsReadRecord;
 import io.flowcatalyst.db.generated.tables.records.MsgDispatchJobsRecord;
@@ -242,6 +244,7 @@ public class Keys {
     public static final UniqueKey<MailOutboxRecord> MAIL_OUTBOX_PKEY = Internal.createUniqueKey(MailOutbox.MAIL_OUTBOX, DSL.name("mail_outbox_pkey"), new TableField[] { MailOutbox.MAIL_OUTBOX.ID }, true);
     public static final UniqueKey<MsgConnectionsRecord> MSG_CONNECTIONS_PKEY = Internal.createUniqueKey(MsgConnections.MSG_CONNECTIONS, DSL.name("msg_connections_pkey"), new TableField[] { MsgConnections.MSG_CONNECTIONS.ID }, true);
     public static final UniqueKey<MsgDispatchJobAttemptsRecord> MSG_DISPATCH_JOB_ATTEMPTS_PKEY = Internal.createUniqueKey(MsgDispatchJobAttempts.MSG_DISPATCH_JOB_ATTEMPTS, DSL.name("msg_dispatch_job_attempts_pkey"), new TableField[] { MsgDispatchJobAttempts.MSG_DISPATCH_JOB_ATTEMPTS.ID, MsgDispatchJobAttempts.MSG_DISPATCH_JOB_ATTEMPTS.CREATED_AT }, true);
+    public static final UniqueKey<MsgDispatchJobKeysRecord> MSG_DISPATCH_JOB_KEYS_PKEY = Internal.createUniqueKey(MsgDispatchJobKeys.MSG_DISPATCH_JOB_KEYS, DSL.name("msg_dispatch_job_keys_pkey"), new TableField[] { MsgDispatchJobKeys.MSG_DISPATCH_JOB_KEYS.APPLICATION_CODE, MsgDispatchJobKeys.MSG_DISPATCH_JOB_KEYS.CLIENT_ID, MsgDispatchJobKeys.MSG_DISPATCH_JOB_KEYS.IDEMPOTENCY_KEY }, true);
     public static final UniqueKey<MsgDispatchJobProjectionFeedRecord> MSG_DISPATCH_JOB_PROJECTION_FEED_PKEY = Internal.createUniqueKey(MsgDispatchJobProjectionFeed.MSG_DISPATCH_JOB_PROJECTION_FEED, DSL.name("msg_dispatch_job_projection_feed_pkey"), new TableField[] { MsgDispatchJobProjectionFeed.MSG_DISPATCH_JOB_PROJECTION_FEED.ID }, true);
     public static final UniqueKey<MsgDispatchJobsRecord> MSG_DISPATCH_JOBS_PKEY = Internal.createUniqueKey(MsgDispatchJobs.MSG_DISPATCH_JOBS, DSL.name("msg_dispatch_jobs_pkey"), new TableField[] { MsgDispatchJobs.MSG_DISPATCH_JOBS.ID, MsgDispatchJobs.MSG_DISPATCH_JOBS.CREATED_AT }, true);
     public static final UniqueKey<MsgDispatchJobsReadRecord> MSG_DISPATCH_JOBS_READ_PKEY = Internal.createUniqueKey(MsgDispatchJobsRead.MSG_DISPATCH_JOBS_READ, DSL.name("msg_dispatch_jobs_read_pkey"), new TableField[] { MsgDispatchJobsRead.MSG_DISPATCH_JOBS_READ.ID, MsgDispatchJobsRead.MSG_DISPATCH_JOBS_READ.CREATED_AT }, true);

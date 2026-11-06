@@ -3,6 +3,9 @@ package io.flowcatalyst.outbox;
 import io.flowcatalyst.platform.shared.Failures;
 import io.flowcatalyst.platform.shared.json.Json;
 import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.ObjectNode;
 
 import java.io.IOException;
 import java.net.URI;
@@ -92,7 +95,7 @@ public final class HttpDispatcher {
         }
         String body;
         try {
-            body = buildBody(items);
+            body = buildBody(type, items);
         } catch (RuntimeException e) {
             return sameFailureForAll(items.size(), OutboxStatus.BAD_REQUEST, "marshal: " + e.getMessage());
         }
@@ -120,7 +123,9 @@ public final class HttpDispatcher {
     /// which a round trip through a JSON tree would not guarantee (key
     /// order, numeric formatting). Each payload is parsed once, discarded,
     /// purely to validate it is well-formed JSON before it is spliced in.
-    private String buildBody(List<OutboxItem> items) {
+    /// The one exception is a `DISPATCH_JOB` payload whose `metadata` is an
+    /// object ([#dispatchJobPayload]).
+    private String buildBody(OutboxItemType type, List<OutboxItem> items) {
         var sb = new StringBuilder(32 + items.size() * 48);
         sb.append("{\"items\":[");
         for (int i = 0; i < items.size(); i++) {
@@ -134,10 +139,41 @@ public final class HttpDispatcher {
             if (i > 0) {
                 sb.append(',');
             }
-            sb.append(item.payload());
+            sb.append(type == OutboxItemType.DISPATCH_JOB ? dispatchJobPayload(item.payload()) : item.payload());
         }
         sb.append("]}");
         return sb.toString();
+    }
+
+    /// A `DISPATCH_JOB` row's payload in the shape `POST /api/dispatch-jobs/batch` decodes (Go
+    /// `normalizeDispatchJobPayload`). Every field is forwarded as the SDK wrote it (`connectionId`,
+    /// `idempotencyKey`, `clientCode`/`clientId` and the rest are batch item fields already) except
+    /// `metadata`: the batch takes a list of `{key, value}`, and the Laravel SDK before 2026-11-05 (and
+    /// the TypeScript SDK) wrote an object. Such a row would fail its whole batch with a 400 and sit
+    /// terminal `BAD_REQUEST`, so an object is turned into the list here, key-sorted (the order the
+    /// singular route stores a metadata map in); a non-string value is carried as its JSON text.
+    ///
+    /// The row's own `client_id` column is not read: it is the outbox's owner (the SDK's configured
+    /// FlowCatalyst client), not the job's business client, which the SDK writes in the payload as
+    /// `clientCode`/`clientId`.
+    ///
+    /// Anything that does not parse, or has no object `metadata`, is returned verbatim: the platform's
+    /// answer for it is the one to record.
+    static String dispatchJobPayload(String raw) {
+        try {
+            if (!(Json.MAPPER.readTree(raw) instanceof ObjectNode fields) || !(fields.get("metadata") instanceof ObjectNode meta)) {
+                return raw; // not an object, no metadata, or already a list / null / not metadata at all
+            }
+            ArrayNode list = Json.MAPPER.createArrayNode();
+            meta.propertyNames().stream().sorted().forEach(key -> {
+                JsonNode value = meta.get(key);
+                list.addObject().put("key", key).put("value", value.isString() ? value.asString() : value.isNull() ? "" : value.toString());
+            });
+            fields.set("metadata", list);
+            return Json.MAPPER.writeValueAsString(fields);
+        } catch (JacksonException e) {
+            return raw;
+        }
     }
 
     private HttpRequest buildRequest(OutboxItemType type, String body, String token) {

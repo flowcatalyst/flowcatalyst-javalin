@@ -93,6 +93,7 @@ class IngestClientRulesTest {
                     return found;
                 },
                 new ApplicationRepository(DS)::findByCode, subscriptions::findById,
+                new ConnectionRepository(DS)::findById,
                 new DeliverySigningGuard(subscriptions::findById, new ConnectionRepository(DS)::findById, SigningAccounts.reach(DS)));
         var keys = SigningKeys.generateEphemeral();
         var verifier = new JwtVerifier(new JwtVerifier.Config("http://localhost:8080", new JwtVerifier.RsaKeys(keys.publicKey())));

@@ -1,6 +1,7 @@
 package io.flowcatalyst.platform.purger;
 
 import io.flowcatalyst.platform.auth.grant.GrantStore;
+import io.flowcatalyst.platform.dispatchjob.DispatchJobLifecycle;
 import io.flowcatalyst.platform.auth.mfa.MfaRepository;
 import io.flowcatalyst.platform.auth.ratelimit.PostgresRateLimitStore;
 import io.flowcatalyst.platform.auth.ratelimit.RateLimit;
@@ -49,7 +50,7 @@ public final class Purger implements AutoCloseable {
     /// own over the embedded database.
     public record Sweeps(LoginAttemptRepository loginAttempts, RateLimit.Store rateLimitEvents, Duration rateLimitRetention,
                          GrantStore grants, OAuthClientRepository oauthClients, MfaRepository mfa,
-                         AuthHousekeeping housekeeping, MailOutboxRepository mailOutbox) {
+                         AuthHousekeeping housekeeping, MailOutboxRepository mailOutbox, DispatchJobLifecycle dispatchJobs) {
         public Sweeps {
             Objects.requireNonNull(loginAttempts, "loginAttempts");
             Objects.requireNonNull(rateLimitEvents, "rateLimitEvents");
@@ -59,13 +60,15 @@ public final class Purger implements AutoCloseable {
             Objects.requireNonNull(mfa, "mfa");
             Objects.requireNonNull(housekeeping, "housekeeping");
             Objects.requireNonNull(mailOutbox, "mailOutbox");
+            Objects.requireNonNull(dispatchJobs, "dispatchJobs");
         }
 
         public static Sweeps over(DataSource pool, RateLimit.Policies policies) {
             return new Sweeps(new LoginAttemptRepository(pool), new PostgresRateLimitStore(pool),
                     policies.maxWindow().plus(RATE_LIMIT_PRUNE_MARGIN), new GrantStore(pool),
                     new OAuthClientRepository(pool, new io.flowcatalyst.platform.application.ApplicationRepository(pool)),
-                    new MfaRepository(pool), new AuthHousekeeping(pool), new MailOutboxRepository(pool));
+                    new MfaRepository(pool), new AuthHousekeeping(pool), new MailOutboxRepository(pool),
+                    new DispatchJobLifecycle(pool));
         }
     }
 
@@ -108,6 +111,8 @@ public final class Purger implements AutoCloseable {
         step("reset-approval-requests", () -> s.housekeeping().expirePendingApprovalRequests(now));
         step("mail-outbox-sent", () -> s.mailOutbox().purgeSent(now.minus(MAIL_SENT_RETENTION)));
         step("mail-outbox-failed", () -> s.mailOutbox().purgeFailed(now.minus(MAIL_FAILED_RETENTION)));
+        // msg_dispatch_job_keys (V35): the idempotency keys of SDK-created jobs, kept 7 days (Go RunJobKeyRetention).
+        step("dispatch-job-keys", () -> s.dispatchJobs().pruneJobKeys(now.minus(DispatchJobLifecycle.JOB_KEYS_RETENTION)));
         step("login-attempt-partitions", () -> {
             s.loginAttempts().ensureQuarterlyPartition(now);
             s.loginAttempts().ensureQuarterlyPartition(now.atZone(ZoneOffset.UTC).plusMonths(LOOKAHEAD_MONTHS).toInstant());

@@ -76,6 +76,7 @@ class EncodedDataIngestTest {
         var subscriptions = new SubscriptionRepository(DS);
         var state = new IngestApi.State(new EventRepository(DS), new DispatchJobLifecycle(DS), new AuditLogRepository(DS),
                 new ClientRepository(DS)::findByIdentifier, new ApplicationRepository(DS)::findByCode, subscriptions::findById,
+                new ConnectionRepository(DS)::findById,
                 new DeliverySigningGuard(subscriptions::findById, new ConnectionRepository(DS)::findById, SigningAccounts.reach(DS)));
         var keys = SigningKeys.generateEphemeral();
         var verifier = new JwtVerifier(new JwtVerifier.Config("http://localhost:8080", new JwtVerifier.RsaKeys(keys.publicKey())));

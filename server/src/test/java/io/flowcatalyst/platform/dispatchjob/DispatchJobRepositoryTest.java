@@ -710,6 +710,27 @@ class DispatchJobRepositoryTest {
         assertThat(claimIds(repo.claimPending(5000, none, none, bigExclusion))).containsAll(mine);
     }
 
+    /// A job whose own `connection_id` is a paused connection is held back — and the rest are not. A
+    /// subscription's paused jobs are a separate exclusion ([DispatchJobRepository#claimPending]'s first set).
+    /// Mutant: ignore the paused-connection set in the claim.
+    @Test
+    void claimPendingHoldsBackTheJobsOfPausedConnections() {
+        Instant t = BASE.plusSeconds(300);
+        String group = "000-pausedconn-" + RUN;
+        String held = seedWriteRow(Seed.of(code("pc-held-")).withMessageGroup(group).withSequence(0).withCreatedAt(t));
+        String other = seedWriteRow(Seed.of(code("pc-other-")).withMessageGroup(group).withSequence(1).withCreatedAt(t.plusSeconds(1)));
+        String none = seedWriteRow(Seed.of(code("pc-none-")).withMessageGroup(group).withSequence(2).withCreatedAt(t.plusSeconds(2)));
+        DB.execute("UPDATE msg_dispatch_jobs SET connection_id = ? WHERE id = ?", "con_p" + RUN, held);
+        DB.execute("UPDATE msg_dispatch_jobs SET connection_id = ? WHERE id = ?", "con_a" + RUN, other);
+        var noSubscriptions = java.util.Set.<String>of();
+
+        var claimed = claimIds(repo.claimPending(5000, noSubscriptions, java.util.Set.of("con_p" + RUN), noSubscriptions, List.of()));
+
+        assertThat(claimed).doesNotContain(held).contains(other, none);
+        assertThat(claimIds(repo.claimPending(5000, noSubscriptions, noSubscriptions, List.of())))
+                .as("no paused connection: nothing is held back").contains(held, other, none);
+    }
+
     private static List<String> claimIds(List<DispatchJobRepository.ClaimRow> claims) {
         return claims.stream().map(DispatchJobRepository.ClaimRow::id).toList();
     }

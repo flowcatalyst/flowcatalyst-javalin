@@ -44,6 +44,30 @@ class ConnectionTest {
         assertThatThrownBy(() -> ConnectionCode.parse(raw)).hasMessageContaining(ConnectionCode.FORMAT_MESSAGE);
     }
 
+    // ── Scope ──────────────────────────────────────────────────────────────
+
+    /// The rule a bare connection id is held to (owner ruling 2026-09-21 #5): its client absent or the
+    /// work's, its application absent (shared) or the work's. Mutant: drop either half, or the "work has
+    /// no client" case (a client-owned connection must not serve client-less work).
+    @Test
+    void scopeProblemNamesTheAxisThatReachesAcross() {
+        Connection global = Connection.create(CODE, "n", "sac_x");
+        assertThat(global.scopeProblem("orders", null)).as("global and shared serves anything").isNull();
+        assertThat(global.scopeProblem("orders", "cli_a")).isNull();
+
+        Connection ofClient = global.withClientId("cli_a");
+        assertThat(ofClient.scopeProblem("orders", "cli_a")).isNull();
+        assertThat(ofClient.scopeProblem("orders", "cli_b")).isEqualTo("is scoped to a different client");
+        assertThat(ofClient.scopeProblem("orders", null)).as("client-less work").isEqualTo("is scoped to a different client");
+
+        Connection ofApplication = global.withApplicationCode("orders");
+        assertThat(ofApplication.scopeProblem("orders", "cli_a")).isNull();
+        assertThat(ofApplication.scopeProblem("billing", "cli_a")).isEqualTo("belongs to a different application");
+
+        assertThat(ofClient.withApplicationCode("orders").scopeProblem("billing", "cli_b"))
+                .as("the client axis is reported first").isEqualTo("is scoped to a different client");
+    }
+
     // ── Create ─────────────────────────────────────────────────────────────
 
     @Test

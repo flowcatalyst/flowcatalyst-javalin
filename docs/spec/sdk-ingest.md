@@ -193,7 +193,7 @@ carry `function:<address>` and are unaffected.
 ## 4. Dispatch jobs and audit logs
 
 ### 4.1 `POST /api/dispatch-jobs/batch` — `BatchItem`
-`{id?, externalId?, kind?, code, source?, subject?, targetUrl, payload?, payloadContentType?, dataOnly, eventId?, correlationId?, clientId?, clientCode?, subscriptionId?, serviceAccountId?, dispatchPoolId?, messageGroup?, mode?, sequence?, timeoutSeconds?, maxRetries?, metadata?:[{key,value}]}`.
+`{id?, externalId?, kind?, code, source?, subject?, targetUrl, payload?, payloadContentType?, dataOnly, eventId?, correlationId?, clientId?, clientCode?, subscriptionId?, serviceAccountId?, dispatchPoolId?, messageGroup?, mode?, sequence?, timeoutSeconds?, maxRetries?, metadata?:[{key,value}], descriptor?, queue?, connectionId?, idempotencyKey?}`.
 - Defaults applied in the domain: `kind` absent → `EVENT`; a non-empty
   unrecognised `kind` → 400 `INVALID_KIND` "unknown dispatch job kind %q;
   must be EVENT or TASK" (X-06 at the write boundary); `mode` via the
@@ -229,6 +229,37 @@ carry `function:<address>` and are unaffected.
   a single pgx batch (the table is partitioned on `created_at`). A repeated
   SDK-supplied id is dropped silently and still reported `SUCCESS` (§5 D4).
 - 201 with one `{id, "SUCCESS"}` per item.
+
+- **`connectionId`** (2026-11-05, Go `sdk.JobConnections`; Java
+  `IngestJobConnections`). Optional; absent, `null` or blank is none. Stored on
+  the job (`connection_id`, V34): pausing the connection holds the job
+  `PENDING` (the claim excludes jobs of paused connections), and for a job with
+  no subscription the connection's service account signs the delivery
+  (`DeliveryCredentials` step 2b). Checked after the client and application
+  rules, so the connection is one the caller reaches: unknown → 400
+  `CONNECTION_NOT_FOUND` `Connection not found: <id>`; scoped to another client
+  (or to a client when the job has none), or owned by another application than
+  the code's first segment → 400 `CONNECTION_SCOPE_MISMATCH` (the rule a
+  subscription sync applies, `Connection#scopeProblem`); with a `subscriptionId`
+  whose connection is not this one → 400 `CONNECTION_MISMATCH`. Status is not
+  checked: a `PAUSED` connection's job is created and waits. The delivery-signing
+  guard (security-fixes S3.2) runs after, on the connection's account like any
+  other signing identity (**Java only**). Any refusal rejects the whole batch.
+- **`idempotencyKey`** (2026-11-05, Go migration 099; Java V35,
+  `DispatchJobLifecycle#insertNewKeyed`). Optional; trimmed; blank is none; over
+  100 characters → 400 `INVALID_IDEMPOTENCY_KEY`. Unique within the job's
+  application (the first segment of its `code`) and client (none is its own
+  scope). The first job to name a key creates the job and holds the key
+  (`msg_dispatch_job_keys`, written in the job's transaction); a later item with
+  the same key in the same scope creates nothing and answers the holding job's
+  id (its `results[]` slot, `SUCCESS`; `{id}` with 201 on the singular route).
+  Within one batch the earlier item wins. Keys are pruned after 7 days (the
+  purger's `dispatch-job-keys` step). A supplied `id` is not an idempotency key;
+  a job that is not created (its key is held) takes no part in the S3.3
+  supplied-id check (**Java only**), so a retry sending both answers the first job.
+- `metadata` is a list of `{key, value}`; an object fails the decode (400). The
+  outbox forwarder rewrites an object `metadata` of a `DISPATCH_JOB` row into
+  the key-sorted list (`HttpDispatcher#dispatchJobPayload`).
 
 ### 4.2 `POST /api/dispatch-jobs` (singular)
 Same mapping as a batch of one (Go `TestCreateDispatchJob_PersistsAndMatchesBatchOfOne`),

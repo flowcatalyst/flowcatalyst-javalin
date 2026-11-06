@@ -61,7 +61,7 @@ class DispatchJobPlanTest {
         var repo = new DispatchJobRepository(rec);
         Instant created = Instant.now().minus(Duration.ofDays(1));
         rec.as("claim");
-        repo.claimPending(3, Set.of("sub1"), Set.of("g0001"), List.of("x"));
+        repo.claimPending(3, Set.of("sub1"), Set.of("con1"), Set.of("g0001"), List.of("x"));
         rec.as("mark");
         lifecycle.markQueued(List.of(new ClaimRow("J000000000001", null, "g0001", DispatchMode.BLOCK_ON_ERROR, null, null, created, 1, null, created)));
         rec.as("holdback");
@@ -151,11 +151,11 @@ class DispatchJobPlanTest {
     private record Result(String claimPlan, String markPlan, String holdPlan, double claimMs, double markMs, double holdMs) {
     }
 
-    private static final String CLAIM_ARGS = "'{sub1,sub2}'::text[], '{}'::text[], %s, 500";
+    private static final String CLAIM_ARGS = "'{sub1,sub2}'::text[], '{con1}'::text[], '{}'::text[], %s, 500";
 
     private static void prepare(Connection c, Statements st) throws SQLException {
         exec(c, "DEALLOCATE ALL");
-        exec(c, "PREPARE dq_claim(text[], text[], text[], int) AS " + generic(st.claim()));
+        exec(c, "PREPARE dq_claim(text[], text[], text[], text[], int) AS " + generic(st.claim()));
         exec(c, "PREPARE dq_mark(text[], text[], text[], timestamptz) AS " + generic(st.mark()));
         exec(c, "PREPARE dq_hold(text[], text[], text[], int[], text[], text[]) AS " + generic(st.holdBack()));
     }

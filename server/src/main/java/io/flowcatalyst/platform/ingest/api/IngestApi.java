@@ -11,6 +11,8 @@ import io.flowcatalyst.platform.audit.AuditLog;
 import io.flowcatalyst.platform.audit.AuditLogRepository;
 import io.flowcatalyst.platform.client.Client;
 import io.flowcatalyst.platform.client.ClientRepository;
+import io.flowcatalyst.platform.connection.Connection;
+import io.flowcatalyst.platform.connection.ConnectionRepository;
 import io.flowcatalyst.platform.dispatchjob.DispatchJob;
 import io.flowcatalyst.platform.dispatchjob.DispatchJobLifecycle;
 import io.flowcatalyst.platform.event.Event;
@@ -66,7 +68,9 @@ public final class IngestApi {
     }
 
     /// The handlers' dependencies. `subscriptionLookup` backs the application
-    /// confinement of application-scoped callers ([IngestAppScope]).
+    /// confinement of application-scoped callers ([IngestAppScope]) and the
+    /// subscription check of a job's `connectionId`; `connectionLookup` resolves
+    /// that `connectionId` ([IngestJobConnections]).
     /// `clientLookup` / `applicationLookup` are
     /// injectable so a test can wrap them with a call-counting spy to pin
     /// the per-request memoisation (spec §3.1, §4.3) — [#of] wires the real
@@ -79,6 +83,7 @@ public final class IngestApi {
             Function<String, Optional<Client>> clientLookup,
             Function<String, Optional<Application>> applicationLookup,
             Function<String, Optional<Subscription>> subscriptionLookup,
+            Function<String, Optional<Connection>> connectionLookup,
             DeliverySigningGuard signing) {
         public State {
             Objects.requireNonNull(eventRepo, "eventRepo");
@@ -87,15 +92,17 @@ public final class IngestApi {
             Objects.requireNonNull(clientLookup, "clientLookup");
             Objects.requireNonNull(applicationLookup, "applicationLookup");
             Objects.requireNonNull(subscriptionLookup, "subscriptionLookup");
+            Objects.requireNonNull(connectionLookup, "connectionLookup");
             Objects.requireNonNull(signing, "signing");
         }
 
         public static State of(EventRepository eventRepo, DispatchJobLifecycle dispatchJobs,
                                 AuditLogRepository auditLogRepo, ClientRepository clientRepo,
                                 ApplicationRepository applicationRepo, SubscriptionRepository subscriptionRepo,
-                                DeliverySigningGuard signing) {
+                                ConnectionRepository connectionRepo, DeliverySigningGuard signing) {
             return new State(eventRepo, dispatchJobs, auditLogRepo,
-                    clientRepo::findByIdentifier, applicationRepo::findByCode, subscriptionRepo::findById, signing);
+                    clientRepo::findByIdentifier, applicationRepo::findByCode, subscriptionRepo::findById,
+                    connectionRepo::findById, signing);
         }
     }
 
@@ -238,9 +245,13 @@ public final class IngestApi {
                 metadataFromMap(req.metadata()), req.idempotencyKey(), req.descriptor(), req.queue()));
         String refusal = newScope(s).jobRefusal(ac, job.code(), job.subscriptionId());
         if (refusal != null) throw HttpError.forbidden(refusal);
+        // The job's own connection, checked against the client and code settled above.
+        job = new IngestJobConnections(s.connectionLookup(), s.subscriptionLookup()).apply(job, req.connectionId());
         requireSignable(s.signing().perRequest(), ac, job);
-        s.dispatchJobs().insertBatch(List.of(job));
-        ctx.status(201).json(new CreatedResponse(job.id()));
+        // idempotencyKey: a repeat answers the first job's id (insertNewKeyed). No supplied id, so no refusal.
+        String id = s.dispatchJobs().insertNewKeyed(List.of(job), List.of())
+                .orElseThrow(r -> new IllegalStateException("insert refused without a supplied id: " + r)).getFirst();
+        ctx.status(201).json(new CreatedResponse(id));
     }
 
     private static void batchIngestDispatchJobs(Exchange ctx, State s) {
@@ -257,6 +268,7 @@ public final class IngestApi {
         List<DispatchJob> jobs = new ArrayList<>(items.size());
         Set<String> suppliedIds = new LinkedHashSet<>();
         var scope = newScope(s);
+        var connections = new IngestJobConnections(s.connectionLookup(), s.subscriptionLookup());
         for (int idx = 0; idx < items.size(); idx++) {
             var item = items.get(idx);
             // The client (spec §4.1, IngestClients#resolveJobClient): any refusal rejects the
@@ -267,11 +279,14 @@ public final class IngestApi {
                     item.targetUrl(), item.payload(), item.payloadContentType(), item.dataOnly(), item.eventId(),
                     item.correlationId(), clientId, item.subscriptionId(), item.serviceAccountId(),
                     item.dispatchPoolId(), item.messageGroup(), item.mode(), item.sequence(), null,
-                    item.timeoutSeconds(), item.maxRetries(), null, item.metadata(), null, item.descriptor(), item.queue()));
+                    item.timeoutSeconds(), item.maxRetries(), null, item.metadata(), item.idempotencyKey(), item.descriptor(), item.queue()));
             // Application confinement (application-scoped callers only): any offending item
             // rejects the whole batch, like the client guard above.
             String refusal = scope.jobRefusal(ac, job.code(), job.subscriptionId());
             if (refusal != null) throw HttpError.forbidden("items[" + idx + "]: " + refusal);
+            // The job's own connection, checked against the client and code settled above; any
+            // refusal rejects the whole batch.
+            job = connections.apply(job, item.connectionId());
             requireSignable(signing, ac, job);
             // S3.3: a supplied id names exactly one job — never twice in a batch, never one that exists.
             if (item.id() != null && !item.id().isBlank() && !suppliedIds.add(job.id())) {
@@ -279,14 +294,17 @@ public final class IngestApi {
             }
             jobs.add(job);
         }
-        switch (s.dispatchJobs().insertNew(jobs, List.copyOf(suppliedIds))) {
-            case Result.Ok<Integer, DispatchJobLifecycle.InsertRefusal> ok -> {
-            }
-            case Result.Err<Integer, DispatchJobLifecycle.InsertRefusal>(
+        // Every item reports SUCCESS: with its new job's id, or, for an idempotencyKey already held,
+        // the id of the job holding it (insertNewKeyed).
+        List<String> ids = switch (s.dispatchJobs().insertNewKeyed(jobs, List.copyOf(suppliedIds))) {
+            case Result.Ok<List<String>, DispatchJobLifecycle.InsertRefusal>(var resolved) -> resolved;
+            case Result.Err<List<String>, DispatchJobLifecycle.InsertRefusal>(
                     DispatchJobLifecycle.InsertRefusal.IdsTaken(var taken)) ->
                     throw HttpError.conflict("DUPLICATE_ID", "dispatch job id already exists: " + String.join(", ", taken));
-        }
-        var response = new BatchResponse(jobs.stream().map(j -> new BatchResultItem(j.id(), "SUCCESS", null)).toList());
+        };
+        var results = new ArrayList<BatchResultItem>(ids.size());
+        for (String id : ids) results.add(new BatchResultItem(id, "SUCCESS", null));
+        var response = new BatchResponse(results);
         if (jobs.isEmpty()) ctx.json(response); else ctx.status(201).json(response);
     }
 
@@ -521,7 +539,9 @@ public final class IngestApi {
             int maxRetries,
             List<DispatchJob.Metadata> metadata,
             String descriptor,
-            String queue) {
+            String queue,
+            String connectionId,
+            String idempotencyKey) {
     }
 
     public record DispatchJobBatchRequest(List<DispatchJobBatchItem> items) {
@@ -556,7 +576,8 @@ public final class IngestApi {
             String externalId,
             Map<String, String> metadata,
             String descriptor,
-            String queue) {
+            String queue,
+            String connectionId) {
     }
 
     public record CreatedResponse(String id) {

@@ -27,9 +27,8 @@ public final class DispatchJobIngestMapper {
     /// field (0 = unspecified, defaults to 99); `sequenceOverride` is the
     /// singular contract's pointer-typed field (`null` = unspecified, any
     /// other value — including an explicit `0` — wins over the default).
-    /// `retryStrategy` / `idempotencyKey` are singular-only on the wire; the
-    /// batch route always passes `null` for them, taking the exponential /
-    /// no-key default.
+    /// `retryStrategy` is singular-only on the wire; the batch route always
+    /// passes `null` for it, taking the exponential default.
     public record RawItem(
             String id,
             String externalId,
@@ -60,7 +59,7 @@ public final class DispatchJobIngestMapper {
             String queue) {
     }
 
-    /// @throws UseCaseException validation `INVALID_KIND` | `INVALID_RETRY_STRATEGY` | `INVALID_QUEUE`
+    /// @throws UseCaseException validation `INVALID_KIND` | `INVALID_RETRY_STRATEGY` | `INVALID_QUEUE` | `INVALID_IDEMPOTENCY_KEY`
     public static DispatchJob toJob(RawItem it) {
         DispatchJobKind kind = DispatchJobKind.parseStrict(it.kind());
         DispatchMode mode = DispatchMode.parse(it.mode());
@@ -70,6 +69,7 @@ public final class DispatchJobIngestMapper {
         // stores null so "not asked for" stays distinguishable from an explicit DEFAULT.
         QueuePriority queuePriority = QueuePriority.parse(it.queue());
         String queue = queuePriority == null ? null : queuePriority.name();
+        String idempotencyKey = idempotencyKey(it.idempotencyKey());
         String payloadContentType = blank(it.payloadContentType()) == null
                 ? DispatchJob.DEFAULT_PAYLOAD_CONTENT_TYPE
                 : it.payloadContentType();
@@ -91,8 +91,26 @@ public final class DispatchJobIngestMapper {
                 Protocol.HTTP_WEBHOOK, it.payload(), payloadContentType, it.dataOnly(), it.eventId(),
                 it.correlationId(), it.clientId(), it.subscriptionId(), it.serviceAccountId(), it.dispatchPoolId(),
                 it.messageGroup(), mode, sequence, timeoutSeconds, null, maxRetries, retryStrategy,
-                DispatchJobStatus.PENDING, 0, null, it.metadata(), it.idempotencyKey(), descriptor(it.descriptor()),
-                queue, now, now, null, null, null, null, null);
+                DispatchJobStatus.PENDING, 0, null, it.metadata(), idempotencyKey, descriptor(it.descriptor()),
+                queue, null, now, now, null, null, null, null, null);
+    }
+
+    /// The widest an idempotency key may be: the width of `msg_dispatch_jobs.idempotency_key`
+    /// and `msg_dispatch_job_keys.idempotency_key`.
+    public static final int MAX_IDEMPOTENCY_KEY_LENGTH = 100;
+
+    /// A caller-supplied idempotency key, trimmed; blank is none. Over
+    /// [#MAX_IDEMPOTENCY_KEY_LENGTH] is refused, not truncated (Go `jobFromItem`).
+    private static String idempotencyKey(String raw) {
+        if (blank(raw) == null) {
+            return null;
+        }
+        String trimmed = raw.strip();
+        if (trimmed.length() > MAX_IDEMPOTENCY_KEY_LENGTH) {
+            throw UseCaseException.validation("INVALID_IDEMPOTENCY_KEY",
+                    "idempotencyKey is over " + MAX_IDEMPOTENCY_KEY_LENGTH + " characters");
+        }
+        return trimmed;
     }
 
     private static String blank(String s) {

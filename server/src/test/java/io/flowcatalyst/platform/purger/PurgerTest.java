@@ -231,6 +231,20 @@ class PurgerTest {
         DB.execute("DELETE FROM iam_principals WHERE id = ?", pid);
     }
 
+    /// The idempotency keys of SDK-created dispatch jobs are kept 7 days (Go `JobKeysRetention`). Mutant: no sweep step.
+    @Test
+    void dispatchJobKeysOlderThanSevenDaysAreGoneAndNewerOnesStay() {
+        String app = "purgerkeys" + RUN;
+        DB.execute("INSERT INTO msg_dispatch_job_keys (application_code, client_id, idempotency_key, job_id, created_at) VALUES "
+                + "(?, '', 'old', 'job_old', ?::timestamptz), (?, '', 'fresh', 'job_fresh', ?::timestamptz)",
+                app, Instant.now().minus(Duration.ofDays(8)).toString(), app, Instant.now().minus(Duration.ofDays(6)).toString());
+
+        Purger.tick(SWEEPS, Instant.now());
+
+        assertThat(DB.fetch("SELECT idempotency_key FROM msg_dispatch_job_keys WHERE application_code = ?", app)
+                .getValues("idempotency_key", String.class)).containsExactly("fresh");
+    }
+
     private static void insertRateLimitEvent(String bucket, String key, Instant at) {
         DB.execute("INSERT INTO iam_rate_limit_events (bucket, key, occurred_at) VALUES (?, ?, ?::timestamptz)", bucket, key, at.toString());
     }

@@ -581,6 +581,20 @@ public class MsgDispatchJobsRecord extends UpdatableRecordImpl<MsgDispatchJobsRe
         return (String) get(39);
     }
 
+    /**
+     * Setter for <code>public.msg_dispatch_jobs.connection_id</code>.
+     */
+    public void setConnectionId(String value) {
+        set(40, value);
+    }
+
+    /**
+     * Getter for <code>public.msg_dispatch_jobs.connection_id</code>.
+     */
+    public String getConnectionId() {
+        return (String) get(40);
+    }
+
     // -------------------------------------------------------------------------
     // Primary key information
     // -------------------------------------------------------------------------
@@ -604,7 +618,7 @@ public class MsgDispatchJobsRecord extends UpdatableRecordImpl<MsgDispatchJobsRe
     /**
      * Create a detached, initialised MsgDispatchJobsRecord
      */
-    public MsgDispatchJobsRecord(String id, String externalId, String source, String kind, String code, String subject, String eventId, String correlationId, JSONB metadata, String targetUrl, String protocol, String payload, String payloadContentType, Boolean dataOnly, String serviceAccountId, String clientId, String subscriptionId, String mode, String dispatchPoolId, String messageGroup, Integer sequence, Integer timeoutSeconds, String schemaId, String status, Integer maxRetries, String retryStrategy, OffsetDateTime scheduledFor, OffsetDateTime expiresAt, Integer attemptCount, OffsetDateTime lastAttemptAt, OffsetDateTime completedAt, Long durationMillis, String lastError, String idempotencyKey, OffsetDateTime queuedAt, OffsetDateTime projectedAt, OffsetDateTime createdAt, OffsetDateTime updatedAt, String queue, String descriptor) {
+    public MsgDispatchJobsRecord(String id, String externalId, String source, String kind, String code, String subject, String eventId, String correlationId, JSONB metadata, String targetUrl, String protocol, String payload, String payloadContentType, Boolean dataOnly, String serviceAccountId, String clientId, String subscriptionId, String mode, String dispatchPoolId, String messageGroup, Integer sequence, Integer timeoutSeconds, String schemaId, String status, Integer maxRetries, String retryStrategy, OffsetDateTime scheduledFor, OffsetDateTime expiresAt, Integer attemptCount, OffsetDateTime lastAttemptAt, OffsetDateTime completedAt, Long durationMillis, String lastError, String idempotencyKey, OffsetDateTime queuedAt, OffsetDateTime projectedAt, OffsetDateTime createdAt, OffsetDateTime updatedAt, String queue, String descriptor, String connectionId) {
         super(MsgDispatchJobs.MSG_DISPATCH_JOBS);
 
         setId(id);
@@ -647,6 +661,7 @@ public class MsgDispatchJobsRecord extends UpdatableRecordImpl<MsgDispatchJobsRe
         setUpdatedAt(updatedAt);
         setQueue(queue);
         setDescriptor(descriptor);
+        setConnectionId(connectionId);
         resetTouchedOnNotNull();
     }
 }

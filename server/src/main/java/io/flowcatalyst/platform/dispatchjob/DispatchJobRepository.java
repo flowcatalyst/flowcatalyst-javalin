@@ -449,6 +449,7 @@ public final class DispatchJobRepository implements ProcessingRepository {
              WHERE status = 'PENDING'
                AND (scheduled_for IS NULL OR scheduled_for <= NOW())
                AND (subscription_id IS NULL OR subscription_id <> ALL(?::text[]))
+               AND (connection_id IS NULL OR connection_id <> ALL(?::text[]))
                AND (message_group IS NULL OR message_group <> ALL(?::text[]))
                AND id <> ALL(?::text[])
              ORDER BY message_group NULLS LAST, sequence, created_at, id
@@ -463,15 +464,24 @@ public final class DispatchJobRepository implements ProcessingRepository {
             .thenComparing(ClaimRow::createdAt)
             .thenComparing(ClaimRow::id);
 
-    /// Up to `limit` due `PENDING` jobs in delivery order (see [#CLAIM_PENDING_SQL]).
+    /// [#claimPending(int, Collection, Collection, Collection, Collection)] with no paused connection of a job's own.
     public List<ClaimRow> claimPending(int limit, Collection<String> pausedSubscriptionIds,
                                        Collection<String> heldGroups, Collection<String> inFlightIds) {
+        return claimPending(limit, pausedSubscriptionIds, List.of(), heldGroups, inFlightIds);
+    }
+
+    /// Up to `limit` due `PENDING` jobs in delivery order (see [#CLAIM_PENDING_SQL]), holding back the
+    /// jobs of `pausedSubscriptionIds` and the jobs whose own `connection_id` is in `pausedConnectionIds`.
+    public List<ClaimRow> claimPending(int limit, Collection<String> pausedSubscriptionIds,
+                                       Collection<String> pausedConnectionIds, Collection<String> heldGroups,
+                                       Collection<String> inFlightIds) {
         try (Connection conn = dataSource.getConnection();
              PreparedStatement ps = conn.prepareStatement(CLAIM_PENDING_SQL)) {
             ps.setArray(1, conn.createArrayOf("text", pausedSubscriptionIds.toArray(String[]::new)));
-            ps.setArray(2, conn.createArrayOf("text", heldGroups.toArray(String[]::new)));
-            ps.setArray(3, conn.createArrayOf("text", inFlightIds.toArray(String[]::new)));
-            ps.setInt(4, limit);
+            ps.setArray(2, conn.createArrayOf("text", pausedConnectionIds.toArray(String[]::new)));
+            ps.setArray(3, conn.createArrayOf("text", heldGroups.toArray(String[]::new)));
+            ps.setArray(4, conn.createArrayOf("text", inFlightIds.toArray(String[]::new)));
+            ps.setInt(5, limit);
             List<ClaimRow> claims = new ArrayList<>(Math.min(limit, 1024));
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
@@ -599,6 +609,7 @@ public final class DispatchJobRepository implements ProcessingRepository {
                 row.getIdempotencyKey(),
                 row.getDescriptor(),
                 row.getQueue(),
+                row.getConnectionId(),
                 row.getCreatedAt().toInstant(),
                 row.getUpdatedAt().toInstant(),
                 instant(row.getScheduledFor()),

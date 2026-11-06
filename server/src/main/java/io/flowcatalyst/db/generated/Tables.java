@@ -43,6 +43,7 @@ import io.flowcatalyst.db.generated.tables.IamUserMfaRecoveryCodes;
 import io.flowcatalyst.db.generated.tables.MailOutbox;
 import io.flowcatalyst.db.generated.tables.MsgConnections;
 import io.flowcatalyst.db.generated.tables.MsgDispatchJobAttempts;
+import io.flowcatalyst.db.generated.tables.MsgDispatchJobKeys;
 import io.flowcatalyst.db.generated.tables.MsgDispatchJobProjectionFeed;
 import io.flowcatalyst.db.generated.tables.MsgDispatchJobs;
 import io.flowcatalyst.db.generated.tables.MsgDispatchJobsRead;
@@ -289,6 +290,11 @@ public class Tables {
      * The table <code>public.msg_dispatch_job_attempts</code>.
      */
     public static final MsgDispatchJobAttempts MSG_DISPATCH_JOB_ATTEMPTS = MsgDispatchJobAttempts.MSG_DISPATCH_JOB_ATTEMPTS;
+
+    /**
+     * The table <code>public.msg_dispatch_job_keys</code>.
+     */
+    public static final MsgDispatchJobKeys MSG_DISPATCH_JOB_KEYS = MsgDispatchJobKeys.MSG_DISPATCH_JOB_KEYS;
 
     /**
      * The table <code>public.msg_dispatch_job_projection_feed</code>.

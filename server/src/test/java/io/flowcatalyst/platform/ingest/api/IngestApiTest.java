@@ -138,7 +138,7 @@ class IngestApiTest {
         clientLookup = new CountingLookup<>(clientRepo::findByIdentifier);
         applicationLookup = new CountingLookup<>(applicationRepo::findByCode);
         var state = new IngestApi.State(eventRepo, dispatchJobLifecycle, auditLogRepo, clientLookup, applicationLookup,
-                new SubscriptionRepository(DB.ds)::findById,
+                new SubscriptionRepository(DB.ds)::findById, new ConnectionRepository(DB.ds)::findById,
                 new DeliverySigningGuard(new SubscriptionRepository(DB.ds)::findById,
                         new ConnectionRepository(DB.ds)::findById, SigningAccounts.reach(DB.ds)));
 

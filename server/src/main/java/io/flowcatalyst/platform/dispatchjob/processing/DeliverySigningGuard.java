@@ -123,6 +123,7 @@ public final class DeliverySigningGuard {
             case DeliveryCredentials.Signer.OfApplication(var applicationCode) -> reach.applicationId(applicationCode)
                     .<Result<?, SigningReach.Refusal>>map(id -> reach.mayUseApplication(ac, id, applicationCode))
                     .orElse(Result.ok(applicationCode));
+            case DeliveryCredentials.Signer.Declined declined -> Result.ok(declined);
             case DeliveryCredentials.Signer.Nobody nobody -> Result.ok(nobody);
         };
         return switch (signer) {
