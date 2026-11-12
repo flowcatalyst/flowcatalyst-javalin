@@ -27,9 +27,12 @@ import java.util.Objects;
 import java.util.Optional;
 
 import static io.flowcatalyst.db.generated.Tables.IAM_CLIENT_ACCESS_GRANTS;
+import static io.flowcatalyst.db.generated.Tables.IAM_MFA_EMAIL_PINS;
+import static io.flowcatalyst.db.generated.Tables.IAM_MFA_TRUSTED_DEVICES;
 import static io.flowcatalyst.db.generated.Tables.IAM_PRINCIPALS;
 import static io.flowcatalyst.db.generated.Tables.IAM_PRINCIPAL_APPLICATION_ACCESS;
 import static io.flowcatalyst.db.generated.Tables.IAM_PRINCIPAL_ROLES;
+import static io.flowcatalyst.db.generated.Tables.IAM_RESET_APPROVAL_REQUESTS;
 import static io.flowcatalyst.db.generated.Tables.IAM_ROLES;
 import static java.util.stream.Collectors.groupingBy;
 import static java.util.stream.Collectors.mapping;
@@ -233,10 +236,18 @@ public final class PrincipalRepository implements Persist<Principal> {
                 .execute() == 1;
     }
 
-    /// Removes application access, client grants and roles, then the row.
+    /// Removes application access, client grants and roles, then the row. Also
+    /// the transactional rows that name the principal — email PINs, remembered
+    /// devices and reset-approval requests — which have no foreign key (owner
+    /// ruling 2026-11-10, migration V36) and so no cascade; the master-data
+    /// children (passkeys, MFA methods, recovery codes, OAuth-client rows) still
+    /// cascade.
     @Override
     public void delete(Principal p, DbTx tx) {
         DSLContext txDsl = DSL.using(tx.connection(), SQLDialect.POSTGRES);
+        txDsl.deleteFrom(IAM_MFA_EMAIL_PINS).where(IAM_MFA_EMAIL_PINS.PRINCIPAL_ID.eq(p.id())).execute();
+        txDsl.deleteFrom(IAM_MFA_TRUSTED_DEVICES).where(IAM_MFA_TRUSTED_DEVICES.PRINCIPAL_ID.eq(p.id())).execute();
+        txDsl.deleteFrom(IAM_RESET_APPROVAL_REQUESTS).where(IAM_RESET_APPROVAL_REQUESTS.PRINCIPAL_ID.eq(p.id())).execute();
         txDsl.deleteFrom(PA).where(PA.PRINCIPAL_ID.eq(p.id())).execute();
         txDsl.deleteFrom(G).where(G.PRINCIPAL_ID.eq(p.id())).execute();
         txDsl.deleteFrom(PR).where(PR.PRINCIPAL_ID.eq(p.id())).execute();

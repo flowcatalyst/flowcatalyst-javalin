@@ -433,4 +433,67 @@ class EncryptionTest {
         // ...and decrypt answers exactly what it did before the ruling.
         assertThat(GO.decrypt("foo://bar")).isEqualTo(new Failed(Reason.NOT_ENCRYPTED));
     }
+
+    // ── several previous keys (Go 77a93204: FLOWCATALYST_APP_KEY_PREVIOUS is a list) ──
+
+    /// A third key, bytes 0x40..0x5f.
+    private static final String THIRD_KEY = Base64.getEncoder().encodeToString(
+            java.util.stream.IntStream.range(0x40, 0x60).collect(java.io.ByteArrayOutputStream::new,
+                    (b, v) -> b.write(v), (a, b) -> a.writeBytes(b.toByteArray())).toByteArray());
+
+    @Test
+    void everyPreviousKeyInTheListDecryptsNewestFirstAndNoneEncrypts() {
+        var oldest = Encryption.withKey(GO_KEY).encrypt("sealed-oldest");
+        var middle = Encryption.withKey(OTHER_KEY).encrypt("sealed-middle");
+        var rotating = Encryption.fromKeys(THIRD_KEY, OTHER_KEY + " , " + GO_KEY).orElseThrow();
+
+        assertThat(rotating.keys().decryptionKeys()).containsExactly(
+                Encryption.parseKey(THIRD_KEY), Encryption.parseKey(OTHER_KEY), Encryption.parseKey(GO_KEY));
+        assertThat(rotating.decrypt(oldest)).as("the LAST previous key").isEqualTo(new Plaintext("sealed-oldest"));
+        assertThat(rotating.decrypt(middle)).as("the first previous key").isEqualTo(new Plaintext("sealed-middle"));
+        assertThat(rotating.decrypt("encrypted:" + oldest)).isEqualTo(new Plaintext("sealed-oldest"));
+
+        var fresh = rotating.encrypt("new");
+        assertThat(Encryption.withKey(THIRD_KEY).decrypt(fresh)).as("sealed under the current key only").isEqualTo(new Plaintext("new"));
+        assertThat(Encryption.withKey(OTHER_KEY).decrypt(fresh)).isEqualTo(new Failed(Reason.NO_MATCHING_KEY));
+        assertThat(Encryption.withKey(GO_KEY).decrypt(fresh)).isEqualTo(new Failed(Reason.NO_MATCHING_KEY));
+
+        // A key that is in none of the lists still fails.
+        var unlisted = Encryption.fromKeys(THIRD_KEY, OTHER_KEY).orElseThrow();
+        assertThat(unlisted.decrypt(oldest)).isEqualTo(new Failed(Reason.NO_MATCHING_KEY));
+    }
+
+    @Test
+    void hashedSecretsVerifyUnderAnyPreviousKeyAndFlagARehash() {
+        var underOldest = Encryption.withKey(GO_KEY).hashSecretRef("pw");
+        var rotating = Encryption.fromKeys(THIRD_KEY, OTHER_KEY + "," + GO_KEY).orElseThrow();
+        assertThat(rotating.verifySecret(underOldest, "pw")).isEqualTo(new Matched(true));
+        assertThat(rotating.verifySecret(underOldest, "wrong")).isEqualTo(new NoMatch());
+        assertThat(rotating.verifySecret(rotating.hashSecretRef("pw"), "pw")).isEqualTo(new Matched(false));
+    }
+
+    @Test
+    void needsReEncryptionAndReEncryptCoverEveryPreviousKey() {
+        var oldest = Encryption.withKey(GO_KEY).encrypt("x");
+        var rotating = Encryption.fromKeys(THIRD_KEY, OTHER_KEY + "," + GO_KEY).orElseThrow();
+        assertThat(rotating.needsReEncryption(oldest)).isTrue();
+        var moved = rotating.reEncrypt(oldest).orElseThrow();
+        assertThat(rotating.needsReEncryption(moved)).isFalse();
+        assertThat(Encryption.withKey(THIRD_KEY).decrypt(moved)).isEqualTo(new Plaintext("x"));
+    }
+
+    @Test
+    void parsePreviousKeysTrimsDropsEmptiesRepeatsAndTheCurrentKey() {
+        assertThat(Encryption.parsePreviousKeys(null, GO_KEY)).isEmpty();
+        assertThat(Encryption.parsePreviousKeys("  ", GO_KEY)).isEmpty();
+        assertThat(Encryption.parsePreviousKeys(" a ,, b ,a, " + GO_KEY + " ,c", GO_KEY)).containsExactly("a", "b", "c");
+        assertThat(Encryption.parsePreviousKeys(GO_KEY, GO_KEY)).as("a key listed as both is just current").isEmpty();
+        assertThat(Encryption.fromKeys(GO_KEY, GO_KEY).orElseThrow().keys()).isInstanceOf(KeyRotation.Single.class);
+    }
+
+    @Test
+    void aMalformedEntryInThePreviousListIsFatalAndNamesItsPosition() {
+        assertThatThrownBy(() -> Encryption.fromKeys(THIRD_KEY, OTHER_KEY + ",short"))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageStartingWith("previous key 1");
+    }
 }

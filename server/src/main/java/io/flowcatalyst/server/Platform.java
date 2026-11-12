@@ -530,7 +530,7 @@ public final class Platform {
                         deliverySigningGuard));
 
         if (env.appKey() != null && !env.appKey().isBlank()) {
-            var dispatchAuthVerifier = HmacTokenVerifier.fromAppKey(env.appKey());
+            var dispatchAuthVerifier = HmacTokenVerifier.fromAppKeys(env.appKey(), env.appKeyPrevious());
             SettledApi.register(routes.in(Group.DISPATCH), new SettledApi.State(dispatchJobLifecycle, dispatchAuthVerifier));
             ProcessingApi.register(routes.in(Group.DISPATCH), new ProcessingApi.State(dispatchJobRepo, dispatchJobLifecycle, dispatchAuthVerifier,
                     subscriberDelivery, deliveryCredentials, Clock.systemUTC()));

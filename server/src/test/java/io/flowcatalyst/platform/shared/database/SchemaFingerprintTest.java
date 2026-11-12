@@ -123,6 +123,15 @@ class SchemaFingerprintTest {
             "INDEX\tmsg_dispatch_job_keys\tmsg_dispatch_job_keys_pkey\tCREATE UNIQUE INDEX msg_dispatch_job_keys_pkey ON public.msg_dispatch_job_keys USING btree (application_code, client_id, idempotency_key)\ttrue",
             "TABLE\tmsg_dispatch_job_keys\tr\t");
 
+    /// V36 (Go `114_drop_transactional_foreign_keys.sql`, the three statements that apply here) drops
+    /// the foreign keys of three transactional tables. The fixture is the Go schema captured at goose
+    /// 57, before Go 114, so it still lists them: named and exact, and any other constraint change
+    /// still fails. Drop the list when the fixture is next re-captured from a Go database at 114 or later.
+    static final List<String> FOREIGN_KEYS_DROPPED_GO_114 = List.of(
+            "CONSTRAINT\tiam_mfa_email_pins\tiam_mfa_email_pins_principal_id_fkey\tf\tFOREIGN KEY (principal_id) REFERENCES iam_principals(id) ON DELETE CASCADE",
+            "CONSTRAINT\tiam_mfa_trusted_devices\tiam_mfa_trusted_devices_principal_id_fkey\tf\tFOREIGN KEY (principal_id) REFERENCES iam_principals(id) ON DELETE CASCADE",
+            "CONSTRAINT\tiam_reset_approval_requests\tiam_reset_approval_requests_principal_id_fkey\tf\tFOREIGN KEY (principal_id) REFERENCES iam_principals(id) ON DELETE CASCADE");
+
     static boolean isArchiveTableLine(String fingerprintLine) {
         String[] fields = fingerprintLine.split("\t", -1);
         return fields.length > 1 && ARCHIVE_TABLE_GO_071.equals(fields[1]);
@@ -256,13 +265,19 @@ class SchemaFingerprintTest {
         assertThat(expected.lines().toList()).as("the fixture predates Go 082 and 099")
                 .doesNotContainAnyElementsOf(DISPATCH_JOB_CONNECTION_AND_KEYS_LINES_GO_082_099);
 
+        // V36's dropped foreign keys (Go 114), which the fixture predates: Java has none of them, the fixture all.
+        assertThat(javaLines).as("the transactional foreign keys V36 drops, exactly")
+                .doesNotContainAnyElementsOf(FOREIGN_KEYS_DROPPED_GO_114);
+        assertThat(expected.lines().toList()).as("the fixture predates Go 114").containsAll(FOREIGN_KEYS_DROPPED_GO_114);
+
         var javaLinesExceptDivergent = javaLines.stream().filter(l -> !isDivergentConstraintLine(l))
                 .filter(l -> !isArchiveTableLine(l))
                 .filter(l -> !DISPATCH_JOB_CONNECTION_AND_KEYS_LINES_GO_082_099.contains(l))
                 .filter(l -> !DISPATCH_POOL_OWNER_LINES_GO_078.contains(l))
                 .filter(l -> !SCHEDULER_INDEXES_V22.contains(l)).toList();
         var expectedLinesExceptDivergent = expected.lines().filter(l -> !isDivergentConstraintLine(l))
-                .filter(l -> !SCHEDULER_INDEXES_GO_057.contains(l)).toList();
+                .filter(l -> !SCHEDULER_INDEXES_GO_057.contains(l))
+                .filter(l -> !FOREIGN_KEYS_DROPPED_GO_114.contains(l)).toList();
         assertThat(javaLinesExceptDivergent)
                 .as("schema fingerprint: Java-migrated vs Go (src/test/resources/db/go-schema-fingerprint.txt), Java-only tables %s removed, the one divergent constraint line excluded", JAVA_ONLY_TABLES)
                 .containsExactlyElementsOf(expectedLinesExceptDivergent);

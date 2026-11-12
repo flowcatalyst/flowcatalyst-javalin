@@ -83,4 +83,23 @@ class HmacTokenVerifierTest {
         assertThat(verifier.sign("0HZXA7B2C3D4E5F6G"))
                 .isEqualTo("8ca74dc303f9775200798b397488d07085e094c912caa8b400e017b2d88e83a4");
     }
+
+    @Test
+    void aTokenSignedUnderAnyPreviousKeyVerifiesButIsNeverSignedWith() {
+        var oldest = HmacTokenVerifier.fromAppKey("app-key-material-oldest");
+        var middle = HmacTokenVerifier.fromAppKey("app-key-material-middle");
+        var rotating = HmacTokenVerifier.fromAppKeys("app-key-material-new",
+                " app-key-material-middle , app-key-material-oldest ,, ");
+
+        assertThat(rotating.verify("dj_abc123", oldest.sign("dj_abc123"))).as("last previous key").isTrue();
+        assertThat(rotating.verify("dj_abc123", middle.sign("dj_abc123"))).as("first previous key").isTrue();
+        assertThat(rotating.verify("dj_abc123", rotating.sign("dj_abc123"))).isTrue();
+        // Signs with the current key only: a verifier that knows just the current key accepts it,
+        // one that knows only an old key does not.
+        assertThat(rotating.sign("dj_abc123")).isEqualTo(HmacTokenVerifier.fromAppKey("app-key-material-new").sign("dj_abc123"));
+        assertThat(oldest.verify("dj_abc123", rotating.sign("dj_abc123"))).isFalse();
+        // An unlisted key still fails, and so does a tampered token.
+        assertThat(rotating.verify("dj_abc123", HmacTokenVerifier.fromAppKey("app-key-material-other").sign("dj_abc123"))).isFalse();
+        assertThat(rotating.verify("dj_other", oldest.sign("dj_abc123"))).isFalse();
+    }
 }

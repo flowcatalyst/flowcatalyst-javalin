@@ -33,3 +33,4 @@ V32__normalise_role_assignment_names.sql
 V33__backfill_role_application_id.sql
 V34__dispatch_job_connection.sql
 V35__dispatch_job_keys.sql
+V36__drop_transactional_foreign_keys.sql

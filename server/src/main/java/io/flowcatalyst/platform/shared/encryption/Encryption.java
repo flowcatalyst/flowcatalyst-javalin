@@ -6,6 +6,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
@@ -26,7 +27,7 @@ import static io.flowcatalyst.platform.shared.encryption.SecretRef.HASHED_PREFIX
 /// `0x01 || nonce(12) || ciphertext || tag(16)` (v1); legacy v0 envelopes
 /// without the version byte and the `encrypted:` prefix are read
 /// transparently. [#encrypt(String)] always uses the current key and writes
-/// v1; [#decrypt(String)] tries current then previous. Keys come from
+/// v1; [#decrypt(String)] tries current then each previous key in order. Keys come from
 /// `FLOWCATALYST_APP_KEY` / `FLOWCATALYST_APP_KEY_PREVIOUS` ([#fromEnv]).
 ///
 /// JDK `javax.crypto` only; thread-safe (a `Cipher` per call).
@@ -53,18 +54,23 @@ public final class Encryption {
     private static final String HMAC_ALGORITHM = "HmacSHA256";
     private static final SecureRandom RANDOM = new SecureRandom();
 
-    /// Which keys decrypt: the current one alone, or current plus the previous
-    /// one during a rotation. Only the current key ever encrypts.
+    /// Which keys decrypt: the current one alone, or current plus every
+    /// previous one during a rotation. Only the current key ever encrypts.
     public sealed interface KeyRotation permits KeyRotation.Single, KeyRotation.Rotating {
 
         /// The key new envelopes are sealed with.
         SecretKey current();
 
-        /// Current, then previous (when rotating) — the order [#decrypt] tries.
+        /// Current, then each previous key in the order configured — the order [#decrypt] tries.
         default List<SecretKey> decryptionKeys() {
             return switch (this) {
                 case Single(var current) -> List.of(current);
-                case Rotating(var current, var previous) -> List.of(current, previous);
+                case Rotating(var current, var previous) -> {
+                    var all = new ArrayList<SecretKey>(1 + previous.size());
+                    all.add(current);
+                    all.addAll(previous);
+                    yield List.copyOf(all);
+                }
             };
         }
 
@@ -81,11 +87,17 @@ public final class Encryption {
             }
         }
 
-        /// `FLOWCATALYST_APP_KEY_PREVIOUS` set: `previous` still decrypts, never encrypts.
-        record Rotating(SecretKey current, SecretKey previous) implements KeyRotation {
+        /// `FLOWCATALYST_APP_KEY_PREVIOUS` set: each of `previous` still decrypts, never encrypts.
+        record Rotating(SecretKey current, List<SecretKey> previous) implements KeyRotation {
             public Rotating {
                 Objects.requireNonNull(current, "current");
-                Objects.requireNonNull(previous, "previous");
+                previous = List.copyOf(Objects.requireNonNull(previous, "previous"));
+                if (previous.isEmpty()) throw new IllegalArgumentException("Rotating needs at least one previous key");
+            }
+
+            /// One previous key.
+            public Rotating(SecretKey current, SecretKey previous) {
+                this(current, List.of(Objects.requireNonNull(previous, "previous")));
             }
 
             @Override
@@ -94,16 +106,38 @@ public final class Encryption {
             }
         }
 
-        /// From base64 key material; a blank `previousBase64` means [Single].
+        /// From base64 key material; `previousBase64` is a comma-separated list
+        /// (see [Encryption#parsePreviousKeys]); no entries means [Single].
         static KeyRotation of(String currentBase64, String previousBase64) {
             var current = parseKey(currentBase64);
-            if (previousBase64 == null || previousBase64.isBlank()) return new Single(current);
-            try {
-                return new Rotating(current, parseKey(previousBase64));
-            } catch (IllegalArgumentException e) {
-                throw new IllegalArgumentException("previous key: " + e.getMessage(), e);
+            var entries = parsePreviousKeys(previousBase64, currentBase64);
+            if (entries.isEmpty()) return new Single(current);
+            var previous = new ArrayList<SecretKey>(entries.size());
+            for (int i = 0; i < entries.size(); i++) {
+                try {
+                    previous.add(parseKey(entries.get(i)));
+                } catch (IllegalArgumentException e) {
+                    throw new IllegalArgumentException("previous key " + i + ": " + e.getMessage(), e);
+                }
             }
+            return new Rotating(current, previous);
         }
+    }
+
+    /// Splits a `FLOWCATALYST_APP_KEY_PREVIOUS` value the way Go's
+    /// `ParsePreviousKeys` does: comma separated, each entry stripped; empty
+    /// entries, repeats and the current key itself are dropped. Order is kept
+    /// (the order the operator listed them). Does not validate the keys.
+    public static List<String> parsePreviousKeys(String value, String current) {
+        var cur = current == null ? "" : current.strip();
+        var out = new ArrayList<String>();
+        if (value == null) return out;
+        for (var part : value.split(",", -1)) {
+            var k = part.strip();
+            if (k.isEmpty() || k.equals(cur) || out.contains(k)) continue;
+            out.add(k);
+        }
+        return out;
     }
 
     private final KeyRotation keys;
@@ -124,7 +158,7 @@ public final class Encryption {
     }
 
     /// `FLOWCATALYST_APP_KEY` (current) and `FLOWCATALYST_APP_KEY_PREVIOUS`
-    /// (optional). Empty when the current key is unset or blank — encryption
+    /// (optional, comma-separated list). Empty when the current key is unset or blank — encryption
     /// is *disabled*: callers must refuse to store plaintext secrets and fail
     /// closed on reads. A configured key that does not parse is fatal
     /// ([IllegalArgumentException]): a key that cannot decrypt is worse than
@@ -238,7 +272,7 @@ public final class Encryption {
 
     /// Read a stored secret ref (`docs/spec/encryption.md` §4): `encrypted:` and
     /// bare envelopes (v1 or legacy v0) are opened with the current key, then
-    /// the previous one; external refs come back as [Decryption.External];
+    /// each previous one; external refs come back as [Decryption.External];
     /// `literal:` is its own plaintext; everything else is a [Decryption.Failed]
     /// with a reason. Never throws for bad data.
     public Decryption decrypt(String stored) {
@@ -286,7 +320,7 @@ public final class Encryption {
 
     /// Verifies `providedPlaintext` against a stored secret ref of either
     /// shape (`docs/spec/encryption.md` §3): a `hashed:v1:` ref is verified
-    /// by keyed MAC (current key, then previous — same order as [#decrypt]),
+    /// by keyed MAC (current key, then each previous key — same order as [#decrypt]),
     /// no decryption involved; any other shape keeps today's decrypt-and-compare.
     /// Constant-time either way ([MessageDigest#isEqual]). Never throws for
     /// bad data — an unmatched ref is [SecretVerification.NoMatch]; a ref that
