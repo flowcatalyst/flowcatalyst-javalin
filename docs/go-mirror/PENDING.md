@@ -312,6 +312,17 @@ rollup event subject losing `.synced.`, sync `updated` counts reflecting rows wr
 - **L16 (F47, S):** a cookie built with `SameSite=None` always gets `Secure` (Java's L10 knob must do the same).
 - **L17 (F46, none):** Go added the replay leeway Java already has (default 10 s, `FC_REFRESH_REPLAY_LEEWAY_SECS`); do NOT remove Java's.
 
+### M. Security-scan fixes of 2026-11-12 (XL): see `2026-11-12-security-scan-fixes.md`
+
+Go fixed every High and Medium finding and 22 of 25 Low findings of its 2026-11-12 security scan
+(merged to Go `main` on 2026-11-12 as `6e119aed`, with follow-ups on top; not pushed when this was
+written). None of it is mirrored. It includes one schema change (`iam_principals.sessions_valid_after`,
+Go migration 116), token classes bound to their transport, SSO domain ownership, signer and
+application confinement, read confinement, and new throttles. The per-finding rules, Go commits,
+new settings and a suggested batch order are in `2026-11-12-security-scan-fixes.md`. Until it is
+mirrored, an operator running Java instead of Go has every finding in
+`../flowcatalyst-go/docs/security-scan-2026-11-12.md` that is present in the Java code.
+
 ## Known behavioural divergences today (an operator running Java instead of Go)
 
 Application-facing (the framework's M4e application admin pages call the platform as the
