@@ -16,13 +16,41 @@ none of them.
 | Slice | What | State |
 |---|---|---|
 | 1 | V37 (Go 122), the partition manager, the package below | built |
-| 2 | Readers and delivery (lists join, single reads resolve, `PAYLOAD_MISSING` at delivery) | not started |
+| 2 | Readers and delivery (lists join, single reads resolve, `PAYLOAD_MISSING` at delivery) | built |
 | 3 | Writers behind `FC_PAYLOAD_TABLE_WRITES` | not started |
 | 4 | Request caps and 413, the outbox processor's byte cut and 413 split | not started |
 | 5 | Health (`GET /health/payload-store`, `/ready`), the file store's clean-up, ledger | not started |
 
-Nothing on a request path calls the package yet. The service is built once at start-up in a
-process that runs the platform API (`Server.buildApiAndReaper`) and held by `Platform`.
+The service is built once at start-up in a process that runs the platform API
+(`Server.buildApiAndReaper`) and held by `Platform`, which gives it to `EventRepository`,
+`DispatchJobRepository` and the delivery callback (`ProcessingApi.State`). A component built
+without it (tests, tools, the scheduler's own repository) uses `PayloadService.none()`: the
+default configuration and no store, so it reads legacy rows and payloads held in the database,
+and an offloaded payload is `StoreNotConfigured`. No writer uses the service yet (slice 3).
+
+## Readers (slice 2)
+
+A reader of an event or a dispatch job selects its rows first, with their own filter, order
+and limit, then joins each row to its `msg_payloads` row by primary key with
+`PayloadJoin.on(payload_id, created_at)`:
+
+```sql
+LEFT JOIN LATERAL (SELECT p.data AS payload_data, p.ref AS payload_ref, p.size AS payload_size
+                     FROM msg_payloads p
+                    WHERE <payload_id> IS NOT NULL AND p.id = <payload_id> AND p.created_at = <created_at>) pl ON TRUE
+```
+
+`JoinedPayload.of(payload_id, data, ref, size)` is the joined row (empty for a legacy row). A
+list never calls the store; a read of one record that returns or uses the payload resolves it
+with `PayloadService.resolve(joined.stored())`. What each reader returns is in
+`docs/spec/event.md` §6a and `docs/spec/dispatchjob.md` §2.3; delivery's outcomes for
+`ReadFailure` are:
+
+| `ReadFailure` | Delivery | `sign` | A read of one record |
+|---|---|---|---|
+| `Missing` | job `FAILED` (`FAIL_UNDELIVERED`), `PAYLOAD_MISSING`, `200 ack:true "payload missing"` | 409 `PAYLOAD_MISSING` | returned without it, `dataUnavailable` / `payloadUnavailable` |
+| `StoreUnavailable` | `503 ack:false "payload store unavailable"`, nothing moved | 500 `PAYLOAD_UNAVAILABLE` | same |
+| `StoreNotConfigured` | `503 ack:false "payload store not configured"`, nothing moved | 500 `PAYLOAD_UNAVAILABLE` | same |
 
 ## Schema (V37, Go 122 statement for statement)
 

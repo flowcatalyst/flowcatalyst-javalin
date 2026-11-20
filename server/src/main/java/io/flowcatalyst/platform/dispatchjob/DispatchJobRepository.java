@@ -13,15 +13,27 @@ import io.flowcatalyst.platform.shared.auth.Visibility;
 import io.flowcatalyst.platform.shared.database.VisibilitySql;
 import io.flowcatalyst.platform.shared.json.Json;
 import io.flowcatalyst.platform.shared.dispatch.DispatchMode;
+import io.flowcatalyst.platform.shared.payloadstore.JoinedPayload;
+import io.flowcatalyst.platform.shared.payloadstore.PayloadJoin;
+import io.flowcatalyst.platform.shared.payloadstore.PayloadService;
+import io.flowcatalyst.platform.shared.payloadstore.ReadFailure;
+import io.flowcatalyst.sdk.result.Result;
 import io.flowcatalyst.sdk.tsid.Tsid;
 import org.jooq.Condition;
 import org.jooq.DSLContext;
 import org.jooq.Field;
 import org.jooq.JSONB;
+import org.jooq.OrderField;
+import org.jooq.Record;
 import org.jooq.SQLDialect;
+import org.jooq.Select;
 import org.jooq.SortField;
+import org.jooq.Table;
 import org.jooq.exception.DataAccessException;
+import org.jooq.exception.TooManyRowsException;
 import org.jooq.impl.DSL;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import javax.sql.DataSource;
 import java.sql.Connection;
@@ -41,6 +53,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Function;
 
 import static io.flowcatalyst.db.generated.Tables.MSG_DISPATCH_JOBS;
 import static io.flowcatalyst.db.generated.Tables.MSG_DISPATCH_JOBS_READ;
@@ -55,8 +68,21 @@ import static io.flowcatalyst.db.generated.Tables.MSG_DISPATCH_JOB_ATTEMPTS;
 /// `asText()`/`isTextual()` are deprecated in Jackson 3 for `stringValue()`/
 /// `isString()`, which are NOT equivalent (throws on non-string, `null` not
 /// `""` for JSON `null`) — kept deliberately, suppressed rather than migrated.
+///
+/// ## The payload (payload-store spec, "Readers")
+///
+/// Every read of the write table ([#findById], [#findByIds], [#findRecentRaw]) goes
+/// through one hydration path that selects its rows first, with their own filter, order
+/// and limit, then joins each to its `msg_payloads` row by primary key ([PayloadJoin]): a
+/// job of the new shape carries that row ([DispatchJob.PayloadSource.Row]), its payload in
+/// [DispatchJob#payload] when the row holds it in the database. No read calls the payload
+/// store: the claim, the status transitions and the operator actions need no payload.
+/// [#resolve] produces a job's payload ([ResolvedJob], what delivery and the plan take);
+/// [#viewPayload] is that for a read of one job that returns it.
 @SuppressWarnings("deprecation")
 public final class DispatchJobRepository implements ProcessingRepository {
+
+    private static final Logger LOG = LoggerFactory.getLogger(DispatchJobRepository.class);
 
     private static final MsgDispatchJobs T = MSG_DISPATCH_JOBS;
     private static final MsgDispatchJobsRead R = MSG_DISPATCH_JOBS_READ;
@@ -74,10 +100,20 @@ public final class DispatchJobRepository implements ProcessingRepository {
     /// The scheduler's hot path and the hold-back gates run on plain JDBC
     /// (see "Hot path: plain JDBC" below), taking connections from here.
     private final DataSource dataSource;
+    /// Resolves offloaded payloads ([#resolve]); [PayloadService#none] when the repository
+    /// was built without the platform's.
+    private final PayloadService payloads;
 
+    /// A repository with no payload store: legacy jobs and jobs whose payload is held in the
+    /// database resolve; an offloaded payload is [ReadFailure.StoreNotConfigured].
     public DispatchJobRepository(DataSource dataSource) {
+        this(dataSource, PayloadService.none());
+    }
+
+    public DispatchJobRepository(DataSource dataSource, PayloadService payloads) {
         this.dataSource = Objects.requireNonNull(dataSource, "dataSource");
         this.dsl = DSL.using(dataSource, SQLDialect.POSTGRES);
+        this.payloads = Objects.requireNonNull(payloads, "payloads");
     }
 
     /// Filters for [#findWithFilters] (spec §4); `null` / empty list = no
@@ -160,27 +196,74 @@ public final class DispatchJobRepository implements ProcessingRepository {
     // ── Reads: write table ─────────────────────────────────────────────────
 
     /// The job `id` from the write table. Probes every partition — acceptable
-    /// for a by-id detail read (spec §9). Attempts are not hydrated.
+    /// for a by-id detail read (spec §9). Attempts are not hydrated; the payload store is
+    /// not called (see the class doc).
     public Optional<DispatchJob> findById(String id) {
-        return dsl.selectFrom(T).where(T.ID.eq(id)).fetchOptional().map(DispatchJobRepository::toEntity);
+        List<DispatchJob> found = jobs(dsl.selectFrom(T).where(T.ID.eq(id)), List.of());
+        if (found.size() > 1) {
+            throw new TooManyRowsException("dispatch job " + id + ": more than one row");
+        }
+        return found.stream().findFirst();
     }
 
     /// The jobs with these ids, in `created_at` order (spec §9); unknown ids are simply absent.
     public List<DispatchJob> findByIds(List<String> ids) {
         if (ids.isEmpty()) return List.of();
-        return dsl.selectFrom(T).where(T.ID.in(ids)).orderBy(T.CREATED_AT.asc(), T.ID.asc())
-                .fetch(DispatchJobRepository::toEntity);
+        return jobs(dsl.selectFrom(T).where(T.ID.in(ids)),
+                List.of(page -> page.field(T.CREATED_AT).asc(), page -> page.field(T.ID).asc()));
     }
 
     /// The most recent `limit` write-side rows, newest first, with their
     /// `payload` and `metadata` (spec §6, mirrors `EventRepository#findRecentRaw`).
     /// Powers the debug raw-job view (`GET /bff/debug/dispatch-jobs`), which
-    /// needs the un-projected envelope the read projection drops.
+    /// needs the un-projected envelope the read projection drops. A list: the
+    /// payload store is never called, whatever the page size.
     public List<DispatchJob> findRecentRaw(int limit) {
-        return dsl.selectFrom(T)
-                .orderBy(T.CREATED_AT.desc())
-                .limit(guard(limit, LIST_MAX_LIMIT, LIST_DEFAULT_LIMIT))
-                .fetch(DispatchJobRepository::toEntity);
+        return jobs(dsl.selectFrom(T)
+                        .orderBy(T.CREATED_AT.desc())
+                        .limit(guard(limit, LIST_MAX_LIMIT, LIST_DEFAULT_LIMIT)),
+                List.of(page -> page.field(T.CREATED_AT).desc()));
+    }
+
+    /// The one hydration path of the write table: the rows `page` selects, each joined to
+    /// its payload row by primary key, ordered by `order` over the page (none for a read of
+    /// one id).
+    private List<DispatchJob> jobs(Select<MsgDispatchJobsRecord> page,
+                                   List<Function<Table<MsgDispatchJobsRecord>, OrderField<?>>> order) {
+        Table<MsgDispatchJobsRecord> j = page.asTable("j");
+        PayloadJoin join = PayloadJoin.on(j.field(T.PAYLOAD_ID), j.field(T.CREATED_AT));
+        return dsl.select(j.fields()).select(join.fields())
+                .from(j).leftJoin(join.table()).on(DSL.trueCondition())
+                .orderBy(order.stream().map(o -> o.apply(j)).toList())
+                .fetch(r -> toEntity(r.into(j), join, r));
+    }
+
+    // ── The payload of one job ─────────────────────────────────────────────
+
+    /// `job` with its payload in hand ([ResolvedJob#resolve] through this repository's
+    /// payload service): an offloaded payload is read from the payload store (through its
+    /// cache); nothing is called for any other job. Used by the callers that need one
+    /// job's bytes: the delivery plan and [#viewPayload] (the delivery callback holds the
+    /// service itself, `ProcessingApi.State`).
+    public Result<ResolvedJob, ReadFailure> resolve(DispatchJob job) {
+        return ResolvedJob.resolve(job, payloads);
+    }
+
+    /// The payload of one job a read returns (a detail route, the reload after cancel or
+    /// complete): the text, or [PayloadView.Unavailable] when it cannot be produced, logged
+    /// at error (never the payload). Such a read is never failed for it.
+    public PayloadView viewPayload(DispatchJob job) {
+        return switch (resolve(job)) {
+            case Result.Ok<ResolvedJob, ReadFailure>(ResolvedJob r) -> new PayloadView.Shown(r.payloadText());
+            case Result.Err<ResolvedJob, ReadFailure>(ReadFailure why) -> {
+                LOG.atError().setMessage("dispatch job payload unavailable")
+                        .addKeyValue("job_id", job.id())
+                        .addKeyValue("payload_id", why.payloadId())
+                        .addKeyValue("reason", why.message())
+                        .log();
+                yield new PayloadView.Unavailable(why);
+            }
+        };
     }
 
     // ── Reads: projection ──────────────────────────────────────────────────
@@ -576,7 +659,14 @@ public final class DispatchJobRepository implements ProcessingRepository {
 
     // ── Row ↔ entity ───────────────────────────────────────────────────────
 
-    private static DispatchJob toEntity(MsgDispatchJobsRecord row) {
+    /// A write-table row and its joined payload row. A job of the new shape takes its
+    /// payload from the payload row whatever its own column holds (`NULL` for such a row):
+    /// the text when the row holds it, `null` when it is offloaded or gone.
+    private static DispatchJob toEntity(MsgDispatchJobsRecord row, PayloadJoin join, Record joined) {
+        Optional<JoinedPayload> stored = join.read(joined, row.getPayloadId());
+        DispatchJob.PayloadSource source = stored.<DispatchJob.PayloadSource>map(DispatchJob.PayloadSource.Row::new)
+                .orElse(DispatchJob.PayloadSource.Column.INSTANCE);
+        String payload = stored.isPresent() ? stored.get().data().orElse(null) : row.getPayload();
         return new DispatchJob(
                 row.getId(),
                 row.getExternalId(),
@@ -586,7 +676,7 @@ public final class DispatchJobRepository implements ProcessingRepository {
                 row.getSubject(),
                 row.getTargetUrl(),
                 Protocol.parse(row.getProtocol()),
-                row.getPayload(),
+                payload,
                 row.getPayloadContentType() == null ? DispatchJob.DEFAULT_PAYLOAD_CONTENT_TYPE : row.getPayloadContentType(),
                 row.getDataOnly(),
                 row.getEventId(),
@@ -616,7 +706,8 @@ public final class DispatchJobRepository implements ProcessingRepository {
                 instant(row.getExpiresAt()),
                 instant(row.getLastAttemptAt()),
                 instant(row.getCompletedAt()),
-                row.getDurationMillis());
+                row.getDurationMillis(),
+                source);
     }
 
     private static DispatchJobProjection toProjection(MsgDispatchJobsReadRecord row) {

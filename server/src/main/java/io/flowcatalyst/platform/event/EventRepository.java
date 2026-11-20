@@ -7,24 +7,39 @@ import io.flowcatalyst.db.generated.tables.MsgEventsRead;
 import io.flowcatalyst.db.generated.tables.records.MsgEventsReadRecord;
 import io.flowcatalyst.db.generated.tables.records.MsgEventsRecord;
 import io.flowcatalyst.platform.event.Event.ContextEntry;
+import io.flowcatalyst.platform.event.Event.DataState;
 import io.flowcatalyst.platform.event.Event.Projection;
 import io.flowcatalyst.platform.shared.auth.Visibility;
 import io.flowcatalyst.platform.shared.database.VisibilitySql;
 import io.flowcatalyst.platform.shared.json.Json;
+import io.flowcatalyst.platform.shared.payloadstore.JoinedPayload;
+import io.flowcatalyst.platform.shared.payloadstore.PayloadJoin;
+import io.flowcatalyst.platform.shared.payloadstore.PayloadService;
+import io.flowcatalyst.platform.shared.payloadstore.ReadFailure;
+import io.flowcatalyst.sdk.result.Result;
 import org.jooq.Condition;
 import org.jooq.DSLContext;
 import org.jooq.Field;
 import org.jooq.JSONB;
+import org.jooq.OrderField;
+import org.jooq.Record;
 import org.jooq.SQLDialect;
+import org.jooq.Select;
+import org.jooq.Table;
+import org.jooq.exception.TooManyRowsException;
 import org.jooq.impl.DSL;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import javax.sql.DataSource;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.Function;
 
 import static io.flowcatalyst.db.generated.Tables.MSG_EVENTS;
 import static io.flowcatalyst.db.generated.Tables.MSG_EVENTS_READ;
@@ -34,6 +49,17 @@ import static io.flowcatalyst.db.generated.Tables.MSG_EVENTS_READ;
 /// projected by the stream processor, never here. Every lockfile route reads
 /// the projected table; [#findRecentRaw] is the one read over the write-side
 /// table (spec §6). Pure CRUD — no domain decisions live here.
+///
+/// ## Both shapes of the data (payload-store spec, "Readers")
+///
+/// A row whose `payload_id` is `NULL` (the legacy shape) has its data in its own `data`
+/// column. A row with one has it in the `msg_payloads` row `(payload_id, the row's own
+/// created_at)`, and its own column is not used. Every read selects its rows first, with
+/// its own filters, order and limit, and then joins each to its payload row by primary key
+/// ([PayloadJoin]). A list never calls the payload store: data held in the database is
+/// returned, offloaded data is left out ([DataState.LeftOut]). A read of one event
+/// ([#findById], [#findRawById]) resolves it through the payload service, and when that
+/// fails returns the event without it ([DataState.Unavailable]), logged at error.
 /// `asText()`/`isTextual()` are deprecated in Jackson 3 for `stringValue()`/
 /// `isString()`, which are NOT equivalent (throws on non-string, `null` not
 /// `""` for JSON `null`) — kept deliberately, suppressed rather than migrated.
@@ -50,11 +76,23 @@ public final class EventRepository {
     static final int FACET_MAX_LIMIT = 1000;
     static final int FACET_DEFAULT_LIMIT = 200;
 
+    private static final Logger LOG = LoggerFactory.getLogger(EventRepository.class);
+
     /// Reads: jOOQ acquires and releases a pooled connection per query.
     private final DSLContext dsl;
+    /// Resolves the offloaded data of the reads of one event; [PayloadService#none] when
+    /// the repository was built without the platform's.
+    private final PayloadService payloads;
 
+    /// A repository with no payload store: legacy rows and rows whose data is held in the
+    /// database read in full; offloaded data reads as unavailable.
     public EventRepository(DataSource dataSource) {
+        this(dataSource, PayloadService.none());
+    }
+
+    public EventRepository(DataSource dataSource, PayloadService payloads) {
         this.dsl = DSL.using(Objects.requireNonNull(dataSource, "dataSource"), SQLDialect.POSTGRES);
+        this.payloads = Objects.requireNonNull(payloads, "payloads");
     }
 
     /// Filters for [#findWithFilters] (spec §3); `null` = no filter on that
@@ -102,12 +140,10 @@ public final class EventRepository {
 
     // ── Reads (msg_events_read) ────────────────────────────────────────────
 
-    /// One projected row by id (spec §5) — `context` is empty, the projection present.
+    /// One projected row by id (spec §5) — `context` is empty, the projection present. A
+    /// read of one event: offloaded data is resolved.
     public Optional<Event> findById(String id) {
-        return dsl.selectFrom(R)
-                .where(R.ID.eq(id))
-                .fetchOptional()
-                .map(EventRepository::toEntity);
+        return one(readRows(dsl.selectFrom(R).where(R.ID.eq(id)), List.of()), id).map(this::resolve);
     }
 
     /// An event's `context_data` from the write-side `msg_events` (the
@@ -137,12 +173,13 @@ public final class EventRepository {
         if (f.correlationId() != null) where = where.and(R.CORRELATION_ID.eq(f.correlationId()));
         if (f.since() != null) where = where.and(R.CREATED_AT.ge(f.since().atOffset(ZoneOffset.UTC)));
         if (f.until() != null) where = where.and(R.CREATED_AT.le(f.until().atOffset(ZoneOffset.UTC)));
-        return dsl.selectFrom(R)
-                .where(where)
-                .orderBy(R.CREATED_AT.desc())
-                .limit(guard(limit, LIST_MAX_LIMIT, LIST_DEFAULT_LIMIT))
-                .offset(Math.max(offset, 0))
-                .fetch(EventRepository::toEntity);
+        return readRows(dsl.selectFrom(R)
+                        .where(where)
+                        .orderBy(R.CREATED_AT.desc())
+                        .limit(guard(limit, LIST_MAX_LIMIT, LIST_DEFAULT_LIMIT))
+                        .offset(Math.max(offset, 0)),
+                List.of(page -> page.field(R.CREATED_AT).desc()))
+                .stream().map(Read::event).toList();
     }
 
     /// The distinct non-null values of one facet column, ascending, at most
@@ -160,12 +197,13 @@ public final class EventRepository {
     // ── Reads (msg_events) ─────────────────────────────────────────────────
 
     /// The most recent `limit` write-side rows, newest first, with their
-    /// `context_data` and no projection (spec §6).
+    /// `context_data` and no projection (spec §6). A list: offloaded data is left out.
     public List<Event> findRecentRaw(int limit) {
-        return dsl.selectFrom(W)
-                .orderBy(W.CREATED_AT.desc())
-                .limit(guard(limit, LIST_MAX_LIMIT, LIST_DEFAULT_LIMIT))
-                .fetch(EventRepository::toEntity);
+        return writeRows(dsl.selectFrom(W)
+                        .orderBy(W.CREATED_AT.desc())
+                        .limit(guard(limit, LIST_MAX_LIMIT, LIST_DEFAULT_LIMIT)),
+                List.of(page -> page.field(W.CREATED_AT).desc()))
+                .stream().map(Read::event).toList();
     }
 
     /// One write-side row by id, with its `context_data` and no projection —
@@ -173,12 +211,97 @@ public final class EventRepository {
     /// Unlike [#findById] (the projected, `msg_events_read` lookup) this is
     /// NOT client-scoped: the debug list this mirrors already hands every raw
     /// row to any holder of `event:view-raw`, so scoping only the detail would
-    /// be inconsistent without adding any real protection.
+    /// be inconsistent without adding any real protection. A read of one event: offloaded
+    /// data is resolved.
     public Optional<Event> findRawById(String id) {
-        return dsl.selectFrom(W)
-                .where(W.ID.eq(id))
-                .fetchOptional()
-                .map(EventRepository::toEntity);
+        return one(writeRows(dsl.selectFrom(W).where(W.ID.eq(id)), List.of()), id).map(this::resolve);
+    }
+
+    /// The one row a by-id read found, as `fetchOptional` answered before the join: more
+    /// than one is an error.
+    private static Optional<Read> one(List<Read> rows, String id) {
+        if (rows.size() > 1) throw new TooManyRowsException("event " + id + ": more than one row");
+        return rows.stream().findFirst();
+    }
+
+    // ── The payload join and resolution ────────────────────────────────────
+
+    /// One event as a read selected it, and the payload row still to be read from the
+    /// payload store when a read of one event returns it: `unread` is set only for an event
+    /// of the new shape whose payload row did not hold the data (offloaded, or the row is
+    /// gone), `null` otherwise.
+    private record Read(Event event, JoinedPayload unread) {
+    }
+
+    /// The rows `page` selects from `msg_events_read`, each joined to its payload row,
+    /// ordered by `order` over the page (none for a read of one row).
+    private List<Read> readRows(Select<MsgEventsReadRecord> page,
+                                List<Function<Table<MsgEventsReadRecord>, OrderField<?>>> order) {
+        Table<MsgEventsReadRecord> e = page.asTable("e");
+        PayloadJoin join = PayloadJoin.on(e.field(R.PAYLOAD_ID), e.field(R.CREATED_AT));
+        return dsl.select(e.fields()).select(join.fields())
+                .from(e).leftJoin(join.table()).on(DSL.trueCondition())
+                .orderBy(order.stream().map(o -> o.apply(e)).toList())
+                .fetch(r -> toEntity(r.into(e), join, r));
+    }
+
+    /// [#readRows] over `msg_events`.
+    private List<Read> writeRows(Select<MsgEventsRecord> page,
+                                 List<Function<Table<MsgEventsRecord>, OrderField<?>>> order) {
+        Table<MsgEventsRecord> e = page.asTable("e");
+        PayloadJoin join = PayloadJoin.on(e.field(W.PAYLOAD_ID), e.field(W.CREATED_AT));
+        return dsl.select(e.fields()).select(join.fields())
+                .from(e).leftJoin(join.table()).on(DSL.trueCondition())
+                .orderBy(order.stream().map(o -> o.apply(e)).toList())
+                .fetch(r -> toEntity(r.into(e), join, r));
+    }
+
+    /// A read of one event: its offloaded data read from the payload store (through the
+    /// cache). When that fails the event is returned without data, marked
+    /// [DataState.Unavailable] and logged at error (never the data). Nothing is called for
+    /// any other event.
+    private Event resolve(Read read) {
+        JoinedPayload p = read.unread();
+        if (p == null) return read.event();
+        return switch (payloads.resolve(p.stored())) {
+            case Result.Ok<byte[], ReadFailure>(byte[] bytes) -> read.event().withData(
+                    RawJson.of(new String(bytes, StandardCharsets.UTF_8), "msg_payloads payload " + p.id()),
+                    new DataState.Present(p.size()));
+            case Result.Err<byte[], ReadFailure>(ReadFailure why) -> {
+                LOG.atError().setMessage("event data unavailable")
+                        .addKeyValue("event_id", read.event().id())
+                        .addKeyValue("payload_id", p.id())
+                        .addKeyValue("reason", why.message())
+                        .log();
+                yield read.event().withData(null, new DataState.Unavailable(p.size()));
+            }
+        };
+    }
+
+    /// The data of a selected row and what to say about it: the legacy column, or the
+    /// joined payload row of an event of the new shape (whose own column is not used).
+    /// `unread` as in [Read].
+    private record Data(JsonNode node, DataState state, JoinedPayload unread) {
+    }
+
+    /// A legacy row's data: the column parsed, its size the stored text's length in bytes.
+    private static Data legacyData(String text, String column) {
+        JsonNode node = fromJsonText(text, column);
+        if (node == null || node.isNull()) return new Data(null, new DataState.Absent(), null);
+        return new Data(node, new DataState.Present(text.getBytes(StandardCharsets.UTF_8).length), null);
+    }
+
+    /// A new-shape row's data: held in the database, returned as the producer sent it
+    /// (compacted, see [RawJson]); offloaded, left out for a list and kept for
+    /// [#resolve]; no payload row, absent for a list and missing for a read of one.
+    private static Data payloadData(JoinedPayload p) {
+        var held = p.data();
+        if (held.isPresent()) {
+            return new Data(RawJson.of(held.get(), "msg_payloads payload " + p.id()), new DataState.Present(p.size()),
+                    null);
+        }
+        DataState state = p.offloaded() ? new DataState.LeftOut(p.size()) : new DataState.Absent();
+        return new Data(null, state, p);
     }
 
     /// Out-of-range limits are corrected, not rejected (spec §7): none (≤ 0)
@@ -222,15 +345,17 @@ public final class EventRepository {
 
     // ── Row ↔ entity ───────────────────────────────────────────────────────
 
-    private static Event toEntity(MsgEventsReadRecord row) {
-        return new Event(
+    private static Read toEntity(MsgEventsReadRecord row, PayloadJoin join, Record joined) {
+        Data data = join.read(joined, row.getPayloadId()).map(EventRepository::payloadData)
+                .orElseGet(() -> legacyData(row.getData(), "msg_events_read.data"));
+        return new Read(new Event(
                 row.getId(),
                 row.getSpecVersion(),
                 row.getType(),
                 row.getSource(),
                 row.getSubject(),
                 row.getTime().toInstant(),
-                fromJsonText(row.getData(), "msg_events_read.data"),
+                data.node(),
                 List.of(),
                 row.getDeduplicationId(),
                 row.getClientId(),
@@ -238,18 +363,21 @@ public final class EventRepository {
                 row.getCorrelationId(),
                 row.getCausationId(),
                 row.getCreatedAt().toInstant(),
-                new Projection(row.getApplication(), row.getSubdomain(), row.getAggregate(), row.getProjectedAt().toInstant()));
+                new Projection(row.getApplication(), row.getSubdomain(), row.getAggregate(), row.getProjectedAt().toInstant()),
+                data.state()), data.unread());
     }
 
-    private static Event toEntity(MsgEventsRecord row) {
-        return new Event(
+    private static Read toEntity(MsgEventsRecord row, PayloadJoin join, Record joined) {
+        Data data = join.read(joined, row.getPayloadId()).map(EventRepository::payloadData)
+                .orElseGet(() -> legacyData(row.getData() == null ? null : row.getData().data(), "msg_events.data"));
+        return new Read(new Event(
                 row.getId(),
                 row.getSpecVersion(),
                 row.getType(),
                 row.getSource(),
                 row.getSubject(),
                 row.getTime().toInstant(),
-                fromJsonb(row.getData(), "msg_events.data"),
+                data.node(),
                 contextEntries(fromJsonb(row.getContextData(), "msg_events.context_data")),
                 row.getDeduplicationId(),
                 row.getClientId(),
@@ -257,7 +385,8 @@ public final class EventRepository {
                 row.getCorrelationId(),
                 row.getCausationId(),
                 row.getCreatedAt().toInstant(),
-                null);
+                null,
+                data.state()), data.unread());
     }
 
     /// `context_data` → entries; anything but an array of `{key, value}` objects reads as empty (spec §6).

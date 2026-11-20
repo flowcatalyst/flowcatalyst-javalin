@@ -1,11 +1,16 @@
 package io.flowcatalyst.platform.dispatchjob.processing;
 
 import io.flowcatalyst.platform.shared.Failures;
+import io.flowcatalyst.platform.shared.LogThrottle;
 import io.flowcatalyst.platform.dispatchjob.DispatchJob;
+import io.flowcatalyst.platform.dispatchjob.ResolvedJob;
 import io.flowcatalyst.platform.dispatchjob.jfr.DispatchProcessedEvent;
 import io.flowcatalyst.platform.dispatchjob.settled.HmacTokenVerifier;
 import io.flowcatalyst.platform.shared.json.Json;
 import io.flowcatalyst.platform.shared.dispatch.DispatchMode;
+import io.flowcatalyst.platform.shared.payloadstore.PayloadService;
+import io.flowcatalyst.platform.shared.payloadstore.ReadFailure;
+import io.flowcatalyst.sdk.result.Result;
 import io.flowcatalyst.http.Exchange;
 import io.flowcatalyst.http.Routes;
 import org.slf4j.Logger;
@@ -23,9 +28,10 @@ import java.util.Objects;
 /// this endpoint is the actual webhook client. It loads the job, delivers to
 /// `target_url` via [SubscriberDelivery], records the attempt, and advances
 /// `msg_dispatch_jobs.status` — always answering the router `ack:true`
-/// except the two paths spec §5 names (bad/missing auth token; a DB error
-/// loading the job), so retries are entirely platform-owned via
-/// `scheduled_for`, never via the queue's own redelivery.
+/// except the paths the table below marks `false` (bad/missing auth token; a DB
+/// error; a payload store that cannot be read), so retries are entirely
+/// platform-owned via `scheduled_for`, never via the queue's own redelivery,
+/// except where the platform itself could not act on the job.
 ///
 /// Public route — registered OUTSIDE the platform JWT middleware
 /// (`Platform.isPublicPath`), like
@@ -44,6 +50,9 @@ import java.util.Objects;
 /// | `groupHeldBefore` DB error | 500 | `false` |
 /// | group held | 200 | `true`, `"message":"group blocked"` |
 /// | `reschedule` fails while held | 500 | `false` |
+/// | payload store unavailable / not configured (an offloaded payload, read before the claim) | 503 | `false`, `"payload store unavailable"` / `"payload store not configured"`; no attempt, job not moved |
+/// | payload missing | 200 | `true`, `"payload missing"`; job `FAILED` with `PAYLOAD_MISSING`, no attempt, nothing sent |
+/// | failing the job with a missing payload fails | 500 | `false`, `"status update failed"` |
 /// | job already claimed by a concurrent delivery | 200 | `true`, no delivery |
 /// | claim DB error | 500 | `false` |
 /// | any delivery attempt (delivered/deferred/failed) | 200 | `true` |
@@ -61,6 +70,14 @@ public final class ProcessingApi {
     /// letting a caller make this handler buffer an arbitrarily large body.
     static final int MAX_REQUEST_BODY_BYTES = 4 * 1024;
 
+    /// Starts the `last_error` of a job failed because its payload is gone (payload-store
+    /// spec, "Delivery"); the wire contract's prefix.
+    public static final String PAYLOAD_MISSING_PREFIX = "PAYLOAD_MISSING";
+
+    /// One "payload store unavailable" line per minute at most: it fires per message while
+    /// the store is down.
+    private static final LogThrottle STORE_UNAVAILABLE_LOG = new LogThrottle(Duration.ofMinutes(1));
+
     private ProcessingApi() {
     }
 
@@ -71,9 +88,13 @@ public final class ProcessingApi {
     /// at exactly one call without mocking the whole repository (audit
     /// finding, test-gap). `credentials` defaults to
     /// [DeliveryCredentials#none] and `clock` to [Clock#systemUTC] — both
-    /// overridable for tests.
+    /// overridable for tests. `payloads` resolves an offloaded payload before the claim;
+    /// [PayloadService#none] (no store: legacy jobs and payloads held in the database
+    /// deliver, an offloaded one answers 503 "payload store not configured") where a
+    /// caller does not give the platform's.
     public record State(ProcessingRepository repo, ProcessingTransitions transitions, HmacTokenVerifier verifier,
-                         SubscriberDelivery delivery, DeliveryCredentials credentials, Clock clock) {
+                         SubscriberDelivery delivery, DeliveryCredentials credentials, Clock clock,
+                         PayloadService payloads) {
         public State {
             Objects.requireNonNull(repo, "repo");
             Objects.requireNonNull(transitions, "transitions");
@@ -81,6 +102,12 @@ public final class ProcessingApi {
             Objects.requireNonNull(delivery, "delivery");
             Objects.requireNonNull(credentials, "credentials");
             Objects.requireNonNull(clock, "clock");
+            Objects.requireNonNull(payloads, "payloads");
+        }
+
+        public State(ProcessingRepository repo, ProcessingTransitions transitions, HmacTokenVerifier verifier,
+                     SubscriberDelivery delivery, DeliveryCredentials credentials, Clock clock) {
+            this(repo, transitions, verifier, delivery, credentials, clock, PayloadService.none());
         }
 
         public State(ProcessingRepository repo, ProcessingTransitions transitions, HmacTokenVerifier verifier,
@@ -219,6 +246,19 @@ public final class ProcessingApi {
     }
 
     private static void deliver(Exchange ctx, State s, DispatchJob job) {
+        // The payload, read BEFORE the claim (payload-store spec, "Delivery"): a store that
+        // cannot be read leaves the job exactly as it was (no attempt, no retry budget, not
+        // moved) for the queue to redeliver, and a payload that is gone fails the job
+        // without a delivery. Only an offloaded payload calls the store.
+        ResolvedJob resolved;
+        switch (ResolvedJob.resolve(job, s.payloads())) {
+            case Result.Ok<ResolvedJob, ReadFailure>(ResolvedJob r) -> resolved = r;
+            case Result.Err<ResolvedJob, ReadFailure>(ReadFailure why) -> {
+                unresolvable(ctx, s, job, why);
+                return;
+            }
+        }
+
         // The claim, not the earlier isTerminal() read, is what decides whether
         // this call owns the delivery: the read is unlocked and a concurrent
         // redelivery can pass it too. A claim that changes no row means another
@@ -250,7 +290,7 @@ public final class ProcessingApi {
         int attemptNumber = job.attemptCount() + 1;
         Instant attemptStart = Instant.now(s.clock());
         DeliveryCredentials.Resolved credentials = resolveCredentials(s, job);
-        DeliveryResult result = s.delivery().deliver(job, credentials, attemptStart);
+        DeliveryResult result = s.delivery().deliver(resolved, credentials, attemptStart);
         Instant completedAt = Instant.now(s.clock());
         long durationMillis = Duration.between(attemptStart, completedAt).toMillis();
 
@@ -259,6 +299,67 @@ public final class ProcessingApi {
 
         emit(job.id(), resultKind(result), attemptNumber, false);
         ack(ctx, 200, true, null);
+    }
+
+    /// Answers a job whose payload could not be produced, before any claim:
+    ///
+    ///   - missing (its row or object is gone, or does not match its reference): the job
+    ///     becomes `FAILED` with a `last_error` starting [#PAYLOAD_MISSING_PREFIX] and no
+    ///     attempt counted ([ProcessingTransitions#failUndelivered]); nothing is sent and the
+    ///     message is acked, `200 "payload missing"`. Retrying cannot bring it back. Like any
+    ///     `FAILED` job it holds a `BLOCK_ON_ERROR` group until an operator resolves it.
+    ///   - the store failed, or none is configured: a platform fault, not the subscriber's.
+    ///     No attempt is recorded and the job is not moved; `503 ack:false`, so the queue
+    ///     redelivers.
+    private static void unresolvable(Exchange ctx, State s, DispatchJob job, ReadFailure why) {
+        switch (why) {
+            case ReadFailure.Missing missing -> {
+                String reason = PAYLOAD_MISSING_PREFIX + ": the payload could not be read from the payload store ("
+                        + missing.message() + "); not retried";
+                try {
+                    s.transitions().failUndelivered(job.id(), job.createdAt(), reason);
+                } catch (RuntimeException e) {
+                    LOG.atError().setMessage("dispatch process: failing a job with a missing payload failed")
+                            .addKeyValue("job_id", job.id())
+                            .setCause(e)
+                            .log();
+                    ack(ctx, 500, false, "status update failed");
+                    return;
+                }
+                // Per job, unthrottled: each one names a job an operator must resolve.
+                LOG.atError().setMessage("dispatch failed: payload missing (not retried)")
+                        .addKeyValue("job_id", job.id())
+                        .addKeyValue("payload_id", missing.payloadId())
+                        .addKeyValue("reason", missing.message())
+                        .log();
+                emit(job.id(), "PayloadMissing", 0, false);
+                ack(ctx, 200, true, "payload missing");
+            }
+            case ReadFailure.StoreUnavailable unavailable -> {
+                logStoreFailure("dispatch process: payload store read failed; not delivered, the queue will redeliver",
+                        job, unavailable);
+                emit(job.id(), "PayloadUnavailable", 0, false);
+                ack(ctx, 503, false, "payload store unavailable");
+            }
+            case ReadFailure.StoreNotConfigured notConfigured -> {
+                logStoreFailure("dispatch process: the job's payload is in the payload store but no payload store is"
+                        + " configured (FC_PAYLOAD_STORE); not delivered, the queue will redeliver", job, notConfigured);
+                emit(job.id(), "PayloadUnavailable", 0, false);
+                ack(ctx, 503, false, "payload store not configured");
+            }
+        }
+    }
+
+    private static void logStoreFailure(String message, DispatchJob job, ReadFailure why) {
+        var held = STORE_UNAVAILABLE_LOG.admit();
+        if (held.isPresent()) {
+            LOG.atError().setMessage(message)
+                    .addKeyValue("job_id", job.id())
+                    .addKeyValue("payload_id", why.payloadId())
+                    .addKeyValue("reason", why.message())
+                    .addKeyValue("held_back", held.getAsLong())
+                    .log();
+        }
     }
 
     private static DeliveryCredentials.Resolved resolveCredentials(State s, DispatchJob job) {

@@ -10,6 +10,8 @@ import io.flowcatalyst.platform.dispatchjob.DispatchJobProjection;
 import io.flowcatalyst.platform.dispatchjob.DispatchJobRepository;
 import io.flowcatalyst.platform.dispatchjob.DispatchJobRepository.Facet;
 import io.flowcatalyst.platform.dispatchjob.DispatchJobRepository.ListFilter;
+import io.flowcatalyst.platform.dispatchjob.PayloadView;
+import io.flowcatalyst.platform.dispatchjob.ResolvedJob;
 import io.flowcatalyst.platform.dispatchjob.operations.Access;
 import io.flowcatalyst.platform.dispatchjob.operations.CancelCommand;
 import io.flowcatalyst.platform.dispatchjob.operations.CancelDispatchJob;
@@ -27,11 +29,14 @@ import io.flowcatalyst.platform.shared.auth.Visibility;
 import io.flowcatalyst.platform.shared.auth.Permission;
 import io.flowcatalyst.platform.shared.apicommon.QueryParams;
 import io.flowcatalyst.platform.shared.httperror.HttpError;
+import io.flowcatalyst.platform.shared.payloadstore.ReadFailure;
 import io.flowcatalyst.sdk.usecase.jdbc.UnitOfWork;
 import io.flowcatalyst.http.Exchange;
 import io.flowcatalyst.http.Group;
 import io.flowcatalyst.http.Handler;
 import io.flowcatalyst.http.Routes;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -73,8 +78,16 @@ import static io.flowcatalyst.platform.shared.auth.Permission.DISPATCH_JOB_VIEW_
 /// | POST | `/api/dispatch-jobs/requeue` | view | 200 [RequeueResponse] |
 /// | POST | `/api/dispatch-jobs/{id}/cancel` | view | 200 [DispatchJobResponse]; 404 not-found (byte-identical for out-of-scope); 409 `NOT_FAILED` |
 /// | POST | `/api/dispatch-jobs/{id}/complete` | view | 200 [DispatchJobResponse]; 404 not-found (byte-identical for out-of-scope); 409 `NOT_FAILED` |
-/// | POST | `/api/dispatch-jobs/{id}/sign` | view-raw | 200 [io.flowcatalyst.platform.dispatchjob.processing.SubscriberDelivery.Plan] (lockfile `DeliveryPlan`); 404 not-found (byte-identical for out-of-scope); always registered — see [SignState] |
+/// | POST | `/api/dispatch-jobs/{id}/sign` | view-raw | 200 [io.flowcatalyst.platform.dispatchjob.processing.SubscriberDelivery.Plan] (lockfile `DeliveryPlan`); 404 not-found (byte-identical for out-of-scope); 409 `PAYLOAD_MISSING`; 500 `PAYLOAD_UNAVAILABLE`; always registered — see [SignState] |
+///
+/// The payload (payload-store spec, "Readers"): the routes that return one job (`{id}`,
+/// `{id}/raw`, the reload after `{id}/cancel` and `{id}/complete`) read an offloaded
+/// payload from the payload store, and when it cannot be produced return the job without
+/// it, `payloadUnavailable: true`, never a 500. `sign` builds the plan over the resolved
+/// payload and refuses when it cannot. `{id}/attempts` and the lists load no payload.
 public final class DispatchJobApi {
+
+    private static final Logger LOG = LoggerFactory.getLogger(DispatchJobApi.class);
 
     /// Distinct values per facet on `filter-options` (spec §8).
     static final int FACET_LIMIT = 200;
@@ -200,7 +213,13 @@ public final class DispatchJobApi {
     /// route answered before.
     private static void getById(Exchange ctx, State s, Permission gate) {
         Checks.require(Auth.current(), gate);
-        ctx.json(DispatchJobResponse.from(Access.loadOwn(s.repo(), ctx.pathParam("id"))));
+        ctx.json(view(s, Access.loadOwn(s.repo(), ctx.pathParam("id"))));
+    }
+
+    /// One job returned with its payload: an offloaded one is read now; one that cannot be
+    /// read leaves `payloadUnavailable` set ([DispatchJobRepository#viewPayload]).
+    private static DispatchJobResponse view(State s, DispatchJob job) {
+        return DispatchJobResponse.from(job, s.repo().viewPayload(job));
     }
 
     /// PR-3, same as [#getById]: 404 byte-identical for missing vs. out-of-scope.
@@ -224,9 +243,34 @@ public final class DispatchJobApi {
         if (s.signing().check(ac, job) instanceof Result.Err<DispatchJob, DeliverySigningGuard.Refusal>(var refusal)) {
             throw HttpError.forbidden(refusal.message());
         }
+        ResolvedJob resolved = resolveForPlan(s, job);
         var credentials = s.credentials().resolveOrBare(job);
-        var plan = s.delivery().plan(job, credentials, Instant.now(s.clock()));
+        var plan = s.delivery().plan(resolved, credentials, Instant.now(s.clock()));
         ctx.json(plan);
+    }
+
+    /// The payload the plan is built over, read as a delivery would read it (payload-store
+    /// spec, "Readers"): a payload that is gone is `409 PAYLOAD_MISSING` (it cannot be
+    /// delivered), one that cannot be read now `500 PAYLOAD_UNAVAILABLE` (try again).
+    private static ResolvedJob resolveForPlan(SignState s, DispatchJob job) {
+        return switch (s.repo().resolve(job)) {
+            case Result.Ok<ResolvedJob, ReadFailure>(ResolvedJob r) -> r;
+            case Result.Err<ResolvedJob, ReadFailure>(ReadFailure why) -> {
+                LOG.atError().setMessage("dispatch plan: payload unavailable")
+                        .addKeyValue("job_id", job.id())
+                        .addKeyValue("payload_id", why.payloadId())
+                        .addKeyValue("reason", why.message())
+                        .log();
+                throw switch (why) {
+                    case ReadFailure.Missing _ -> HttpError.conflict("PAYLOAD_MISSING",
+                            "the job's payload is missing from the payload store; it cannot be delivered");
+                    case ReadFailure.StoreUnavailable _, ReadFailure.StoreNotConfigured _ ->
+                            HttpError.internal("PAYLOAD_UNAVAILABLE",
+                                    "the job's payload could not be read from the payload store; try again",
+                                    new IllegalStateException(why.message()));
+                };
+            }
+        };
     }
 
     /// Platform-scoped jobs (`null` client) are visible to anchors / super-admins only here.
@@ -259,7 +303,7 @@ public final class DispatchJobApi {
         Checks.require(Auth.current(), DISPATCH_JOB_VIEW);
         String id = ctx.pathParam("id");
         CancelDispatchJob.of(s.repo()).run(s.uow(), new CancelCommand(id), Auth.executionContext());
-        ctx.json(DispatchJobResponse.from(reload(s, id)));
+        ctx.json(view(s, reload(s, id)));
     }
 
     /// Same shape as [#cancel]; see [CompleteDispatchJob].
@@ -267,7 +311,7 @@ public final class DispatchJobApi {
         Checks.require(Auth.current(), DISPATCH_JOB_VIEW);
         String id = ctx.pathParam("id");
         CompleteDispatchJob.of(s.repo()).run(s.uow(), new CompleteCommand(id), Auth.executionContext());
-        ctx.json(DispatchJobResponse.from(reload(s, id)));
+        ctx.json(view(s, reload(s, id)));
     }
 
     /// Re-fetches the job after a cancel/complete so the SPA can refresh its
@@ -410,6 +454,9 @@ public final class DispatchJobApi {
 
     /// The full detail shape; `attempts` and `metadata` are omitted when
     /// empty (never `[]`), and `attempts` is never hydrated today (spec §1.1).
+    /// `payload` is the resolved payload, byte for byte; `payloadUnavailable` is `true`
+    /// when it could not be produced (and `payload` is then absent), omitted otherwise
+    /// (payload-store spec, "Readers").
     public record DispatchJobResponse(
             String id,
             String externalId,
@@ -420,6 +467,7 @@ public final class DispatchJobApi {
             String targetUrl,
             String protocol,
             String payload,
+            Boolean payloadUnavailable,
             String payloadContentType,
             boolean dataOnly,
             String eventId,
@@ -450,9 +498,19 @@ public final class DispatchJobApi {
             Instant completedAt,
             Long durationMillis) {
 
-        public static DispatchJobResponse from(DispatchJob j) {
+        /// `j` with its payload as `view` shows it: a read of one job resolves the payload
+        /// first, so there is no way to build this from a job's unread payload.
+        public static DispatchJobResponse from(DispatchJob j, PayloadView view) {
+            String payload = switch (view) {
+                case PayloadView.Shown(String shown) -> shown;
+                case PayloadView.Unavailable _ -> null;
+            };
+            Boolean unavailable = switch (view) {
+                case PayloadView.Shown _ -> null;
+                case PayloadView.Unavailable _ -> Boolean.TRUE;
+            };
             return new DispatchJobResponse(j.id(), j.externalId(), j.kind().name(), j.code(), j.source(), j.subject(),
-                    j.targetUrl(), j.protocol().name(), j.payload(), j.payloadContentType(), j.dataOnly(), j.eventId(),
+                    j.targetUrl(), j.protocol().name(), payload, unavailable, j.payloadContentType(), j.dataOnly(), j.eventId(),
                     j.correlationId(), j.clientId(), j.subscriptionId(), j.serviceAccountId(), j.dispatchPoolId(),
                     j.messageGroup(), j.mode().name(), j.sequence(), j.timeoutSeconds(), j.schemaId(), j.maxRetries(),
                     j.retryStrategy().wire(), j.status().name(), j.attemptCount(), j.lastError(), List.of(),

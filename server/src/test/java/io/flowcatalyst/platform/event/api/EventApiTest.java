@@ -133,7 +133,8 @@ class EventApiTest {
 
         var first = body.get(0);
         assertThat(first.propertyNames()).containsExactly(
-                "id", "type", "source", "subject", "time", "application", "subdomain", "aggregate", "messageGroup", "correlationId", "projectedAt");
+                "id", "type", "source", "subject", "time", "application", "subdomain", "aggregate", "messageGroup", "correlationId", "projectedAt",
+                "dataSize"); // the payload table's dataSize (wire contract 2026-11-20), the one field that is new on a legacy row
         assertThat(first.get("type").asText()).isEqualTo(SHIPPED);
         assertThat(first.get("source").asText()).isEqualTo("platform:admin");
         assertThat(first.get("subject").asText()).isEqualTo("platform.shipment." + entity);
@@ -148,7 +149,8 @@ class EventApiTest {
 
         var a = body.get(2);
         assertThat(a.propertyNames()).containsExactly(
-                "id", "type", "source", "subject", "time", "application", "subdomain", "aggregate", "messageGroup", "correlationId", "clientId", "projectedAt");
+                "id", "type", "source", "subject", "time", "application", "subdomain", "aggregate", "messageGroup", "correlationId", "clientId", "projectedAt",
+                "dataSize");
         assertThat(a.get("clientId").asText()).isEqualTo(CLIENT_A);
     }
 
@@ -234,7 +236,7 @@ class EventApiTest {
     void getByIdAnswersTheFullEnvelope() {
         var e = ok(http.get("/api/events/" + sinkRow, ANCHOR));
         assertThat(e.propertyNames()).containsExactly(
-                "id", "specVersion", "type", "source", "subject", "time", "data", "contextData", "deduplicationId",
+                "id", "specVersion", "type", "source", "subject", "time", "data", "dataSize", "contextData", "deduplicationId",
                 "messageGroup", "correlationId", "application", "subdomain", "aggregate", "projectedAt", "createdAt");
         assertThat(e.get("specVersion").asText()).isEqualTo("1.0");
         assertThat(e.get("type").asText()).isEqualTo(SHIPPED);

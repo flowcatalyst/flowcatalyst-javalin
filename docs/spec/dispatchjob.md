@@ -162,6 +162,7 @@ Transitions and their **owners**:
 | `QUEUED` → `PROCESSING` | processing endpoint (`markInProgress`) | `status='PROCESSING'`, `last_attempt_at=updated_at=now()` |
 | `PROCESSING` → `COMPLETED` | processing (`markCompleted`) | `completed_at`, `duration_millis`, `updated_at` |
 | `PROCESSING` → `FAILED` | processing (`markFailed`, `attempt ≥ max_retries`) | `completed_at`, `duration_millis`, `last_error`, `updated_at` |
+| live → `FAILED`, nothing sent (`FAIL_UNDELIVERED`) | processing (`failUndelivered`, the job's payload is gone, §2.3) | `completed_at`, `last_error` (`PAYLOAD_MISSING: …`), `updated_at`; `attempt_count`, `last_attempt_at`, `scheduled_for`, `duration_millis` left |
 | `PROCESSING` → `PENDING` (retry) | processing (`scheduleRetry`) | `attempt_count+1`, `scheduled_for=now+backoff`, `last_error`, `last_attempt_at=now()` |
 | `PROCESSING`/`QUEUED` → `PENDING` (defer, no budget) | processing (`reschedule`) | `scheduled_for`, `updated_at` only |
 | **any → `PENDING` (requeue)** | **this unit — [RequeueDispatchJobs](#6-operations)** | `status='PENDING'`, `scheduled_for=NULL`, `attempt_count=0`, `completed_at=NULL`, `duration_millis=NULL`, `last_error=NULL`, `updated_at=now()` |
@@ -267,6 +268,60 @@ landed and where):
   The **router's own** `io.flowcatalyst.router.wire.DispatchMode` is a
   separate class, untouched here (owned by a concurrent unit).
 
+### 2.3 The payload in the payload table (payload-store spec, slice 2)
+
+From V37 a job row may carry a `payload_id`; its payload is then the `msg_payloads`
+row `(payload_id, the job's own created_at)` (the producer's bytes, or a reference
+into the payload store) and its own `payload` column is not used. Several jobs of
+one event share the event's row. A row without one reads exactly as before. No
+writer in this port produces the new shape yet (slice 3).
+
+- **Loading never reads the payload store.** `findById`, `findByIds` and
+  `findRecentRaw` share one hydration path that joins each selected row to its
+  payload row by primary key (`PayloadJoin`). A job of the new shape carries that
+  row (`DispatchJob.PayloadSource.Row`), with its payload in `payload()` when the
+  row holds it in the database and `null` when it is offloaded. The claim, the
+  status transitions and the operator actions use these loads.
+- **`ResolvedJob` is the only thing a delivery or a plan is built from**
+  (`SubscriberDelivery.deliver` / `plan`, `DeliveryPayload.build` take it), and
+  `ResolvedJob.resolve(job, payloadService)` is the only way to make one; it reads
+  an offloaded payload. A path that loaded a job without resolving it cannot
+  deliver or sign it: it does not compile.
+- **Reads of one job** (`{id}`, `{id}/raw`, the reload after `{id}/cancel` and
+  `{id}/complete`) resolve the payload (`DispatchJobRepository.viewPayload`); when it
+  cannot be produced the job is still returned, `payload` absent and
+  `payloadUnavailable: true`, logged at error, never a 500. `payload` is the payload
+  row's text byte for byte. `{id}/attempts` and the lists resolve nothing.
+- **`{id}/sign`** resolves the payload and builds the plan over it: missing → 409
+  `PAYLOAD_MISSING` ("the job's payload is missing from the payload store; it cannot
+  be delivered"); store failed or not configured → 500 `PAYLOAD_UNAVAILABLE` ("the
+  job's payload could not be read from the payload store; try again").
+- **The debug list** (`GET /bff/debug/dispatch-jobs`): `payloadLength` is the payload
+  row's `size` for the new shape (no store read), the payload column's UTF-8 length
+  for a legacy job.
+- **Delivery** (`POST /api/dispatch/process`), after the terminal and group checks
+  and **before the claim**: the payload is resolved. The body of a `dataOnly` job is
+  exactly the payload row's bytes and the signature is computed over exactly them;
+  the envelope's `data` is parsed from them as before.
+  - Store failed: `503 {"ack":false,"message":"payload store unavailable"}`; not
+    configured: `503 {"ack":false,"message":"payload store not configured"}`. No
+    attempt recorded, no retry budget spent, the job not moved; the queue
+    redelivers. Logged at error, throttled to one line a minute.
+  - Missing (row or object gone, or not matching its reference): `failUndelivered`
+    (`FAIL_UNDELIVERED`, from a live status only) → `FAILED`, `completed_at` set,
+    `last_error` = `PAYLOAD_MISSING: the payload could not be read from the payload
+    store (<cause>); not retried`, no attempt counted, nothing sent; answered
+    `200 {"ack":true,"message":"payload missing"}`. Like any `FAILED` job it holds a
+    `BLOCK_ON_ERROR` group (the holding statuses are `FAILED`/`ERROR` whatever the
+    transition) until an operator requeues or cancels it. If the status update
+    itself fails: `500 {"ack":false,"message":"status update failed"}`, nothing sent.
+  - There is no stale-claim takeover in this port (a lost claim answers 200
+    "already claimed"), so Go's second resolution after a takeover has no
+    counterpart.
+- `ProcessingTransitions.failUndelivered` has a default that refuses (so a seam
+  written before the payload table compiles); the lifecycle overrides it, and a
+  refusal is answered as a failed status update.
+
 ## 3. HTTP surface (lockfile)
 
 All routes require a bearer; every error is the `ErrorModel` envelope.
@@ -297,7 +352,7 @@ timestamps RFC 3339, 6 fractional digits, `Z`):
 | Schema | Fields | Notes |
 |---|---|---|
 | `DispatchJobRead` | `id, eventId?, subscriptionId?, clientId?, application?, subdomain?, aggregate?, code, source?, subject?, status, kind, targetUrl, mode, dispatchMode, correlationId?, scheduledFor?, createdAt, updatedAt, completedAt?, lastAttemptAt?, attemptCount` | `dispatchMode` always equals `mode` (legacy duplicate); `clientIdentifier` and `priority` exist in the schema but are **never emitted** |
-| `DispatchJobResponse` | `id, externalId?, kind, code, source?, subject?, targetUrl, protocol, payload?, payloadContentType, dataOnly, eventId?, correlationId?, clientId?, subscriptionId?, serviceAccountId?, dispatchPoolId?, messageGroup?, mode, sequence, timeoutSeconds, schemaId?, maxRetries, retryStrategy, status, attemptCount, lastError?, attempts?, metadata?, idempotencyKey?, createdAt, updatedAt, scheduledFor?, expiresAt?, lastAttemptAt?, completedAt?, durationMillis?` | `attempts` and `metadata` are **omitted when empty** (never `[]`); `attempts` is therefore never present today (§1.1) |
+| `DispatchJobResponse` | `id, externalId?, kind, code, source?, subject?, targetUrl, protocol, payload?, payloadUnavailable?, payloadContentType, dataOnly, eventId?, correlationId?, clientId?, subscriptionId?, serviceAccountId?, dispatchPoolId?, messageGroup?, mode, sequence, timeoutSeconds, schemaId?, maxRetries, retryStrategy, status, attemptCount, lastError?, attempts?, metadata?, idempotencyKey?, createdAt, updatedAt, scheduledFor?, expiresAt?, lastAttemptAt?, completedAt?, durationMillis?` | `attempts` and `metadata` are **omitted when empty** (never `[]`); `attempts` is therefore never present today (§1.1) |
 | `AttemptDTO` | `attemptNumber, attemptedAt, completedAt?, durationMillis?, responseCode?, responseBody?, success, errorMessage?, errorType?` | |
 | `MetadataDTO` | `key, value` | |
 | `RequeueRequest` | `ids[]` | required |

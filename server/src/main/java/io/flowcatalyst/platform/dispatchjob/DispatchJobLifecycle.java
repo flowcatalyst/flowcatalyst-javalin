@@ -139,6 +139,9 @@ public final class DispatchJobLifecycle implements ProcessingTransitions {
         COMPLETE(Statuses.LIVE, "COMPLETED"),
         /// Callback outcome: retries exhausted / credentials refused.
         FAIL(Statuses.LIVE, "FAILED"),
+        /// Callback outcome before anything was sent: the payload is gone (`PAYLOAD_MISSING`,
+        /// payload-store spec). Stamps `completed_at` and `last_error`; no attempt counted.
+        FAIL_UNDELIVERED(Statuses.LIVE, "FAILED"),
         /// Callback outcome: retryable failure, budget remains.
         SCHEDULE_RETRY(Statuses.LIVE, "PENDING"),
         /// Callback outcome: cooperative deferral, or the delivery-time hold-back revert.
@@ -540,6 +543,22 @@ public final class DispatchJobLifecycle implements ProcessingTransitions {
     public void markFailed(String id, Instant createdAt, String lastError) {
         leavePending(pool(), Transition.FAIL, "FAILED", Selector.one(id, createdAt),
                 Changes.of("last_error = ?", lastError), Instant.now());
+    }
+
+    /// A terminal failure found before anything was sent (payload-store spec, "Delivery":
+    /// the job's payload is gone, so retrying cannot bring it back): a live job →
+    /// `FAILED`, stamping `completed_at` and `last_error = reason`. Unlike [#markFailed]
+    /// it is not the end of a run of attempts: `attempt_count`, `last_attempt_at`,
+    /// `scheduled_for` and `duration_millis` are left as they are. Like any `FAILED` job it
+    /// holds a `BLOCK_ON_ERROR` group ([DispatchJobRepository#HOLDING_STATUSES_SQL]) until an
+    /// operator requeues or cancels it.
+    ///
+    /// @return whether the job moved (`false`: it was not live any more; counted as a refusal)
+    @Override
+    public boolean failUndelivered(String id, Instant createdAt, String reason) {
+        Instant now = Instant.now();
+        return !leavePending(pool(), Transition.FAIL_UNDELIVERED, "FAILED", Selector.one(id, createdAt),
+                Changes.of("completed_at = ?, last_error = ?", now, reason), now).isEmpty();
     }
 
     /// Retryable failure, budget remains: a live job → `PENDING` at `scheduledFor`,

@@ -213,8 +213,8 @@ public final class Platform {
     private final SigningKeys signingKeys;
     private final UnitOfWork uow;
     /// The payload store service (Go hand-off `docs/java-handoff-2026-11-20-payload-table.md`),
-    /// built once by [Server]. Held here for the event and dispatch-job readers and writers;
-    /// nothing reads it yet.
+    /// built once by [Server]. The event and dispatch-job readers and the delivery callback
+    /// resolve offloaded payloads through it; the writers (a later slice) do not use it yet.
     private final PayloadService payloads;
 
     public Platform(Env env, io.flowcatalyst.platform.shared.database.Pools pools, SigningKeys signingKeys,
@@ -460,7 +460,9 @@ public final class Platform {
         IdentityProviderApi.register(routes, new IdentityProviderApi.State(identityProviderRepo, emailDomainMappingRepo, uow,
                 ClientSecretEncryption.of(Encryption.fromKeys(env.appKey(), env.appKeyPrevious())), oidcClients::invalidate));
         LoginAttemptApi.register(routes, new LoginAttemptApi.State(new LoginAttemptRepository(pool)));
-        var dispatchJobRepo = new DispatchJobRepository(pool);
+        // Reads a job's payload row beside it; resolves an offloaded payload through the
+        // platform's payload service for delivery, the plan and the detail reads.
+        var dispatchJobRepo = new DispatchJobRepository(pool, payloads);
         // The one owner of the dispatch-job status column (and of every insert into the table);
         // the repository above only reads. Over the same routed pool.
         var dispatchJobLifecycle = new DispatchJobLifecycle(pool);
@@ -540,13 +542,13 @@ public final class Platform {
             var dispatchAuthVerifier = HmacTokenVerifier.fromAppKeys(env.appKey(), env.appKeyPrevious());
             SettledApi.register(routes.in(Group.DISPATCH), new SettledApi.State(dispatchJobLifecycle, dispatchAuthVerifier));
             ProcessingApi.register(routes.in(Group.DISPATCH), new ProcessingApi.State(dispatchJobRepo, dispatchJobLifecycle, dispatchAuthVerifier,
-                    subscriberDelivery, deliveryCredentials, Clock.systemUTC()));
+                    subscriberDelivery, deliveryCredentials, Clock.systemUTC(), payloads));
         } else {
             LOG.warn("FLOWCATALYST_APP_KEY not configured; /api/dispatch/settled and /api/dispatch/process are not mounted");
         }
         var appDocRepo = new AppDocRepository(pool);
         DocsApi.register(routes, new DocsApi.State(appDocRepo, applicationRepo, PublishedDocs.load()));
-        var eventRepo = new EventRepository(pool);
+        var eventRepo = new EventRepository(pool, payloads);
         var eventApiState = new EventApi.State(eventRepo);
         EventApi.register(routes, eventApiState);
         // SDK ingest (docs/spec/sdk-ingest.md): infra batch inserts, no unit of work — the POSTs

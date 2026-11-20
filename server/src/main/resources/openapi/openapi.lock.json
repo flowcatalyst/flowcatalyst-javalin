@@ -3533,6 +3533,10 @@
           "payloadContentType": {
             "type": "string"
           },
+          "payloadUnavailable": {
+            "description": "True when the job's payload could not be read from the payload store for this response (the store failed, or the payload is missing); payload is then absent. Absent otherwise.",
+            "type": "boolean"
+          },
           "protocol": {
             "type": "string"
           },
@@ -3862,6 +3866,15 @@
           "correlationId": {
             "type": "string"
           },
+          "dataOffloaded": {
+            "description": "True when a list left the data out because it is held in the payload store; the event's detail route returns it. Absent otherwise.",
+            "type": "boolean"
+          },
+          "dataSize": {
+            "description": "The data's length in bytes, whether it is held in the database or in the payload store. Absent when the event has no data.",
+            "format": "int64",
+            "type": "integer"
+          },
           "id": {
             "type": "string"
           },
@@ -3936,6 +3949,15 @@
             "type": "string"
           },
           "data": {},
+          "dataSize": {
+            "description": "The data's length in bytes, whether it is held in the database or in the payload store. Absent when the event has no data.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "dataUnavailable": {
+            "description": "True when the data could not be read from the payload store for this response (the store failed, or the payload is missing); data is then absent. Absent otherwise.",
+            "type": "boolean"
+          },
           "deduplicationId": {
             "type": "string"
           },
@@ -5967,6 +5989,7 @@
             "type": "string"
           },
           "payloadLength": {
+            "description": "The payload's length in bytes, whether it is held in the database or in the payload store",
             "format": "int64",
             "type": "integer"
           },
@@ -6061,6 +6084,19 @@
             "type": "string"
           },
           "data": {},
+          "dataOffloaded": {
+            "description": "True when a list left the data out because it is held in the payload store; the event's detail route returns it. Absent otherwise.",
+            "type": "boolean"
+          },
+          "dataSize": {
+            "description": "The data's length in bytes, whether it is held in the database or in the payload store. Absent when the event has no data.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "dataUnavailable": {
+            "description": "True when the data could not be read from the payload store for this response (the store failed, or the payload is missing); data is then absent. Absent otherwise.",
+            "type": "boolean"
+          },
           "deduplicationId": {
             "type": "string"
           },

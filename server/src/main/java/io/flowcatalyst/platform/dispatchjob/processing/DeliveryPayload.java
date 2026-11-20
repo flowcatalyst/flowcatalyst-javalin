@@ -1,6 +1,7 @@
 package io.flowcatalyst.platform.dispatchjob.processing;
 
 import io.flowcatalyst.platform.dispatchjob.DispatchJob;
+import io.flowcatalyst.platform.dispatchjob.ResolvedJob;
 import io.flowcatalyst.platform.shared.json.Json;
 import tools.jackson.core.JacksonException;
 
@@ -9,7 +10,9 @@ import java.nio.charset.StandardCharsets;
 /// Builds the body [SubscriberDelivery] sends to the real subscriber
 /// (dispatch-seam spec §5 "Delivery request construction", Go
 /// `buildPayload`): the raw `payload` bytes in `data_only` mode, otherwise a
-/// CloudEvents-ish envelope.
+/// CloudEvents-ish envelope. Built from a [ResolvedJob] only, so the payload is in hand:
+/// for a job of the new shape it is the payload row's bytes (payload-store spec,
+/// "Delivery"), the producer's, sent unchanged in `data_only` mode.
 public final class DeliveryPayload {
 
     private static final byte[] EMPTY_OBJECT = "{}".getBytes(StandardCharsets.UTF_8);
@@ -17,7 +20,8 @@ public final class DeliveryPayload {
     private DeliveryPayload() {
     }
 
-    /// `job.payload` verbatim when `dataOnly`, else the envelope below.
+    /// The payload verbatim when `dataOnly` (`{}` when there is none), else the envelope
+    /// below.
     /// `attemptNumber` is 1-based — this attempt, not the count already
     /// consumed (`job.attemptCount() + 1`). `clientCode` is the client's
     /// `identifier` slug ([ClientCodeResolver], `docs/spec/webhook-client-code.md`
@@ -35,11 +39,12 @@ public final class DeliveryPayload {
     /// `data` embeds `payload` as parsed JSON when it parses; a **non-JSON**
     /// payload string passes through as the literal string value of `data`
     /// rather than being dropped (spec §5).
-    public static byte[] build(DispatchJob job, String clientCode) {
+    public static byte[] build(ResolvedJob resolved, String clientCode) {
+        DispatchJob job = resolved.job();
         if (job.dataOnly()) {
-            return job.payload() == null ? EMPTY_OBJECT : job.payload().getBytes(StandardCharsets.UTF_8);
+            return resolved.hasPayload() ? resolved.payloadBytes() : EMPTY_OBJECT.clone();
         }
-        Object data = job.payload() == null ? null : dataValue(job.payload());
+        Object data = resolved.hasPayload() ? dataValue(resolved.payloadText()) : null;
         var envelope = new Envelope(job.id(), job.code(), job.attemptCount() + 1, job.source(), job.subject(),
                 job.correlationId(), job.messageGroup(), job.clientId(), clientCode, data);
         return Json.write(envelope).getBytes(StandardCharsets.UTF_8);

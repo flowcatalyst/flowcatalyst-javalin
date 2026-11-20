@@ -190,7 +190,8 @@ public final class EventApi {
     // ── Wire DTOs (lockfile components) ────────────────────────────────────
 
     /// The slim list row (spec §2): optional fields omitted when absent;
-    /// `projectedAt` always present.
+    /// `projectedAt` always present. `dataSize` and `dataOffloaded` as
+    /// [EventDataFields] say (the row carries no data).
     public record EventRead(
             String id,
             String type,
@@ -203,21 +204,61 @@ public final class EventApi {
             String messageGroup,
             String correlationId,
             String clientId,
-            Instant projectedAt) {
+            Instant projectedAt,
+            Integer dataSize,
+            Boolean dataOffloaded) {
 
         public static EventRead from(Event e) {
             var p = e.projection();
             return new EventRead(e.id(), e.type(), e.source(), e.subject(), e.time(),
                     p == null ? null : p.application(), p == null ? null : p.subdomain(), p == null ? null : p.aggregate(),
                     e.messageGroup(), e.correlationId(), e.clientId(),
-                    p == null ? e.createdAt() : p.projectedAt());
+                    p == null ? e.createdAt() : p.projectedAt(),
+                    EventDataFields.dataSize(e), EventDataFields.dataOffloaded(e));
+        }
+    }
+
+    /// The payload-table fields of the event DTOs (payload-store spec, "Readers"; Go
+    /// `event/api/dto.go`), each omitted when it says nothing:
+    ///
+    /// | Field | Value | On |
+    /// |---|---|---|
+    /// | `dataSize` | the data's length in bytes, held in the database or in the payload store; absent when there is none (or it is not known) | every event DTO |
+    /// | `dataOffloaded` | `true` when a list left the data out because it is in the payload store | the list row [EventRead], the debug [io.flowcatalyst.platform.bff.api.DebugBff.RawEventResponse] |
+    /// | `dataUnavailable` | `true` when a read of one event could not produce the data | [EventResponse], the debug raw event |
+    public static final class EventDataFields {
+
+        private EventDataFields() {
+        }
+
+        /// `dataSize`: the state's size, `null` (omitted) when it is 0.
+        public static Integer dataSize(Event e) {
+            int size = e.dataState().size();
+            return size > 0 ? size : null;
+        }
+
+        /// `dataOffloaded`: `true` for [Event.DataState.LeftOut], else `null` (omitted).
+        public static Boolean dataOffloaded(Event e) {
+            return switch (e.dataState()) {
+                case Event.DataState.LeftOut _ -> Boolean.TRUE;
+                case Event.DataState.Present _, Event.DataState.Absent _, Event.DataState.Unavailable _ -> null;
+            };
+        }
+
+        /// `dataUnavailable`: `true` for [Event.DataState.Unavailable], else `null` (omitted).
+        public static Boolean dataUnavailable(Event e) {
+            return switch (e.dataState()) {
+                case Event.DataState.Unavailable _ -> Boolean.TRUE;
+                case Event.DataState.Present _, Event.DataState.Absent _, Event.DataState.LeftOut _ -> null;
+            };
         }
     }
 
     /// The full envelope (spec §2). `specVersion`, `subject` and
     /// `deduplicationId` are required on the wire and emitted as `""` for a
     /// `NULL` column (open question 2); `data` omitted when absent;
-    /// `contextData` omitted when empty.
+    /// `contextData` omitted when empty; `dataSize` and `dataUnavailable` as
+    /// [EventDataFields] say.
     public record EventResponse(
             String id,
             String specVersion,
@@ -226,6 +267,8 @@ public final class EventApi {
             String subject,
             Instant time,
             JsonNode data,
+            Integer dataSize,
+            Boolean dataUnavailable,
             @JsonInclude(JsonInclude.Include.NON_EMPTY) List<ContextEntryDTO> contextData,
             String deduplicationId,
             String clientId,
@@ -245,7 +288,8 @@ public final class EventApi {
         public static EventResponse from(Event e) {
             var p = e.projection();
             return new EventResponse(e.id(), orEmpty(e.specVersion()), e.type(), e.source(), orEmpty(e.subject()), e.time(),
-                    e.data(), e.context().stream().map(ContextEntryDTO::from).toList(),
+                    e.data(), EventDataFields.dataSize(e), EventDataFields.dataUnavailable(e),
+                    e.context().stream().map(ContextEntryDTO::from).toList(),
                     orEmpty(e.deduplicationId()), e.clientId(), e.messageGroup(), e.correlationId(), e.causationId(),
                     p == null ? null : p.application(), p == null ? null : p.subdomain(), p == null ? null : p.aggregate(),
                     p == null ? null : p.projectedAt(), e.createdAt());

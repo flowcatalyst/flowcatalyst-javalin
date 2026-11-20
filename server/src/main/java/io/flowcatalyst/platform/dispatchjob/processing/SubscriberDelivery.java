@@ -4,6 +4,7 @@ import io.flowcatalyst.platform.shared.Failures;
 import io.flowcatalyst.platform.dispatchjob.Attempt;
 import io.flowcatalyst.platform.dispatchjob.AttemptErrorType;
 import io.flowcatalyst.platform.dispatchjob.DispatchJob;
+import io.flowcatalyst.platform.dispatchjob.ResolvedJob;
 import io.flowcatalyst.platform.shared.json.Json;
 import io.flowcatalyst.router.wire.WebhookSigner;
 import tools.jackson.core.JacksonException;
@@ -90,10 +91,12 @@ public final class SubscriberDelivery {
     /// is names only — except `Authorization`, which is masked
     /// ([#MASKED_BEARER]): this is the one place in the codebase that is
     /// allowed to show header values at all, and it still never shows the
-    /// bearer (mutant: return the raw bearer).
-    public Plan plan(DispatchJob job, DeliveryCredentials.Resolved credentials, Instant at) {
+    /// bearer (mutant: return the raw bearer). Takes a [ResolvedJob]: the plan is built
+    /// over the payload a delivery would send.
+    public Plan plan(ResolvedJob resolved, DeliveryCredentials.Resolved credentials, Instant at) {
+        DispatchJob job = resolved.job();
         String clientCode = clientCodes.identifierFor(job.clientId());
-        byte[] body = DeliveryPayload.build(job, clientCode);
+        byte[] body = DeliveryPayload.build(resolved, clientCode);
         BuiltRequest built = buildRequest(job, body, credentials, at, clientCode);
         return new Plan(built.info(), maskedHeaders(built.request()), new String(body, StandardCharsets.UTF_8));
     }
@@ -114,15 +117,18 @@ public final class SubscriberDelivery {
         return headers;
     }
 
-    /// Delivers `job`'s payload to its `target_url` and classifies the
+    /// Delivers the job's payload to its `target_url` and classifies the
     /// result. `at` is the clock reading used for the signature timestamp
-    /// (spec §5) — passed in so tests can pin it.
-    public DeliveryResult deliver(DispatchJob job, DeliveryCredentials.Resolved credentials, Instant at) {
+    /// (spec §5) — passed in so tests can pin it. Takes a [ResolvedJob]: a job loaded
+    /// without its payload cannot be delivered. The signature is computed over exactly
+    /// the bytes sent.
+    public DeliveryResult deliver(ResolvedJob resolved, DeliveryCredentials.Resolved credentials, Instant at) {
+        DispatchJob job = resolved.job();
         // Resolved once per delivery and threaded into both the body (non-dataOnly
         // envelope) and the header below, so the two can never disagree on whether
         // this job's client resolved (webhook-client-code spec R1/R2).
         String clientCode = clientCodes.identifierFor(job.clientId());
-        byte[] body = DeliveryPayload.build(job, clientCode);
+        byte[] body = DeliveryPayload.build(resolved, clientCode);
         BuiltRequest built;
         try {
             built = buildRequest(job, body, credentials, at, clientCode);

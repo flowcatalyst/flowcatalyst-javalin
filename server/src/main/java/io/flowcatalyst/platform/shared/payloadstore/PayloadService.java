@@ -75,6 +75,15 @@ public final class PayloadService {
         return service;
     }
 
+    /// The service of a component built without the platform's (a test, a tool, a
+    /// repository constructed over a bare data source): the default configuration and no
+    /// store. It resolves a payload held in the database and answers an offloaded one with
+    /// [ReadFailure.StoreNotConfigured], so such a component still reads legacy rows and
+    /// rows whose payload is in the database. It logs nothing at construction.
+    public static PayloadService none() {
+        return new PayloadService(PayloadConfig.defaults(), null, Clock.systemUTC(), Tsid::generate);
+    }
+
     /// The service over `store` (`null` for none) instead of the one the configuration
     /// names: for tests, with an in-memory or a failing store, a fixed clock and fixed ids.
     static PayloadService withStore(PayloadConfig config, ObjectStore store, Clock clock, Supplier<String> ids) {

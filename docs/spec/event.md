@@ -131,6 +131,39 @@ because it is what proves a sink row reads back whole. `context_data` is a
 JSON array of `{key, value}`; `NULL`, empty, or non-array content reads as an
 empty list.
 
+## 6a. The data in the payload table (payload-store spec, slice 2)
+
+From V37 a row of either table may carry a `payload_id`; its data is then the
+`msg_payloads` row `(payload_id, the row's own created_at)` and its own `data`
+column is not used. A row without one (the legacy shape) reads exactly as before.
+No writer in this port produces the new shape yet (slice 3), so until then the
+only wire change is `dataSize` on legacy rows. Behaviour, in `EventRepository`:
+
+| Read | The payload row | Data returned | Wire fields |
+|---|---|---|---|
+| list (`findWithFilters`, `findRecentRaw`) | joined by primary key after the list's own filter, order and limit (`PayloadJoin`, a `LEFT JOIN LATERAL`) | held in the database: returned; offloaded: left out | `dataSize`; `dataOffloaded: true` when left out |
+| one event (`findById`, `findRawById`) | joined the same way; an offloaded payload is read from the payload store (`PayloadService.resolve`) | resolved; when it cannot be (store failed, not configured, payload missing) the event is returned without data and the failure logged at error | `dataSize`; `dataUnavailable: true` when it could not be produced |
+
+- **No list ever calls the payload store**, whatever its page size.
+- **Data of the new shape is the producer's bytes**, embedded in the response as
+  a JSON value compacted (insignificant whitespace removed) and otherwise as sent:
+  key order, a repeated key and the spelling of numbers and escapes are kept
+  (`RawJson`, a raw value written verbatim). Text that is not one JSON value is a
+  data fault, as for the legacy columns.
+- **`dataSize`**: the payload row's `size` for the new shape; for a legacy row the
+  length in bytes of the stored text it read (the JSONB rendering on `msg_events`,
+  the projected text on `msg_events_read`); omitted when there is no data, and
+  when a payload id's row is not found (size 0).
+- A `payload_id` whose row is not found reads as no data in a list and as
+  `dataUnavailable` on a read of one event.
+- Which DTO carries which field (the lock's, Go `event/api/dto.go`): `EventRead`
+  (the three list routes) `dataSize`, `dataOffloaded`; `EventResponse` (`/{id}`)
+  `dataSize`, `dataUnavailable`; the debug `RawEventResponse` (`/bff/debug/events`
+  and `/{id}`) all three. All optional, omitted when they say nothing.
+- A repository built without the platform's payload service (`PayloadService.none()`:
+  tests, tools) reads legacy rows and data held in the database in full; offloaded
+  data reads as unavailable.
+
 ## 7. Repository guards (constants)
 
 | Guard | Value | Load-bearing or accident? |

@@ -1,8 +1,10 @@
 package io.flowcatalyst.platform.dispatchjob;
 
 import io.flowcatalyst.platform.shared.dispatch.DispatchMode;
+import io.flowcatalyst.platform.shared.payloadstore.JoinedPayload;
 import io.flowcatalyst.sdk.usecase.HasId;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
@@ -25,7 +27,11 @@ import java.util.Objects;
 /// @param subject            optional subject
 /// @param targetUrl          delivery URL
 /// @param protocol           always `HTTP_WEBHOOK`
-/// @param payload            optional body text (not on the projection)
+/// @param payload            optional body text (not on the projection): the payload
+///                            column for a job of the legacy shape; for a job of the new
+///                            shape the payload row's text when the row holds it in the
+///                            database, `null` when it is offloaded (or the row is gone)
+///                            until [ResolvedJob#resolve] reads it
 /// @param payloadContentType body content type, `application/json` by default
 /// @param dataOnly           whether only the data payload is delivered
 /// @param eventId            optional source event
@@ -72,6 +78,11 @@ import java.util.Objects;
 /// @param lastAttemptAt      optional last attempt time
 /// @param completedAt        optional terminal time
 /// @param durationMillis     optional end-to-end duration
+/// @param payloadSource      where the payload is kept: the payload column (legacy) or the
+///                            `msg_payloads` row `payload_id` names (payload-store spec, V37).
+///                            A read never calls the payload store; delivery, the delivery
+///                            plan and the reads of one job that return the payload go
+///                            through [ResolvedJob]
 public record DispatchJob(
         String id,
         String externalId,
@@ -111,7 +122,8 @@ public record DispatchJob(
         Instant expiresAt,
         Instant lastAttemptAt,
         Instant completedAt,
-        Long durationMillis) implements HasId {
+        Long durationMillis,
+        PayloadSource payloadSource) implements HasId {
 
     /// The content type a job reads with when the column is `NULL` (spec §8).
     public static final String DEFAULT_PAYLOAD_CONTENT_TYPE = "application/json";
@@ -133,6 +145,24 @@ public record DispatchJob(
                 lastAttemptAt, completedAt, durationMillis);
     }
 
+    /// The shape every caller had before the payload table: a job of the legacy shape,
+    /// its payload in its own column.
+    public DispatchJob(String id, String externalId, DispatchJobKind kind, String code, String source, String subject,
+                       String targetUrl, Protocol protocol, String payload, String payloadContentType,
+                       boolean dataOnly, String eventId, String correlationId, String clientId, String subscriptionId,
+                       String serviceAccountId, String dispatchPoolId, String messageGroup, DispatchMode mode,
+                       int sequence, int timeoutSeconds, String schemaId, int maxRetries, RetryStrategy retryStrategy,
+                       DispatchJobStatus status, int attemptCount, String lastError, List<Metadata> metadata,
+                       String idempotencyKey, String descriptor, String queue, String connectionId, Instant createdAt,
+                       Instant updatedAt, Instant scheduledFor, Instant expiresAt, Instant lastAttemptAt,
+                       Instant completedAt, Long durationMillis) {
+        this(id, externalId, kind, code, source, subject, targetUrl, protocol, payload, payloadContentType, dataOnly,
+                eventId, correlationId, clientId, subscriptionId, serviceAccountId, dispatchPoolId, messageGroup, mode,
+                sequence, timeoutSeconds, schemaId, maxRetries, retryStrategy, status, attemptCount, lastError,
+                metadata, idempotencyKey, descriptor, queue, connectionId, createdAt, updatedAt, scheduledFor,
+                expiresAt, lastAttemptAt, completedAt, durationMillis, PayloadSource.Column.INSTANCE);
+    }
+
     public DispatchJob {
         Objects.requireNonNull(id, "id");
         Objects.requireNonNull(kind, "kind");
@@ -146,6 +176,36 @@ public record DispatchJob(
         metadata = metadata == null ? List.of() : List.copyOf(metadata);
         Objects.requireNonNull(createdAt, "createdAt");
         Objects.requireNonNull(updatedAt, "updatedAt");
+        Objects.requireNonNull(payloadSource, "payloadSource");
+    }
+
+    /// Where a job's payload is kept (payload-store spec, "Readers"). Every reader accepts
+    /// both; [ResolvedJob#resolve] is the one place that turns either into the bytes.
+    public sealed interface PayloadSource {
+
+        /// The legacy shape (`payload_id` `NULL`): the payload is [DispatchJob#payload], the
+        /// job's own column.
+        record Column() implements PayloadSource {
+            public static final Column INSTANCE = new Column();
+        }
+
+        /// The new shape: the `msg_payloads` row `payload_id` names under the job's own
+        /// `created_at`, as the read joined it. The job's own payload column is not used.
+        record Row(JoinedPayload joined) implements PayloadSource {
+            public Row {
+                Objects.requireNonNull(joined, "joined");
+            }
+        }
+    }
+
+    /// The payload's length in bytes (`payloadLength` of the debug list): the payload row's
+    /// `size` for a job of the new shape, whether or not its payload has been read; the
+    /// UTF-8 length of the payload column for a legacy one; 0 when there is none.
+    public int payloadLength() {
+        return switch (payloadSource) {
+            case PayloadSource.Row(JoinedPayload joined) -> joined.size();
+            case PayloadSource.Column _ -> payload == null ? 0 : payload.getBytes(StandardCharsets.UTF_8).length;
+        };
     }
 
     /// One SDK tag. The JSONB column stores the list as an **array of
@@ -164,7 +224,7 @@ public record DispatchJob(
                 payloadContentType, dataOnly, eventId, correlationId, clientId, subscriptionId, serviceAccountId,
                 dispatchPoolId, messageGroup, mode, sequence, timeoutSeconds, schemaId, maxRetries, retryStrategy,
                 status, attemptCount, lastError, metadata, idempotencyKey, descriptor, queue, connection, createdAt,
-                updatedAt, scheduledFor, expiresAt, lastAttemptAt, completedAt, durationMillis);
+                updatedAt, scheduledFor, expiresAt, lastAttemptAt, completedAt, durationMillis, payloadSource);
     }
 
     public boolean isTerminal() {
@@ -182,7 +242,7 @@ public record DispatchJob(
                 payloadContentType, dataOnly, eventId, correlationId, clientId, subscriptionId, serviceAccountId,
                 dispatchPoolId, messageGroup, mode, sequence, timeoutSeconds, schemaId, maxRetries, retryStrategy,
                 DispatchJobStatus.PENDING, 0, null, metadata, idempotencyKey, descriptor, queue, connectionId, createdAt, Instant.now(),
-                null, expiresAt, lastAttemptAt, null, null);
+                null, expiresAt, lastAttemptAt, null, null, payloadSource);
     }
 
     /// The operator's "ignore" (dispatch-seam spec §8): `FAILED` → `CANCELLED`.
@@ -206,6 +266,6 @@ public record DispatchJob(
                 payloadContentType, dataOnly, eventId, correlationId, clientId, subscriptionId, serviceAccountId,
                 dispatchPoolId, messageGroup, mode, sequence, timeoutSeconds, schemaId, maxRetries, retryStrategy,
                 newStatus, attemptCount, lastError, metadata, idempotencyKey, descriptor, queue, connectionId, createdAt, now,
-                scheduledFor, expiresAt, lastAttemptAt, now, durationMillis);
+                scheduledFor, expiresAt, lastAttemptAt, now, durationMillis, payloadSource);
     }
 }

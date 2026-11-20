@@ -7,13 +7,13 @@ import io.flowcatalyst.platform.dispatchjob.DispatchJobRepository;
 import io.flowcatalyst.platform.event.Event;
 import io.flowcatalyst.platform.event.EventRepository;
 import io.flowcatalyst.platform.event.api.EventApi.ContextEntryDTO;
+import io.flowcatalyst.platform.event.api.EventApi.EventDataFields;
 import io.flowcatalyst.platform.shared.auth.Auth;
 import io.flowcatalyst.platform.shared.auth.Checks;
 import io.flowcatalyst.platform.shared.httperror.HttpError;
 import io.flowcatalyst.http.Exchange;
 import io.flowcatalyst.http.Routes;
 
-import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
@@ -114,7 +114,8 @@ public final class DebugBff {
     /// here (the SPA binds `field="eventType"`), and `subject` /
     /// `deduplicationId` are omitted for an EMPTY string, not just a `NULL`
     /// column — matching Go's `rawFromEntity`, which nils the pointer on
-    /// `""` for those two fields only.
+    /// `""` for those two fields only. `dataSize`, `dataOffloaded` (the list)
+    /// and `dataUnavailable` (the detail) as [EventDataFields] say.
     public record RawEventResponse(
             String id,
             String specVersion,
@@ -123,6 +124,9 @@ public final class DebugBff {
             String subject,
             Instant time,
             JsonNode data,
+            Integer dataSize,
+            Boolean dataOffloaded,
+            Boolean dataUnavailable,
             String messageGroup,
             String correlationId,
             String causationId,
@@ -138,6 +142,7 @@ public final class DebugBff {
             return new RawEventResponse(
                     e.id(), e.specVersion(), e.type(), e.source(),
                     blankToNull(e.subject()), e.time(), e.data(),
+                    EventDataFields.dataSize(e), EventDataFields.dataOffloaded(e), EventDataFields.dataUnavailable(e),
                     e.messageGroup(), e.correlationId(), e.causationId(),
                     blankToNull(e.deduplicationId()),
                     e.context().stream().map(c -> new ContextEntryDTO(c.key(), c.value())).toList(),
@@ -150,9 +155,12 @@ public final class DebugBff {
     }
 
     /// The debug raw-job wire shape (Go `RawDispatchJobResponse`):
-    /// `payloadLength` is the UTF-8 byte length of `payload` (Go takes
-    /// `len()` of the Go string, which counts bytes, not runes — a
-    /// `String#length()` would silently disagree on multibyte payloads).
+    /// `payloadLength` is [DispatchJob#payloadLength]: the payload row's `size`
+    /// for a job of the new shape (held in the database or in the payload store;
+    /// this list never reads the store), the UTF-8 byte length of the payload
+    /// column for a legacy one (Go takes `len()` of the Go string, which counts
+    /// bytes, not runes — a `String#length()` would silently disagree on
+    /// multibyte payloads).
     /// `attemptHistoryCount` is always `0`: neither the Go entity nor this
     /// port's [DispatchJob] hydrates attempts on a repository read (they are
     /// fetched separately, by job id) — the field is vestigial in Go and
@@ -199,11 +207,7 @@ public final class DebugBff {
                     j.messageGroup(), j.mode().name(), j.sequence(), j.status().name(), j.attemptCount(),
                     j.maxRetries(), j.lastError(), j.timeoutSeconds(), j.retryStrategy().wire(),
                     j.idempotencyKey(), j.createdAt(), j.updatedAt(), j.scheduledFor(), j.completedAt(),
-                    j.payloadContentType(), payloadLength(j.payload()), 0);
-        }
-
-        private static int payloadLength(String payload) {
-            return payload == null ? 0 : payload.getBytes(StandardCharsets.UTF_8).length;
+                    j.payloadContentType(), j.payloadLength(), 0);
         }
     }
 }

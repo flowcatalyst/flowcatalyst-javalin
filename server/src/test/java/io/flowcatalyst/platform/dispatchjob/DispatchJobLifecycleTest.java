@@ -46,6 +46,7 @@ class DispatchJobLifecycleTest {
         LIFECYCLE_TABLE.put(Transition.CLAIM_FOR_DELIVERY, Map.of("PENDING", "PROCESSING", "QUEUED", "PROCESSING"));
         LIFECYCLE_TABLE.put(Transition.COMPLETE, live("COMPLETED"));
         LIFECYCLE_TABLE.put(Transition.FAIL, live("FAILED"));
+        LIFECYCLE_TABLE.put(Transition.FAIL_UNDELIVERED, live("FAILED"));
         LIFECYCLE_TABLE.put(Transition.SCHEDULE_RETRY, live("PENDING"));
         LIFECYCLE_TABLE.put(Transition.RESCHEDULE, live("PENDING"));
         LIFECYCLE_TABLE.put(Transition.SETTLE_ACKED, Map.of("QUEUED", "PENDING", "PROCESSING", "PENDING"));
@@ -104,6 +105,7 @@ class DispatchJobLifecycleTest {
             case CLAIM_FOR_DELIVERY -> (c, ignored) -> LIFECYCLE.claimForDelivery(c.id(), c.createdAt());
             case COMPLETE -> (c, ignored) -> LIFECYCLE.markCompleted(c.id(), c.createdAt(), Instant.now(), 5L);
             case FAIL -> (c, ignored) -> LIFECYCLE.markFailed(c.id(), c.createdAt(), "boom");
+            case FAIL_UNDELIVERED -> (c, ignored) -> LIFECYCLE.failUndelivered(c.id(), c.createdAt(), "PAYLOAD_MISSING: gone");
             case SCHEDULE_RETRY -> (c, ignored) -> LIFECYCLE.scheduleRetry(c.id(), c.createdAt(),
                     Instant.now().plusSeconds(60), 1, "retry");
             case RESCHEDULE -> (c, ignored) -> LIFECYCLE.reschedule(c.id(), c.createdAt(), Instant.now().plusSeconds(60));

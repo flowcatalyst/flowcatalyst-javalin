@@ -195,7 +195,7 @@ class DebugBffTest {
         var body = ok(http.get("/bff/debug/events?size=1000", ANCHOR));
         var row = find(body, fullEvent);
         assertThat(row.propertyNames()).containsExactly(
-                "id", "specVersion", "eventType", "source", "subject", "time", "data",
+                "id", "specVersion", "eventType", "source", "subject", "time", "data", "dataSize",
                 "messageGroup", "correlationId", "causationId", "deduplicationId", "contextData", "clientId");
         assertThat(row.get("eventType").asText()).isEqualTo(EVENT_TYPE);
         assertThat(row.has("type")).as("Go names the column eventType, never type").isFalse();
@@ -229,7 +229,7 @@ class DebugBffTest {
     void eventDetailReturnsTheFullShapeById() {
         var row = okObject(http.get("/bff/debug/events/" + fullEvent, ANCHOR));
         assertThat(row.propertyNames()).containsExactly(
-                "id", "specVersion", "eventType", "source", "subject", "time", "data",
+                "id", "specVersion", "eventType", "source", "subject", "time", "data", "dataSize",
                 "messageGroup", "correlationId", "causationId", "deduplicationId", "contextData", "clientId");
         assertThat(row.get("id").asText()).isEqualTo(fullEvent);
         assertThat(row.get("eventType").asText()).isEqualTo(EVENT_TYPE);
