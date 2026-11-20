@@ -32,7 +32,7 @@ Five commits on Java branch `feat/payload-table`, not pushed:
 | `a754ff0a` | 2 | Readers and delivery accept both shapes: lists join the payload row and never call the store (`dataSize`, `dataOffloaded`), reads of one record resolve (`dataUnavailable`, `payloadUnavailable`), `/sign` 409 `PAYLOAD_MISSING` / 500 `PAYLOAD_UNAVAILABLE`, delivery resolves before the claim (503 with nothing moved; `FAIL_UNDELIVERED` for a payload that is gone) |
 | `19c0561b` | 3 | The writers behind `FC_PAYLOAD_TABLE_WRITES`: event ingest (bytes as sent), function events, the platform sink (inline, in the use case's transaction), direct jobs, the projection and the fan-out by row shape; refusals per slot; fcdev `fresh` truncates `msg_payloads` |
 | `a2780822` | 4 | Per-route body caps (`FC_INGEST_BATCH_MAX_BYTES`, the single-payload cap), `413 BODY_TOO_LARGE` on every route, the per-item largest payload whatever the switch, the outbox processor's cut by `FC_OUTBOX_MAX_REQUEST_BYTES` and its 413 split |
-| `PAYLOAD_SLICE_5_HASH` | 5 | Health (`GET /health/payload-store`, `payload_store` in `/ready`, the start-up check), the file store's clean-up by the partition manager, this ledger and the documentation |
+| `2f219767` | 5 | Health (`GET /health/payload-store`, `payload_store` in `/ready`, the start-up check), the file store's clean-up by the partition manager, this ledger and the documentation |
 
 Slice 5 in detail:
 

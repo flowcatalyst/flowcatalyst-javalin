@@ -15,7 +15,7 @@ able to resume from this file + `CONVENTIONS.md` + `docs/backlog.md` +
 
 The owner's exception to the paused mirror: Go's `feat/payload-table` (hand-off
 `docs/java-handoff-2026-11-20-payload-table.md`), in five commits on branch `feat/payload-table`
-(`42bcecb8`, `a754ff0a`, `19c0561b`, `a2780822`, `PAYLOAD_SLICE_5_HASH`), not pushed. Ledger
+(`42bcecb8`, `a754ff0a`, `19c0561b`, `a2780822`, `2f219767`), not pushed. Ledger
 `docs/go-mirror/2026-11-21-payload-table.md`; spec `docs/spec/payload-store.md`.
 
 - **Schema:** V37 (Go 122): `msg_payloads`, partitioned and kept by the partition manager, and
