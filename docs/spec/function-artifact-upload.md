@@ -79,6 +79,8 @@ on the event loop, admission and authentication run as for any route, and the ha
 virtual thread, receives the body as an `InputStream` (`Exchange.bodyStream()`), back-pressured:
 the socket is read only as fast as the handler consumes. `body()`/`bodyAsBytes()` on a streaming
 exchange throw `IllegalStateException`. **Every other route keeps the 1 MB cap, unchanged.**
+(Since 2026-11-20 a buffered route may declare a larger limit of its own, `Routes.withBodyLimit`;
+only the ingest routes that take payloads do: `vertx-listener.md`, "Body".)
 
 **Amended in review (2026-09-21) — three things the first cut got wrong:**
 

@@ -85,7 +85,8 @@ public final class PayloadFixtures {
         private final FailingObjectStore failing;
         private final PayloadService service;
 
-        private Writes(boolean tableWrites, Store store, long offloadMinBytes, long inlineMaxBytes, long maxBytes) {
+        private Writes(boolean tableWrites, Store store, long offloadMinBytes, long inlineMaxBytes, long maxBytes,
+                       long ingestBatchMaxBytes) {
             this.memory = store == Store.MEMORY ? new MemoryObjectStore() : null;
             this.failing = store == Store.FAILING ? new FailingObjectStore() : null;
             ObjectStore chosen = switch (store) {
@@ -95,7 +96,7 @@ public final class PayloadFixtures {
             };
             var d = PayloadConfig.defaults();
             var config = new PayloadConfig(store == Store.NONE ? "" : "memory", offloadMinBytes, inlineMaxBytes, maxBytes,
-                    d.codec(), 0, tableWrites, d.ingestBatchMaxBytes());
+                    d.codec(), 0, tableWrites, ingestBatchMaxBytes);
             this.service = PayloadService.withStore(config, chosen, Payloads.CLOCK, io.flowcatalyst.sdk.tsid.Tsid::generate);
         }
 
@@ -123,7 +124,15 @@ public final class PayloadFixtures {
 
     public static Writes writes(boolean tableWrites, Store store, long offloadMinBytes, long inlineMaxBytes,
                                 long maxBytes) {
-        return new Writes(tableWrites, store, offloadMinBytes, inlineMaxBytes, maxBytes);
+        return new Writes(tableWrites, store, offloadMinBytes, inlineMaxBytes, maxBytes,
+                PayloadConfig.DEFAULT_INGEST_BATCH_MAX_BYTES);
+    }
+
+    /// [#writes] with the default limits and the batch routes' request cap given
+    /// (`FC_INGEST_BATCH_MAX_BYTES`).
+    public static Writes writes(boolean tableWrites, Store store, long ingestBatchMaxBytes) {
+        var d = PayloadConfig.defaults();
+        return new Writes(tableWrites, store, d.offloadMinBytes(), d.inlineMaxBytes(), d.maxBytes(), ingestBatchMaxBytes);
     }
 
     /// [#writes] with the default limits (offloaded above 5 KiB when there is a store,

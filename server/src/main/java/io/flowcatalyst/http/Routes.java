@@ -29,8 +29,8 @@ public interface Routes {
     /// admission and authentication run exactly as for [#put], but the
     /// request body is never buffered — the handler reads it through
     /// `Exchange.bodyStream()`, back-pressured against the socket. Every
-    /// other route registered on this `Routes` keeps the ordinary 1 MB
-    /// buffered body, unchanged.
+    /// other route registered on this `Routes` keeps its buffered body
+    /// (1 MB unless registered through [#withBodyLimit]), unchanged.
     Routes putStreaming(String path, Handler h);
 
     Routes patch(String path, Handler h);
@@ -49,4 +49,16 @@ public interface Routes {
     /// Shares the underlying registry and exception mappers with the
     /// `Routes` it was taken from.
     Routes in(Group group);
+
+    /// A view of this `Routes`: routes registered through it buffer a request
+    /// body of up to `maxBodyBytes` instead of the listener's default
+    /// (1,000,000 bytes), and a larger one answers 413 `BODY_TOO_LARGE`
+    /// naming this limit. The group, the registry and the exception mappers
+    /// are shared with the `Routes` it was taken from, and a view taken with
+    /// [#in] from this one keeps the limit. The body is still buffered whole
+    /// before the handler runs, so a route takes a larger limit only where it
+    /// needs one (`docs/spec/vertx-listener.md`, "Body").
+    ///
+    /// @throws IllegalArgumentException when `maxBodyBytes` is not positive
+    Routes withBodyLimit(long maxBodyBytes);
 }

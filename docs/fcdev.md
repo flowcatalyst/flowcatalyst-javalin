@@ -326,7 +326,9 @@ default for `--source-db-url` (`FC_OUTBOX_SOURCE_DB_URL`, required),
 `--target-url` (`FC_OUTBOX_PLATFORM_URL`), `--auth-token`, `--client-id` /
 `--client-secret` (`FC_OUTBOX_CLIENT_*`, then `FLOWCATALYST_CLIENT_*`),
 `--token-url`, `--scope`, `--batch-size`, `--max-in-flight`,
-`--poll-interval-ms`. Client credentials win over the static token.
+`--poll-interval-ms`, `--max-request-bytes` (`FC_OUTBOX_MAX_REQUEST_BYTES`: a batch is
+cut at `--batch-size` rows or this many bytes of request body, a larger row goes alone;
+0 = 8 MiB). Client credentials win over the static token.
 
 `create-table --db-type postgres|mysql --db-url …` provisions
 `outbox_messages` (idempotent); `--db-type mongodb` exits 2 — the Mongo

@@ -223,6 +223,9 @@ public record Env(
         int outboxMaxConcurrentGroups,
         // `FC_OUTBOX_BLOCK_ON_ERROR`, default true.
         boolean outboxBlockOnError,
+        // `FC_OUTBOX_MAX_REQUEST_BYTES`, default 0 (library default 8 MiB): the largest request
+        // body the outbox processor sends (docs/spec/outbox.md §6a).
+        int outboxMaxRequestBytes,
         // `FC_OUTBOX_ADMIN_PORT`, default 0 (off); serves on `127.0.0.1:<port>`.
         int outboxAdminPort,
         // `FC_OUTBOX_BACKEND` (alias `FC_OUTBOX_DB_TYPE`), default `postgres`.
@@ -555,6 +558,7 @@ public record Env(
                 e.integer("FC_OUTBOX_POLL_INTERVAL_MS", 0),
                 e.integerAlias("FC_OUTBOX_MAX_CONCURRENT_GROUPS", "FC_MAX_CONCURRENT_GROUPS", 0),
                 e.bool("FC_OUTBOX_BLOCK_ON_ERROR", true),
+                e.integer("FC_OUTBOX_MAX_REQUEST_BYTES", 0),
                 e.integer("FC_OUTBOX_ADMIN_PORT", 0),
                 e.firstSet("FC_OUTBOX_BACKEND", "FC_OUTBOX_DB_TYPE").orElse("postgres"),
                 e.firstSet("FC_OUTBOX_MONGO_URI", "FC_OUTBOX_DB_URL").orElse(""),

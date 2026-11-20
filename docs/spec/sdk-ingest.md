@@ -73,7 +73,34 @@ the item answers in its own slot and the others are stored:
 plain string, so no lock change); the outbox processor retries it and treats
 `BAD_REQUEST` as terminal. The single routes answer `400 PAYLOAD_TOO_LARGE`,
 `400 PAYLOAD_NOT_TEXT` or `503 PAYLOAD_STORE_UNAVAILABLE` in the error envelope.
-With the switch off nothing here applies.
+With the switch off only the largest payload applies (§2.2).
+
+### 2.2 Request caps and the largest payload (whatever the switch says)
+
+Since payload-store slice 4 (Go hand-off sections 5 and 11, `wire-contract.md` "Request body
+caps and the largest payload"). The largest payload is the payload service's
+(`PayloadService.maxPayloadBytes`, `payload-store.md` "Request caps"): `FC_PAYLOAD_MAX_BYTES`
+(5 MB) while payloads are offloaded, `FC_PAYLOAD_INLINE_MAX_BYTES` (1 MiB) otherwise, the
+switch off included.
+
+| Route | Request body cap |
+|---|---|
+| `POST /api/events/batch`, `POST /bff/events/batch`, `POST /api/dispatch-jobs/batch` | `FC_INGEST_BATCH_MAX_BYTES` (16 MiB) |
+| `POST /api/events`, `POST /api/dispatch-jobs` | twice the largest payload plus 64 KiB: 2 162 688 bytes, 10 065 536 while offloading |
+| `POST /api/audit-logs/batch` and every other route | 1 000 000 bytes, as before |
+
+- **A body over its route's cap** is `413 {"error":"BODY_TOO_LARGE","message":"request body
+  is too large limit=<n> bytes"}` (before: `413` with `error: INTERNAL`, a 1 000 000 byte cap
+  on every route).
+- **An item larger than the largest payload**, measured as the payload table would store it
+  (an event's `data` as sent, unwrapped as §3.3 says on the batch route; a job's `payload`
+  string as UTF-8), is refused before anything is written, the switch on or off: on a batch
+  route `BAD_REQUEST` `PAYLOAD_TOO_LARGE: <n> bytes, the largest accepted is <limit>` in its
+  own slot, the other items stored; on a single route `400 PAYLOAD_TOO_LARGE`. Checked after
+  the whole-batch refusals (client, application, signing) and before the payload service
+  prepares the rest.
+- A function's `POST /control/functions/events` and the platform sink are not changed: with
+  the switch off they enforce nothing new.
 
 ## 3. Events [C]
 
@@ -357,4 +384,7 @@ memoisation (a fake/spy repository counts lookups: two items with one
 code → one lookup); the singular event and dispatch-job creates persisting
 identically to a batch of one (compare the stored rows column by column);
 the Java SDK's outbox request/response records deserialising this exact
-shape (`sdk/` module).
+shape (`sdk/` module). §2.2: `IngestRequestCapsTest` (several largest payloads in one batch
+stored and one byte more refused in its slot, the switch off and on; the single routes at
+the largest and one byte over; each cap the configured one; the default cap on the audit
+route).

@@ -23,6 +23,7 @@ import io.flowcatalyst.platform.ingest.EncodedJson;
 import io.flowcatalyst.platform.ingest.DispatchJobIngestMapper;
 import io.flowcatalyst.platform.ingest.EventIngestMapper;
 import io.flowcatalyst.platform.ingest.RawJsonMembers;
+import io.flowcatalyst.platform.shared.payloadstore.PayloadService;
 import io.flowcatalyst.platform.shared.payloadstore.Refusal;
 import io.flowcatalyst.platform.subscription.Subscription;
 import io.flowcatalyst.platform.subscription.SubscriptionRepository;
@@ -35,6 +36,7 @@ import io.flowcatalyst.sdk.usecase.AuditRedaction;
 import io.flowcatalyst.http.Exchange;
 import io.flowcatalyst.http.Routes;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -57,6 +59,15 @@ import java.util.function.Function;
 /// event's data as the bytes sent ([RawJsonMembers]), prepared before the
 /// insert, and a payload the service refuses answers in its own slot or as the
 /// single route's 400 / 503 ([PayloadRefusals], spec §2.1).
+///
+/// Request caps and the largest payload (payload-store spec, "Request caps"), whatever the
+/// switch says: the batch routes that take payloads buffer a body of up to the payload
+/// service's batch cap (`FC_INGEST_BATCH_MAX_BYTES`), the single event and job routes up to
+/// twice the largest payload plus 64 KiB, and a larger body is 413 `BODY_TOO_LARGE`. Each
+/// event's data and each job's payload is then held to the largest payload
+/// ([PayloadService#checkSize]): a larger one is `PAYLOAD_TOO_LARGE` in its own slot, or the
+/// single route's 400, before either shape is written. The audit route keeps the
+/// listener's default cap.
 ///
 /// | Method | Path | Lockfile | Gate | Status |
 /// |---|---|---|---|---|
@@ -115,20 +126,28 @@ public final class IngestApi {
 
     /// Mounts the five POST routes. The matching `GET` routes are already
     /// registered by `EventApi` / `DispatchJobApi` / `AuditLogApi` — Javalin
-    /// allows the split by method.
+    /// allows the split by method. Each route that takes payloads gets its
+    /// request cap from the payload service of what it writes (class doc).
     public static void register(Routes routes, State s) {
-        routes.post("/api/events", Auth.scoped(ctx -> createEvent(ctx, s)));
-        routes.post("/api/events/batch", Auth.scoped(ctx -> batchIngestEvents(ctx, s)));
-        routes.post("/api/dispatch-jobs", Auth.scoped(ctx -> createDispatchJob(ctx, s)));
-        routes.post("/api/dispatch-jobs/batch", Auth.scoped(ctx -> batchIngestDispatchJobs(ctx, s)));
+        PayloadService events = s.eventRepo().payloads();
+        PayloadService jobs = s.dispatchJobs().payloads();
+        routes.withBodyLimit(events.payloadRequestMaxBytes())
+                .post("/api/events", Auth.scoped(ctx -> createEvent(ctx, s)));
+        routes.withBodyLimit(events.batchRequestMaxBytes())
+                .post("/api/events/batch", Auth.scoped(ctx -> batchIngestEvents(ctx, s)));
+        routes.withBodyLimit(jobs.payloadRequestMaxBytes())
+                .post("/api/dispatch-jobs", Auth.scoped(ctx -> createDispatchJob(ctx, s)));
+        routes.withBodyLimit(jobs.batchRequestMaxBytes())
+                .post("/api/dispatch-jobs/batch", Auth.scoped(ctx -> batchIngestDispatchJobs(ctx, s)));
         routes.post("/api/audit-logs/batch", Auth.scoped(ctx -> batchIngestAuditLogs(ctx, s)));
     }
 
     /// Mounts the SPA's own fan-out ingest at `path` (bff spec §8: `POST
-    /// /bff/events/batch`), the same handler and body/behaviour as
+    /// /bff/events/batch`), the same handler, body cap and behaviour as
     /// `POST /api/events/batch` — no duplicated handler body.
     public static void registerEventsBatchAt(Routes routes, String path, State s) {
-        routes.post(path, Auth.scoped(ctx -> batchIngestEvents(ctx, s)));
+        routes.withBodyLimit(s.eventRepo().payloads().batchRequestMaxBytes())
+                .post(path, Auth.scoped(ctx -> batchIngestEvents(ctx, s)));
     }
 
     // ── Events ───────────────────────────────────────────────────────────
@@ -156,10 +175,18 @@ public final class IngestApi {
         var event = EventIngestMapper.toEvent(new EventIngestMapper.RawItem(
                 null, null, req.eventType(), req.source(), req.subject(), req.data(), req.deduplicationId(),
                 req.correlationId(), req.causationId(), req.messageGroup(), clientId, contextEntries(req.contextData())));
-        // With the payload table written (FC_PAYLOAD_TABLE_WRITES), the data is stored as the
-        // bytes sent; a refusal is 400 PAYLOAD_TOO_LARGE / PAYLOAD_NOT_TEXT or 503
+        // The data as sent. It is held to the largest payload whatever the switch says (400
+        // PAYLOAD_TOO_LARGE). With the payload table written (FC_PAYLOAD_TABLE_WRITES) it is
+        // stored as these bytes; a refusal is 400 PAYLOAD_TOO_LARGE / PAYLOAD_NOT_TEXT or 503
         // PAYLOAD_STORE_UNAVAILABLE (PayloadRefusals).
-        byte[] raw = s.eventRepo().payloads().tableWrites() ? RawJsonMembers.member(ctx.bodyAsBytes(), "data") : null;
+        PayloadService payloads = s.eventRepo().payloads();
+        byte[] sent = RawJsonMembers.member(ctx.bodyAsBytes(), "data");
+        Optional<Refusal.TooLarge> tooLarge = sent == null ? Optional.empty() : payloads.checkSize(sent.length);
+        if (tooLarge.isPresent()) {
+            PayloadRefusals.write(ctx, tooLarge.get());
+            return;
+        }
+        byte[] raw = payloads.tableWrites() ? sent : null;
         if (s.eventRepo().ingest(List.of(incoming(event, raw))).getFirst()
                 instanceof Result.Err<Event, Refusal>(Refusal why)) {
             PayloadRefusals.write(ctx, why);
@@ -190,10 +217,11 @@ public final class IngestApi {
         var clients = new IngestClients(s.clientLookup());
         var signing = s.signing().perRequest();
         var scope = newScope(s);
-        // Each item's data as sent, when the payload table is written (FC_PAYLOAD_TABLE_WRITES).
-        List<byte[]> raws = s.eventRepo().payloads().tableWrites()
-                ? RawJsonMembers.eachMember(ctx.bodyAsBytes(), "items", "data") : null;
-        if (raws != null && raws.size() != items.size()) {
+        // Each item's data as sent: held to the largest payload whatever the switch says, and
+        // stored as these bytes when the payload table is written (FC_PAYLOAD_TABLE_WRITES).
+        PayloadService payloads = s.eventRepo().payloads();
+        List<byte[]> raws = RawJsonMembers.eachMember(ctx.bodyAsBytes(), "items", "data");
+        if (raws.size() != items.size()) {
             throw new IllegalStateException("batch body has " + raws.size() + " items, the request " + items.size());
         }
         List<EventRepository.Incoming> events = new ArrayList<>(items.size());
@@ -229,8 +257,16 @@ public final class IngestApi {
                     EncodedJson.unwrap(item.data()),
                     item.deduplicationId(), item.correlationId(), item.causationId(), item.messageGroup(),
                     clientId, contextEntries(item.contextData())));
-            byte[] raw = raws == null || raws.get(i) == null ? null : EncodedJson.storedBytes(item.data(), raws.get(i));
-            events.add(incoming(event, raw));
+            byte[] stored = raws.get(i) == null ? null : EncodedJson.storedBytes(item.data(), raws.get(i));
+            // The largest payload holds whatever the switch says: the batch cap lets a request
+            // carry many payloads, never one larger than the deployment accepts (BAD_REQUEST
+            // PAYLOAD_TOO_LARGE in its own slot; the rest of the batch is stored).
+            Optional<Refusal.TooLarge> tooLarge = stored == null ? Optional.empty() : payloads.checkSize(stored.length);
+            if (tooLarge.isPresent()) {
+                results[i] = PayloadRefusals.slot(event.id(), tooLarge.get());
+                continue;
+            }
+            events.add(incoming(event, payloads.tableWrites() ? stored : null));
             eventSlot.add(i);
         }
         // An item whose data the payload table refuses answers in its own slot (PayloadRefusals:
@@ -285,6 +321,12 @@ public final class IngestApi {
         // The job's own connection, checked against the client and code settled above.
         job = new IngestJobConnections(s.connectionLookup(), s.subscriptionLookup()).apply(job, req.connectionId());
         requireSignable(s.signing().perRequest(), ac, job);
+        // The largest payload holds whatever the switch says (400 PAYLOAD_TOO_LARGE).
+        Optional<Refusal.TooLarge> tooLarge = payloadTooLarge(s.dispatchJobs().payloads(), job);
+        if (tooLarge.isPresent()) {
+            PayloadRefusals.write(ctx, tooLarge.get());
+            return;
+        }
         // The payload, prepared before the insert (FC_PAYLOAD_TABLE_WRITES; the store is written
         // here, outside any transaction): a refusal is 400 PAYLOAD_TOO_LARGE / PAYLOAD_NOT_TEXT or
         // 503 PAYLOAD_STORE_UNAVAILABLE (PayloadRefusals).
@@ -342,16 +384,30 @@ public final class IngestApi {
             }
             jobs.add(job);
         }
-        // The payloads, prepared before the insert (FC_PAYLOAD_TABLE_WRITES; the store is written
-        // here, outside any transaction). A job whose payload is refused answers in its own slot
+        // The largest payload holds whatever the switch says: a job whose payload is larger
+        // answers BAD_REQUEST PAYLOAD_TOO_LARGE in its own slot and is not created. The rest are
+        // prepared before the insert (FC_PAYLOAD_TABLE_WRITES; the store is written here,
+        // outside any transaction). A job whose payload is refused answers in its own slot
         // (PayloadRefusals) and is not created; its supplied id takes no part in the check below.
-        var prepared = s.dispatchJobs().prepare(jobs);
         BatchResultItem[] results = new BatchResultItem[jobs.size()];
-        List<DispatchJobLifecycle.NewJob> create = new ArrayList<>(jobs.size());
-        List<Integer> createSlot = new ArrayList<>(jobs.size());
-        Set<String> createIds = new LinkedHashSet<>();
+        List<DispatchJob> sized = new ArrayList<>(jobs.size());
+        List<Integer> sizedSlot = new ArrayList<>(jobs.size());
         for (int i = 0; i < jobs.size(); i++) {
-            switch (prepared.get(i)) {
+            Optional<Refusal.TooLarge> tooLarge = payloadTooLarge(s.dispatchJobs().payloads(), jobs.get(i));
+            if (tooLarge.isPresent()) {
+                results[i] = PayloadRefusals.slot(jobs.get(i).id(), tooLarge.get());
+                continue;
+            }
+            sized.add(jobs.get(i));
+            sizedSlot.add(i);
+        }
+        var prepared = s.dispatchJobs().prepare(sized);
+        List<DispatchJobLifecycle.NewJob> create = new ArrayList<>(sized.size());
+        List<Integer> createSlot = new ArrayList<>(sized.size());
+        Set<String> createIds = new LinkedHashSet<>();
+        for (int k = 0; k < sized.size(); k++) {
+            int i = sizedSlot.get(k);
+            switch (prepared.get(k)) {
                 case Result.Ok<DispatchJobLifecycle.NewJob, Refusal>(var ready) -> {
                     create.add(ready);
                     createSlot.add(i);
@@ -455,6 +511,13 @@ public final class IngestApi {
         }
         s.auditLogRepo().insertBatch(logs);
         ctx.json(new BatchResponse(results));
+    }
+
+    /// A job whose payload (its UTF-8 bytes, what the payload table would store) is larger
+    /// than the largest payload `payloads` accepts; empty for one within it or with none.
+    private static Optional<Refusal.TooLarge> payloadTooLarge(PayloadService payloads, DispatchJob job) {
+        if (job.payload() == null) return Optional.empty();
+        return payloads.checkSize(job.payload().getBytes(StandardCharsets.UTF_8).length);
     }
 
     /// A fresh per-request application-confinement resolver ([IngestAppScope]).

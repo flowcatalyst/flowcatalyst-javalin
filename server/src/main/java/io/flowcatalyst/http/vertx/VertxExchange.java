@@ -3,6 +3,7 @@ package io.flowcatalyst.http.vertx;
 import io.flowcatalyst.http.Exchange;
 import io.flowcatalyst.http.Group;
 import io.flowcatalyst.http.HttpCookie;
+import io.flowcatalyst.http.HttpException;
 import io.flowcatalyst.platform.shared.json.Json;
 import io.vertx.core.buffer.Buffer;
 import io.vertx.core.http.HttpServerResponse;
@@ -33,9 +34,10 @@ final class VertxExchange implements Exchange {
     private final RoutingContext rc;
     private final Group group;
     private final byte[] requestBody;
-    private final boolean oversized;
+    /// The route's body limit when the request carried more than it; `null` when it did not.
+    private final Long oversizedLimit;
     /// Non-null only for a `Routes.putStreaming` exchange
-    /// (`docs/spec/function-artifact-upload.md` §3); `requestBody`/`oversized`
+    /// (`docs/spec/function-artifact-upload.md` §3); `requestBody`/`oversizedLimit`
     /// are meaningless on one of these — `body()`/`bodyAsBytes()` throw.
     private final InputStream streamedRequestBody;
     private final Map<String, Object> attributes = new HashMap<>();
@@ -48,15 +50,17 @@ final class VertxExchange implements Exchange {
     private InputStream streamedBody;
     private boolean skip;
 
-    /// `requestBody` is what the listener buffered (up to its limit);
-    /// `oversized` means the request carried more than that and the body
-    /// accessors answer 413 — lazily, exactly as Javalin's `maxRequestSize`,
-    /// so a handler that checks `contentLength()` first still gets its say.
-    VertxExchange(RoutingContext rc, Group group, byte[] requestBody, boolean oversized) {
+    /// `requestBody` is what the listener buffered (up to the route's limit);
+    /// `oversizedLimit`, when not `null`, is that limit and means the request
+    /// carried more than it: the body accessors then answer 413
+    /// `BODY_TOO_LARGE` naming it ([#bodyTooLarge]), lazily, exactly as
+    /// Javalin's `maxRequestSize`, so a handler that checks `contentLength()`
+    /// first still gets its say.
+    VertxExchange(RoutingContext rc, Group group, byte[] requestBody, Long oversizedLimit) {
         this.rc = rc;
         this.group = group;
         this.requestBody = requestBody;
-        this.oversized = oversized;
+        this.oversizedLimit = oversizedLimit;
         this.streamedRequestBody = null;
     }
 
@@ -67,7 +71,7 @@ final class VertxExchange implements Exchange {
         this.rc = rc;
         this.group = group;
         this.requestBody = null;
-        this.oversized = false;
+        this.oversizedLimit = null;
         this.streamedRequestBody = Objects.requireNonNull(bodyStream, "bodyStream");
     }
 
@@ -80,8 +84,15 @@ final class VertxExchange implements Exchange {
         if (streamedRequestBody != null) {
             throw new IllegalStateException("body()/bodyAsBytes() is not available on a streaming exchange; use bodyStream()");
         }
-        if (oversized) throw new io.flowcatalyst.http.HttpException(413, "Request body exceeds max size");
+        if (oversizedLimit != null) throw bodyTooLarge(oversizedLimit);
         return requestBody;
+    }
+
+    /// The refusal of a body over a route's limit of `limit` bytes: 413, which
+    /// `HttpError` answers `BODY_TOO_LARGE`, with the message Go's platform
+    /// gives (`docs/spec/vertx-listener.md`, "Body").
+    static HttpException bodyTooLarge(long limit) {
+        return new HttpException(413, "request body is too large limit=" + limit + " bytes");
     }
 
     // ── request ──────────────────────────────────────────────────────────

@@ -44,6 +44,30 @@ time are `docs/spec/admission.md`.
 - **Body.** `BodyHandler` with uploads off and a 1,000,000-byte limit — Javalin's
   default `maxRequestSize`, which is what the platform runs under today; over the limit
   is 413 through the same envelope. `formParam` reads the parsed form attributes.
+
+  Per-route limits (payload-store slice 4, 2026-11-20). A route registered through
+  `Routes.withBodyLimit(n)` buffers a body of up to `n` bytes instead; every other route
+  keeps 1,000,000 (`VertxListener.MAX_BODY_BYTES`), and so do the unmatched path and the
+  failure handler. The view keeps its group, and a view taken from it with `in(Group)`
+  keeps the limit. A body over its route's limit is answered when the handler first reads
+  it (as before) with `413 {"error":"BODY_TOO_LARGE","message":"request body is too large
+  limit=<n> bytes"}`, `<n>` the route's limit: Go's code and message (huma's refusal of a
+  body over a route's `MaxBodyBytes`). Before, the code was `INTERNAL` and the message
+  `Request body exceeds max size`. `HttpError` maps every `HttpException(413)` to
+  `BODY_TOO_LARGE`; `ArtifactHttpException`'s `413 ARTIFACT_TOO_LARGE` (a streaming route)
+  is its own and is unchanged.
+
+  Where the body is held. The listener still reads the whole body on the event loop before
+  the request is admitted, appending each chunk to one Vert.x buffer and copying it to a
+  byte array at the end; the handler, and everything it calls with the body (the JSON
+  parse, the payload store), runs on the request's worker (a virtual thread). Only memory
+  work is done on the loop: measured for a 16 MiB body in 16 KiB chunks (Vert.x 5.1.7,
+  warm), about 3 to 5 ms of appends in all, the longest single append (a buffer regrowth)
+  about 1.4 ms, and the final copy about 1 ms. A request in flight holds up to its limit
+  twice for a moment (the buffer and its copy), then the copy alone, plus what the
+  handler builds from it. The body is buffered before authentication runs, as it always
+  was, so a route's larger limit is memory an unauthenticated caller can make the
+  process hold per connection; only the ingest routes that take payloads have one.
 - **JSON.** `Json.MAPPER` (tools.jackson), the same mapper `JavalinJsonMapper` wraps:
   `json()` writes bytes + `application/json`; `bodyAsClass` maps a parse failure to
   `UseCaseException.validation("INVALID_JSON", message)` exactly as the Javalin mapper
@@ -97,6 +121,7 @@ time are `docs/spec/admission.md`.
 | 4 | h2c prior-knowledge and upgrade both reach a handler and the response version is HTTP/2 | JDK `HttpClient` with `Version.HTTP_2` against the plain listener; assert `response.version()` | `setHttp2ClearTextEnabled(false)` → HTTP/1.1 |
 | 5 | Shutdown drains an in-flight request and refuses a new connection | start a slow handler, call stop, assert the slow one completes 200 and a new connect is refused within the grace | `close()` instead of `shutdown()` → the in-flight request fails |
 | 6 | Body over 1,000,000 bytes is 413 with the envelope | post 1,000,001 bytes | raise the limit → 200 |
+| 6a | A route's own limit (`withBodyLimit`) takes a body between the default and its limit and refuses one byte over it; a route without one on the same listener still refuses 1,000,001; both answer `413 BODY_TOO_LARGE` naming the limit; `in` either side keeps the limit and the group | `VertxListenerTest.aRouteWithItsOwnBodyLimitTakesMoreAndEveryOtherRouteKeepsTheDefault` | the listener reads `MAX_BODY_BYTES`; `in` drops the limit; the message names the default; 413 mapped to `INTERNAL` |
 | 7 | No `io.vertx` import outside the adapter package | `NoFrameworkLeakTest` extension | add one → fails |
 
 Exit for Phase 2 (plan §5): suite green under both `FC_HTTP` values, lockfile

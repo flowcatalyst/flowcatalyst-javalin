@@ -21,7 +21,8 @@ import java.util.function.BooleanSupplier;
 /// The outbox loop (spec §4): every `pollInterval`, leader-gated and
 /// back-pressured on `inFlight`, claims a batch, routes grouped items to the
 /// [GroupDistributor] and ungrouped items as one batch per
-/// [OutboxItemType] on its own virtual thread, then applies the outcome —
+/// [OutboxItemType] on its own virtual thread (sent in requests cut by rows
+/// and bytes, spec §6a), then applies the outcome —
 /// success deletes the row, failure requeues or writes the terminal status,
 /// and a grouped item's permanent failure blocks the group (spec §5) when
 /// `blockOnError` is on. A second, independent tick recovers rows stuck
@@ -31,15 +32,20 @@ public final class OutboxProcessor implements AutoCloseable {
     private static final Logger LOG = LoggerFactory.getLogger(OutboxProcessor.class);
 
     /// The tunables spec §4's `Config` names. `batchSize`/`maxInFlight`/
-    /// `pollInterval`/`maxConcurrentGroups`/`blockOnError` are env-driven
+    /// `pollInterval`/`maxConcurrentGroups`/`blockOnError`/`maxRequestBytes` are env-driven
     /// (`FC_OUTBOX_*`, resolved by the composition root); `maxRetries`,
     /// `recoveryInterval`, `recoveryThreshold` and `httpTimeout` are not
     /// listed among the spec's env vars and stay hardcoded defaults, exactly
     /// as [io.flowcatalyst.platform.scheduler.DispatchScheduler] keeps its
     /// own un-enumerated cadence constants fixed.
+    ///
+    /// `maxRequestBytes` (`FC_OUTBOX_MAX_REQUEST_BYTES`) is the largest request body the
+    /// processor sends: the ungrouped rows of one type in a claim go in requests cut at
+    /// `batchSize` rows or at this many bytes, whichever comes first, and a row larger than
+    /// this goes alone (spec §6a). Zero or less is [#DEFAULT_MAX_REQUEST_BYTES].
     public record Config(int batchSize, int maxInFlight, Duration pollInterval, int maxConcurrentGroups,
                           boolean blockOnError, int maxRetries, Duration recoveryInterval, Duration recoveryThreshold,
-                          Duration httpTimeout) {
+                          Duration httpTimeout, long maxRequestBytes) {
 
         public static final int DEFAULT_BATCH_SIZE = 100;
         public static final int DEFAULT_MAX_IN_FLIGHT = 1000;
@@ -50,12 +56,22 @@ public final class OutboxProcessor implements AutoCloseable {
         public static final Duration DEFAULT_RECOVERY_INTERVAL = Duration.ofSeconds(60);
         public static final Duration DEFAULT_RECOVERY_THRESHOLD = Duration.ofMinutes(5);
         public static final Duration DEFAULT_HTTP_TIMEOUT = Duration.ofSeconds(30);
+        /// 8 MiB: half the platform's default batch cap (`FC_INGEST_BATCH_MAX_BYTES`, 16 MiB),
+        /// so a request this size is accepted with room to spare.
+        public static final long DEFAULT_MAX_REQUEST_BYTES = 8L << 20;
+
+        public Config {
+            if (maxRequestBytes <= 0) {
+                maxRequestBytes = DEFAULT_MAX_REQUEST_BYTES;
+            }
+        }
 
         /// The spec §4 `Config{}` defaults verbatim.
         public static Config defaults() {
             return new Config(DEFAULT_BATCH_SIZE, DEFAULT_MAX_IN_FLIGHT, DEFAULT_POLL_INTERVAL,
                     DEFAULT_MAX_CONCURRENT_GROUPS, DEFAULT_BLOCK_ON_ERROR, DEFAULT_MAX_RETRIES,
-                    DEFAULT_RECOVERY_INTERVAL, DEFAULT_RECOVERY_THRESHOLD, DEFAULT_HTTP_TIMEOUT);
+                    DEFAULT_RECOVERY_INTERVAL, DEFAULT_RECOVERY_THRESHOLD, DEFAULT_HTTP_TIMEOUT,
+                    DEFAULT_MAX_REQUEST_BYTES);
         }
     }
 
@@ -179,6 +195,12 @@ public final class OutboxProcessor implements AutoCloseable {
         });
     }
 
+    /// A grouped item goes alone, in a request of its own, and its group's drainer sends the
+    /// next one only after this returns: the order of a message group (spec §6a). So neither
+    /// the cut of [#dispatchBatchAsync] nor a split on 413 ever holds two rows of a group, and
+    /// one row refused as too large on its own is a terminal `BAD_REQUEST` that blocks its
+    /// group exactly as a `BAD_REQUEST` result does.
+    ///
     /// @return whether the group's drainer may continue — `false` only when
     /// this item's failure was permanent (spec §5).
     private boolean dispatchSingle(OutboxItem item) {
@@ -189,15 +211,29 @@ public final class OutboxProcessor implements AutoCloseable {
         return applyOutcome(item, outcome, true);
     }
 
+    /// The ungrouped items of one type, sent in requests cut at `batchSize` rows or
+    /// `maxRequestBytes` bytes of body, in claim order, one after the other (spec §6a). Rows
+    /// a failed request left unsent go back to `PENDING` untouched, in one release; the rest
+    /// take their outcome. Ungrouped rows have no order to keep; the order of a group is kept
+    /// by [#dispatchSingle].
     private void dispatchBatchAsync(OutboxItemType type, List<OutboxItem> items) {
         inFlight.addAndGet(items.size());
         dispatchWorkers.execute(() -> {
             try {
-                List<HttpDispatcher.ItemOutcome> outcomes = dispatcher.send(type, items);
+                List<HttpDispatcher.ItemOutcome> outcomes =
+                        dispatcher.send(type, items, config.batchSize(), config.maxRequestBytes());
+                List<String> unsent = new ArrayList<>();
                 for (int i = 0; i < items.size(); i++) {
                     HttpDispatcher.ItemOutcome outcome = i < outcomes.size() ? outcomes.get(i)
                             : new HttpDispatcher.ItemOutcome.Failure(OutboxStatus.INTERNAL_ERROR, "no per-item result");
-                    applyOutcome(items.get(i), outcome, false);
+                    if (outcome instanceof HttpDispatcher.ItemOutcome.NotSent) {
+                        unsent.add(items.get(i).id());
+                    } else {
+                        applyOutcome(items.get(i), outcome, false);
+                    }
+                }
+                if (!unsent.isEmpty()) {
+                    safely(() -> repository.release(unsent));
                 }
             } finally {
                 inFlight.addAndGet(-items.size());
@@ -231,6 +267,13 @@ public final class OutboxProcessor implements AutoCloseable {
                     yield false;
                 }
                 yield true;
+            }
+            // No attempt was made: the row goes back to PENDING untouched, as an aborted
+            // group's rows do. A grouped item is sent alone, so it is never left unsent; were
+            // it, its group must not go on past it.
+            case HttpDispatcher.ItemOutcome.NotSent ignored -> {
+                safely(() -> repository.release(List.of(item.id())));
+                yield !grouped;
             }
         };
     }

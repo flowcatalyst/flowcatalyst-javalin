@@ -78,7 +78,7 @@ class OutboxEventsTest {
 
     private OutboxProcessor.Config config(int maxRetries) {
         return new OutboxProcessor.Config(100, 1000, Duration.ofSeconds(1), 10, true, maxRetries,
-                Duration.ofSeconds(60), Duration.ofMinutes(5), Duration.ofSeconds(5));
+                Duration.ofSeconds(60), Duration.ofMinutes(5), Duration.ofSeconds(5), 0);
     }
 
     private OutboxProcessor processor(BooleanSupplier leader, OutboxProcessor.Config cfg) {

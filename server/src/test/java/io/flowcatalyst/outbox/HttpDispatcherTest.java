@@ -324,17 +324,44 @@ class HttpDispatcherTest {
         assertThat(calls).as("never reached the HTTP server").hasValue(0);
     }
 
+    /// A payload that is not JSON fails its own item only (spec §6a; it used to fail the
+    /// whole batch): it is never sent, and the others are.
     @Test
-    void aMalformedPayloadFailsMarshalForEveryItemWithoutCallingTheServer() {
+    void aMalformedPayloadFailsMarshalForItsOwnItemAndTheOthersAreSent() {
+        responseBody.set("{\"results\":[{\"id\":\"b\",\"status\":\"SUCCESS\"}]}");
+
         var outcomes = dispatcher().send(OutboxItemType.EVENT,
                 List.of(item("a", "not { valid json"), item("b", "{}")));
 
         assertThat(outcomes).hasSize(2);
-        assertThat(outcomes).allSatisfy(o -> {
-            var failure = (HttpDispatcher.ItemOutcome.Failure) o;
-            assertThat(failure.status()).isEqualTo(OutboxStatus.BAD_REQUEST);
-            assertThat(failure.message()).startsWith("marshal: ");
-        });
-        assertThat(calls).as("a bad payload never reaches the server").hasValue(0);
+        var failure = (HttpDispatcher.ItemOutcome.Failure) outcomes.getFirst();
+        assertThat(failure.status()).isEqualTo(OutboxStatus.BAD_REQUEST);
+        assertThat(failure.message()).startsWith("marshal: ");
+        assertThat(outcomes.get(1)).isEqualTo(new HttpDispatcher.ItemOutcome.Success());
+        assertThat(calls).hasValue(1);
+        assertThat(lastBody.get()).as("the bad payload never reaches the server").isEqualTo("{\"items\":[{}]}");
+    }
+
+    /// The per-item refusals of the payload table (`docs/spec/sdk-ingest.md` §2.1) keep their
+    /// statuses: `BAD_REQUEST` is terminal, `INTERNAL_ERROR` retried.
+    @Test
+    void thePayloadTablesPerItemRefusalsKeepTheirStatuses() {
+        responseBody.set("""
+                {"results":[
+                  {"id":"a","status":"BAD_REQUEST","error":"PAYLOAD_TOO_LARGE: 2000000 bytes, the largest accepted is 1048576"},
+                  {"id":"b","status":"BAD_REQUEST","error":"PAYLOAD_NOT_TEXT: payload is not UTF-8 text: a NUL byte"},
+                  {"id":"c","status":"INTERNAL_ERROR","error":"PAYLOAD_STORE_UNAVAILABLE: send it again later"}
+                ]}
+                """);
+
+        var outcomes = dispatcher().send(OutboxItemType.EVENT, List.of(item("a", "{}"), item("b", "{}"), item("c", "{}")));
+
+        assertThat(outcomes).containsExactly(
+                new HttpDispatcher.ItemOutcome.Failure(OutboxStatus.BAD_REQUEST,
+                        "PAYLOAD_TOO_LARGE: 2000000 bytes, the largest accepted is 1048576"),
+                new HttpDispatcher.ItemOutcome.Failure(OutboxStatus.BAD_REQUEST,
+                        "PAYLOAD_NOT_TEXT: payload is not UTF-8 text: a NUL byte"),
+                new HttpDispatcher.ItemOutcome.Failure(OutboxStatus.INTERNAL_ERROR,
+                        "PAYLOAD_STORE_UNAVAILABLE: send it again later"));
     }
 }

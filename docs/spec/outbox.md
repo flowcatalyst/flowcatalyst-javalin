@@ -68,8 +68,9 @@ as success for the row (deleted).
 
 `Config{PollInterval=1 s, BatchSize=100, MaxInFlight=1000, HTTPTimeout=30 s,
 MaxRetries=3, RecoveryInterval=60 s, RecoveryThreshold=5 min,
-MaxConcurrentGroups=10, BlockOnError=true}`; env `FC_OUTBOX_BATCH_SIZE`,
-`FC_OUTBOX_MAX_IN_FLIGHT`, `FC_OUTBOX_POLL_INTERVAL_MS`,
+MaxConcurrentGroups=10, BlockOnError=true, MaxRequestBytes=8 MiB}`; env `FC_OUTBOX_BATCH_SIZE`,
+`FC_OUTBOX_MAX_IN_FLIGHT`, `FC_OUTBOX_POLL_INTERVAL_MS`, `FC_OUTBOX_MAX_REQUEST_BYTES`
+(0 or less: 8 MiB; §6a),
 `FC_OUTBOX_MAX_CONCURRENT_GROUPS` (alias `FC_MAX_CONCURRENT_GROUPS`),
 `FC_OUTBOX_BLOCK_ON_ERROR` (default **true**), `FC_OUTBOX_ADMIN_PORT`
 (0 = no admin listener), `FC_OUTBOX_PLATFORM_AUTH_TOKEN` (aliases
@@ -83,7 +84,9 @@ then per item:
   it to the group distributor (§5) with `dispatch = send one item` and
   `onAbort = release`.
 - **ungrouped**: collected **per item type** and each type's list is sent
-  as **one batch** on its own thread (`inFlight += n`).
+  as **one batch** on its own thread (`inFlight += n`), in requests cut by rows
+  and bytes (§6a). A row a failed request left unsent goes back to PENDING
+  untouched (`release`, no retry counted).
 
 Every `RecoveryInterval`, leader only: `recoverStuck(RecoveryThreshold)`,
 logged when > 0.
@@ -139,10 +142,51 @@ auth token. Timeout `HTTPTimeout`.
 | 502 / 503 / 504 | `GATEWAY_ERROR "<code>"` |
 | any other status (404, 409, 422, **429**, other 5xx) | `INTERNAL_ERROR "<code>"` (retryable — a transient 429/404 must not block a group, `TestSend_Transient4xxIsRetryable`) |
 | transport error | `GATEWAY_ERROR "request: …"`; token fetch error → `GATEWAY_ERROR "auth: …"` |
-| marshal error | `BAD_REQUEST "marshal: …"` |
+| 413 | the request is split (§6a); one item: `BAD_REQUEST "PAYLOAD_TOO_LARGE: …"` (terminal) |
+| a payload that is not JSON | that item only: `BAD_REQUEST "marshal: item <id> payload is not valid JSON: …"`, never sent (before 2026-11-20 it failed every item of its batch) |
 
 A single grouped item is sent as a batch of one; a missing outcome →
 `INTERNAL_ERROR "no outcome for item"`.
+
+## 6a. Requests cut by rows and bytes, and a 413 split [C]
+
+Payload-store slice 4 (Go `aa2f7cc0`, hand-off section 12, `HttpDispatcher.send(type, items,
+maxItems, maxBytes)`). The bytes counted are the request body exactly as sent: `{"items":[`,
+each item's payload as UTF-8 (a `DISPATCH_JOB`'s after its `metadata` normalisation), a
+comma between items, `]}`.
+
+- **The cut.** The ungrouped items of one type in a claim go in requests cut, in claim order,
+  at `BatchSize` rows or `MaxRequestBytes` bytes of body, whichever comes first. A request
+  carries one item at least, so an item larger than `MaxRequestBytes` goes alone. The requests
+  go one after the other.
+- **A request that fails as a whole** in a way that is retried (a transport error, a token
+  that could not be had, a 401, 502/503/504, a 429, any other unmapped status, a 2xx that
+  cannot be read or has the wrong count) stops its batch: the later requests are not sent,
+  and their rows go back to PENDING untouched (`release`). A whole-request refusal that is
+  terminal (400, 403) does not stop it. This processor has no leader gate inside a send (the
+  leader is checked once per tick) and no 429 hold: a 429 is a retryable `INTERNAL_ERROR`, as
+  §6 says.
+- **413 on several items**: split in two, the halves sent in order, the second only if the
+  first did not stop (else its items are released as above); recursively. A split is not a
+  failure. **413 on one item**: the platform will never take it, a terminal `BAD_REQUEST`
+  `PAYLOAD_TOO_LARGE: the item (<n> bytes as sent) is larger than the platform accepts in one
+  request (HTTP 413)`, `<n>` the item's bytes in the body.
+- **An item whose payload is not JSON** is a terminal `BAD_REQUEST` of its own and is not
+  sent; the others are.
+- **The payload table's per-item results** (`sdk-ingest.md` §2.1) need nothing new:
+  `BAD_REQUEST` (`PAYLOAD_TOO_LARGE`, `PAYLOAD_NOT_TEXT`) is terminal, `INTERNAL_ERROR`
+  (`PAYLOAD_STORE_UNAVAILABLE`) is retried by the §4 ladder.
+- **Message groups.** Neither the cut nor the split reaches a group: only ungrouped rows are
+  batched; a grouped row is always sent alone (`dispatchSingle`), by its group's drainer,
+  after the row before it has its outcome (§5). So no request holds two rows of a group, and
+  a later row is never sent before an earlier one or after an earlier one failed for good.
+  A grouped row refused as too large on its own is a terminal `BAD_REQUEST`, which blocks its
+  group under `BlockOnError` exactly as a `BAD_REQUEST` result does. This processor expresses
+  a blocking failure as that: the terminal status and message on the row and the group
+  `BLOCKED` in `GroupStateManager` (Go also prefixes the stored message with `[blocking] `;
+  this port has no such marker and adds none).
+- Operators keep `FC_OUTBOX_MAX_REQUEST_BYTES` at or under half the platform's
+  `FC_INGEST_BATCH_MAX_BYTES`; neither side checks it.
 
 ## 7. Admin API [C]
 
@@ -168,7 +212,9 @@ the spec keeps Go's shape.
   starve behind `MaxConcurrentGroups`. Design choice to confirm.
 - **D3** Ungrouped items of the same type go as one batch; one bad item
   (400 from the route's whole-batch validation) fails **all** of them with
-  `BAD_REQUEST` — terminal for the innocent ones. The ingest route rejects
+  `BAD_REQUEST` — terminal for the innocent ones. (Since §6a a payload that is
+  not JSON fails only its own item; a 400 from the route still fails its
+  whole request.) The ingest route rejects
   whole batches on any item's validation (`sdk-ingest.md` §2), so this is
   the two halves agreeing; still a sharp edge for operators.
 - **D4** A group blocked in memory is forgotten on restart or leader
@@ -214,3 +260,11 @@ the spec keeps Go's shape.
 - **Start conditions**: no platform URL → the subsystem logs and does not
   run; `InitSchema` is idempotent.
 - **Shutdown**: interrupting stops the loop within one poll interval.
+- **§6a**: `HttpDispatcherCutTest` (the cut by rows and by bytes as sent, the comma and the
+  envelope counted; one item at least; the 413 split in order; one item's 413 terminal; a
+  failed request, a 429, and a failed first half stop the rest; a terminal refusal does not;
+  a non-JSON item alone) and `OutboxProcessorCutTest` through `pollOnce` over Postgres (the
+  configured byte cut; a large row alone; 413 split and every row delivered; one row's 413
+  terminal and never claimed again; unsent rows released with `retry_count` unchanged; the
+  payload table's refusals terminal or retried; a group's rows one to a request in order;
+  a grouped row's 413 blocks its group and its later rows are not sent).

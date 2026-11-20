@@ -453,19 +453,26 @@ class IngestPayloadWriteTest {
 
     // ── switch off ──────────────────────────────────────────────────────
 
+    /// With the switch off the routes write the legacy shape and never call the store, even
+    /// for a payload over the threshold. Since slice 4 the largest payload (the inline
+    /// maximum with the switch off) holds here too (`IngestRequestCapsTest` for the rest).
     @Test
-    void withTheSwitchOffTheRoutesWriteTheLegacyShapeEnforceNothingNewAndNeverCallTheStore() {
+    void withTheSwitchOffTheRoutesWriteTheLegacyShapeAndNeverCallTheStore() {
         var writes = PayloadFixtures.writes(false, Store.MEMORY, 2048, 8192, 65_536);
         var http = server(writes.service());
         String type = type("off");
         String id = Tsid.generate();
+        String tooLarge = Tsid.generate();
         String marker = "off-" + Tsid.generate();
-        // Larger than the inline maximum: with the switch off that is not checked here.
-        String data = big(10_000, marker);
+        // Over the threshold, within the inline maximum: offloaded were the switch on.
+        String data = big(6_000, marker);
 
-        var r = batch(http, item(id, type, data));
+        var r = batch(http, item(id, type, data), item(tooLarge, type, big(10_000, "over")));
 
         assertThat(slot(r, 0).get("status").stringValue()).isEqualTo("SUCCESS");
+        assertThat(slot(r, 1).get("status").stringValue()).isEqualTo("BAD_REQUEST");
+        assertThat(slot(r, 1).get("error").stringValue()).startsWith("PAYLOAD_TOO_LARGE: ");
+        assertThat(event(tooLarge)).isNull();
         MsgEventsRecord row = event(id);
         assertThat(row.getPayloadId()).isNull();
         assertThat(Json.MAPPER.readTree(row.getData().data())).isEqualTo(Json.MAPPER.readTree(data));

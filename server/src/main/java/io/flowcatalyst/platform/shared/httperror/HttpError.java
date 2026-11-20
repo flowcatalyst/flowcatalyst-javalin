@@ -47,6 +47,10 @@ public record HttpError(
     /// with a non-usecase error).
     public static final HttpError INTERNAL = new HttpError("INTERNAL", "Internal server error", Map.of());
 
+    /// The code of a request whose body is over its route's limit (HTTP 413), Go
+    /// `httpcompat.BodyTooLargeCode`.
+    public static final String BODY_TOO_LARGE = "BODY_TOO_LARGE";
+
     public HttpError {
         Objects.requireNonNull(code, "code");
         Objects.requireNonNull(message, "message");
@@ -265,8 +269,11 @@ public record HttpError(
     ///     `ctx.result` unset, validator failures, … — translated by the
     ///     adapter from whatever framework-native shape carries them) →
     ///     envelope with a status-derived code (`BAD_REQUEST`, `UNAUTHORIZED`,
-    ///     `FORBIDDEN`, `NOT_FOUND`, `CONFLICT`, else `INTERNAL`) — Java-only
-    ///     shape, Go's chi answers those with plain text;
+    ///     `FORBIDDEN`, `NOT_FOUND`, `CONFLICT`, `BODY_TOO_LARGE` for a 413,
+    ///     else `INTERNAL`) — Java-only shape, Go's chi answers those with plain
+    ///     text. The 413 is a body over its route's limit (the listener's), as
+    ///     Go's huma answers it: a sender that splits what it sends (the outbox
+    ///     processor) tells it apart from a request it must not send again;
     ///   - any other [Exception] → logged, 500 `INTERNAL` envelope (what
     ///     `httperror.Write` emits for a non-usecase error; chi's Recoverer
     ///     answers a panic with an empty 500 — the envelope is the kinder
@@ -294,6 +301,7 @@ public record HttpError(
                 case 403 -> "FORBIDDEN";
                 case 404 -> "NOT_FOUND";
                 case 409 -> "CONFLICT";
+                case 413 -> BODY_TOO_LARGE;
                 default -> "INTERNAL";
             };
             if (status >= 500) LOG.atError().setMessage("internal error response")

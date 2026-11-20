@@ -49,7 +49,8 @@ import org.slf4j.LoggerFactory;
 /// timer that cancels the request's queries and interrupts its thread.
 public final class VertxListener implements AutoCloseable {
     private static final Logger LOG = LoggerFactory.getLogger(VertxListener.class);
-    /// Javalin's default `maxRequestSize`, kept for parity.
+    /// The body limit of a route registered with none (`Routes.withBodyLimit`): Javalin's
+    /// default `maxRequestSize`, kept for parity.
     static final long MAX_BODY_BYTES = 1_000_000;
     /// How long a cancelled query gets to wake its thread before the interrupt fallback.
     static final Duration CANCEL_GRACE = Duration.ofMillis(250);
@@ -198,17 +199,17 @@ public final class VertxListener implements AutoCloseable {
                 // A method miss falls through to later routes (Javalin routes per
                 // method, so a GET catch-all still wins); the last route is the 404.
                 if (g == null) rc.next();
-                else listener[0].dispatch(rc, g.group(), g.handler(), g.streaming());
+                else listener[0].dispatch(rc, g.group(), g.handler(), g.streaming(), g.maxBodyBytes());
             });
         }
-        router.route().last().handler(rc -> listener[0].dispatch(rc, Group.NO_DB, NOT_FOUND, false));
+        router.route().last().handler(rc -> listener[0].dispatch(rc, Group.NO_DB, NOT_FOUND, false, MAX_BODY_BYTES));
         router.route().failureHandler(rc -> {
             int status = rc.statusCode() > 0 ? rc.statusCode() : 500;
             Throwable failure = rc.failure();
             String message = failure != null && failure.getMessage() != null ? failure.getMessage() : "";
             listener[0].dispatch(rc, Group.NO_DB, x -> {
                 throw new HttpException(status, message);
-            }, false);
+            }, false, MAX_BODY_BYTES);
         });
         var serverOptions = new HttpServerOptions()
                 .setHost(options.host())
@@ -279,31 +280,36 @@ public final class VertxListener implements AutoCloseable {
         return Group.NO_DB;
     }
 
-    /// Runs on the event loop: reads the body (capped at Javalin's
-    /// `maxRequestSize`, the excess drained and remembered as "oversized" so the
-    /// body accessors answer 413 lazily), captures the request's context and
-    /// hands the whole chain to a fresh virtual thread.
+    /// Runs on the event loop: reads the body (capped at the route's
+    /// `maxBodyBytes`, [#MAX_BODY_BYTES] unless it was registered through
+    /// `Routes.withBodyLimit`; the excess drained and remembered as "oversized"
+    /// so the body accessors answer 413 `BODY_TOO_LARGE` lazily), captures the
+    /// request's context and hands the whole chain to a fresh virtual thread.
+    ///
+    /// Only memory work happens here per chunk: an append to one growing
+    /// buffer, and one copy of it to a byte array at the end. The handler, and
+    /// everything it calls with the body, runs on the request's worker.
     ///
     /// `streaming` (spec `function-artifact-upload.md` §3, `Routes.putStreaming`)
     /// skips ALL of that: [VertxBodyInputStream#attach] sets the handlers and
     /// pauses the request right here, before admission, and the body is
     /// never DELIVERED on the loop — the handler's own virtual thread reads
     /// it lazily once admission and authorization both pass. Every other
-    /// route's 1 MB buffered body is completely unchanged by this branch.
-    private void dispatch(RoutingContext rc, Group group, Handler handler, boolean streaming) {
+    /// route's buffered body is completely unchanged by this branch.
+    private void dispatch(RoutingContext rc, Group group, Handler handler, boolean streaming, long maxBodyBytes) {
         Context requestContext = vertx.getOrCreateContext();
         var request = rc.request();
         Group effectiveGroup = effectiveGroup(group, request.path());
         if (streaming) {
             VertxBodyInputStream bodyStream = VertxBodyInputStream.attach(requestContext, request);
-            submitOrReject(rc, requestContext, effectiveGroup, handler, null, false, bodyStream);
+            submitOrReject(rc, requestContext, effectiveGroup, handler, null, null, bodyStream);
             return;
         }
         if (rc.get(BODY_KEY) != null) {
             // Re-dispatched (failure handler after the body was already read).
             byte[] bytes = rc.get(BODY_KEY);
-            boolean oversized = Boolean.TRUE.equals(rc.get(OVERSIZED_KEY));
-            submitOrReject(rc, requestContext, effectiveGroup, handler, bytes, oversized, null);
+            Long oversizedLimit = rc.get(OVERSIZED_KEY);
+            submitOrReject(rc, requestContext, effectiveGroup, handler, bytes, oversizedLimit, null);
             return;
         }
         String contentType = request.getHeader("Content-Type");
@@ -314,7 +320,7 @@ public final class VertxListener implements AutoCloseable {
         boolean[] oversized = new boolean[1];
         request.handler(chunk -> {
             if (oversized[0]) return;
-            if (buffer.length() + chunk.length() > MAX_BODY_BYTES) {
+            if (buffer.length() + chunk.length() > maxBodyBytes) {
                 oversized[0] = true;
                 return;
             }
@@ -326,13 +332,15 @@ public final class VertxListener implements AutoCloseable {
         });
         request.endHandler(v -> {
             byte[] bytes = buffer.getBytes();
+            Long oversizedLimit = oversized[0] ? maxBodyBytes : null;
             rc.put(BODY_KEY, bytes);
-            rc.put(OVERSIZED_KEY, oversized[0]);
-            submitOrReject(rc, requestContext, effectiveGroup, handler, bytes, oversized[0], null);
+            if (oversizedLimit != null) rc.put(OVERSIZED_KEY, oversizedLimit);
+            submitOrReject(rc, requestContext, effectiveGroup, handler, bytes, oversizedLimit, null);
         });
     }
 
     private static final String BODY_KEY = "io.flowcatalyst.http.vertx.body";
+    /// The limit a body was over, set only when it was over it.
     private static final String OVERSIZED_KEY = "io.flowcatalyst.http.vertx.oversized";
 
     /// Request-level admission (`RequestWorkers`, `docs/spec/admission.md` §11.7 part B):
@@ -346,7 +354,7 @@ public final class VertxListener implements AutoCloseable {
     /// outcome by a different path — `RequestWorkers#submit` already returned `false`
     /// without ever running `task`.
     private void submitOrReject(RoutingContext rc, Context requestContext, Group group, Handler handler,
-                                byte[] requestBody, boolean oversized, VertxBodyInputStream bodyStream) {
+                                byte[] requestBody, Long oversizedLimit, VertxBodyInputStream bodyStream) {
         Duration deadline = group == Group.DISPATCH ? options.dispatchDeadline() : options.deadline();
         var claimed = new AtomicBoolean();
         long timerId = vertx.setTimer(deadline.toMillis(), id -> {
@@ -358,7 +366,7 @@ public final class VertxListener implements AutoCloseable {
         boolean accepted = options.workers().submit(group, () -> {
             if (!claimed.compareAndSet(false, true)) return; // the queued-request deadline already answered
             vertx.cancelTimer(timerId);
-            runChain(rc, requestContext, group, handler, requestBody, oversized, bodyStream);
+            runChain(rc, requestContext, group, handler, requestBody, oversizedLimit, bodyStream);
         });
         if (!accepted) {
             if (claimed.compareAndSet(false, true)) {
@@ -384,10 +392,10 @@ public final class VertxListener implements AutoCloseable {
     /// model B"): admission scope → deadline → before* → handler → after*,
     /// then one hop back to the loop to write.
     private void runChain(RoutingContext rc, Context requestContext, Group group, Handler handler,
-                          byte[] requestBody, boolean oversized, VertxBodyInputStream bodyStream) {
+                          byte[] requestBody, Long oversizedLimit, VertxBodyInputStream bodyStream) {
         var x = bodyStream != null
                 ? new VertxExchange(rc, group, bodyStream)
-                : new VertxExchange(rc, group, requestBody, oversized);
+                : new VertxExchange(rc, group, requestBody, oversizedLimit);
         Thread me = Thread.currentThread();
         var admission = new Admission(rc.normalizedPath(), group);
         var deadlineFired = new AtomicBoolean();

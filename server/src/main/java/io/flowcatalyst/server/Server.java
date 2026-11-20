@@ -598,7 +598,8 @@ public record Server(Env env, Mode mode, Spa spa, PrometheusRegistry registry) {
                 d.maxRetries(),
                 d.recoveryInterval(),
                 d.recoveryThreshold(),
-                d.httpTimeout());
+                d.httpTimeout(),
+                env.outboxMaxRequestBytes()); // 0 or less: the library default (Config)
     }
 
     /// The scheduler's [DispatchPublisher]: [SqsDispatchPublisher] for a

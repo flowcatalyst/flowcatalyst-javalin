@@ -88,7 +88,7 @@ class OutboxProcessorTest {
 
     private OutboxProcessor.Config config(int maxInFlight, int maxRetries, boolean blockOnError) {
         return new OutboxProcessor.Config(100, maxInFlight, Duration.ofSeconds(1), 10, blockOnError, maxRetries,
-                Duration.ofSeconds(60), Duration.ofMinutes(5), Duration.ofSeconds(5));
+                Duration.ofSeconds(60), Duration.ofMinutes(5), Duration.ofSeconds(5), 0);
     }
 
     private OutboxProcessor processor(BooleanSupplier leader, OutboxProcessor.Config cfg) {
@@ -335,7 +335,7 @@ class OutboxProcessorTest {
         seedRow(fresh, OutboxItemType.EVENT, null, payload(fresh), 9, 0, Instant.now());
         backdate(stale, Instant.now().minus(Duration.ofSeconds(30)));
         var shortThreshold = new OutboxProcessor.Config(100, 1000, Duration.ofSeconds(1), 10, true, 3,
-                Duration.ofSeconds(60), Duration.ofSeconds(10), Duration.ofSeconds(5));
+                Duration.ofSeconds(60), Duration.ofSeconds(10), Duration.ofSeconds(5), 0);
 
         var notLeader = processor(() -> false, shortThreshold);
         invokeRecoverOnce(notLeader);

@@ -84,6 +84,9 @@ public final class OutboxCommand implements Callable<Integer> {
     @Option(names = "--poll-interval-ms", paramLabel = "<ms>", description = "sleep between empty polls in ms (0 = library default) (FC_OUTBOX_POLL_INTERVAL_MS)")
     int pollIntervalMs;
 
+    @Option(names = "--max-request-bytes", paramLabel = "<n>", description = "largest request body sent to the platform, in bytes; a batch is cut at --batch-size rows or this many bytes, and a larger row goes alone (0 = library default, 8 MiB) (FC_OUTBOX_MAX_REQUEST_BYTES)")
+    int maxRequestBytes;
+
     final DevEnv env;
 
     public OutboxCommand() {
@@ -119,6 +122,7 @@ public final class OutboxCommand implements Callable<Integer> {
         int batch = resolveInt("--batch-size", batchSize, merged, "FC_OUTBOX_BATCH_SIZE");
         int maxInFlightVal = resolveInt("--max-in-flight", maxInFlight, merged, "FC_OUTBOX_MAX_IN_FLIGHT");
         int pollMs = resolveInt("--poll-interval-ms", pollIntervalMs, merged, "FC_OUTBOX_POLL_INTERVAL_MS");
+        int maxRequest = resolveInt("--max-request-bytes", maxRequestBytes, merged, "FC_OUTBOX_MAX_REQUEST_BYTES");
 
         var pool = Database.newPool(sourceUrl, Math.max(4, Runtime.getRuntime().availableProcessors()));
         try {
@@ -143,7 +147,8 @@ public final class OutboxCommand implements Callable<Integer> {
                     maxInFlightVal > 0 ? maxInFlightVal : d.maxInFlight(),
                     pollMs > 0 ? Duration.ofMillis(pollMs) : d.pollInterval(),
                     d.maxConcurrentGroups(), d.blockOnError(), d.maxRetries(),
-                    d.recoveryInterval(), d.recoveryThreshold(), d.httpTimeout());
+                    d.recoveryInterval(), d.recoveryThreshold(), d.httpTimeout(),
+                    maxRequest); // 0 or less: the library default (Config)
 
             // Standalone: no leader election — this process is always "the" poller.
             var processor = new OutboxProcessor(repository, dispatcher, config, () -> true);

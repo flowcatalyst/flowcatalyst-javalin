@@ -264,6 +264,12 @@ public final class DispatchJobLifecycle implements ProcessingTransitions {
         this.payloads = Objects.requireNonNull(payloads, "payloads");
     }
 
+    /// The payload service the jobs it creates follow: the ingest routes read their
+    /// request caps and the largest payload from it.
+    public PayloadService payloads() {
+        return payloads;
+    }
+
     // ── Executor and selector ──────────────────────────────────────────────
 
     private interface SqlWork<R> {

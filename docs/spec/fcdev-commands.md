@@ -120,7 +120,8 @@ external application database and an external platform.
   (`FC_OUTBOX_CLIENT_SECRET`, then `FLOWCATALYST_CLIENT_SECRET`),
   `--token-url` (`FC_OUTBOX_TOKEN_URL`, default `<target-url>/oauth/token`),
   `--scope` (`FC_OUTBOX_SCOPE`), `--batch-size` / `--max-in-flight` /
-  `--poll-interval-ms` (`FC_OUTBOX_*`, 0 = library default).
+  `--poll-interval-ms` / `--max-request-bytes` (`FC_OUTBOX_*`, 0 = library default;
+  `outbox.md` §6a).
 - `repository.initSchema()` before polling (idempotent).
 - Auth: id + secret → a `HttpDispatcher.TokenSource` backed by
   `io.flowcatalyst.mcp.TokenManager` (already implements the cached

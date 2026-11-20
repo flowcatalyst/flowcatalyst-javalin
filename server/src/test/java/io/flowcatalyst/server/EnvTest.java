@@ -67,6 +67,7 @@ class EnvTest {
         assertThat(env.outboxPollIntervalMs()).isZero();
         assertThat(env.outboxMaxConcurrentGroups()).isZero();
         assertThat(env.outboxBlockOnError()).isTrue();
+        assertThat(env.outboxMaxRequestBytes()).isZero();
         assertThat(env.outboxAdminPort()).isZero();
         assertThat(env.outboxBackend()).isEqualTo("postgres");
         assertThat(env.outboxMongoUri()).isEmpty();
@@ -528,6 +529,7 @@ class EnvTest {
                 "FC_STREAM_PARTITION_TICK_HOURS", "6",
                 "FC_OUTBOX_BATCH_SIZE", "50", "FC_OUTBOX_MAX_IN_FLIGHT", "500", "FC_OUTBOX_POLL_INTERVAL_MS", "250",
                 "FC_OUTBOX_ADMIN_PORT", "9100", "FC_OUTBOX_BLOCK_ON_ERROR", "0", "FC_OUTBOX_MONGO_DB", "other",
+                "FC_OUTBOX_MAX_REQUEST_BYTES", "4194304",
                 "FC_MCP_ENABLED", "true", "FC_MCP_PORT", "9999", "FC_MCP_BIND", "0.0.0.0",
                 "FC_DEFAULT_BROKER", "postgres", "FC_ROUTER_HTTP_PREFIX", "/r",
                 "FC_AUTH_ALLOW_TEST_HEADERS", "yes", "FC_JWT_SIGNING_KEY_PATH", "/keys/jwt.pem",
@@ -550,6 +552,7 @@ class EnvTest {
         assertThat(env.outboxPollIntervalMs()).isEqualTo(250);
         assertThat(env.outboxAdminPort()).isEqualTo(9100);
         assertThat(env.outboxBlockOnError()).isFalse();
+        assertThat(env.outboxMaxRequestBytes()).isEqualTo(4_194_304);
         assertThat(env.outboxMongoDb()).isEqualTo("other");
         assertThat(env.mcpEnabled()).isTrue();
         assertThat(env.mcpPort()).isEqualTo(9999);

@@ -1,11 +1,14 @@
 package io.flowcatalyst.http.vertx;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import io.flowcatalyst.http.ExceptionMappers;
 import io.flowcatalyst.http.Group;
 import io.flowcatalyst.http.HttpException;
 import io.flowcatalyst.http.RequestWorkers;
 import io.flowcatalyst.platform.shared.database.GatedDataSource;
+import io.flowcatalyst.platform.shared.httperror.HttpError;
 import io.flowcatalyst.testpg.TestPg;
 import io.vertx.core.Vertx;
 import io.vertx.core.http.HttpClientOptions;
@@ -30,6 +33,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
@@ -311,6 +315,67 @@ class VertxListenerTest {
                     .POST(HttpRequest.BodyPublishers.ofByteArray(fits)).build(), HttpResponse.BodyHandlers.ofString());
             assertThat(ok.statusCode()).isEqualTo(200);
         }
+    }
+
+    // ── per-route body limits (`docs/spec/vertx-listener.md`, "Body") ───────
+
+    private static HttpResponse<String> postBytes(int port, String path, int size) throws Exception {
+        var req = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+                .POST(HttpRequest.BodyPublishers.ofByteArray(new byte[size])).build();
+        return client(HttpClient.Version.HTTP_1_1).send(req, HttpResponse.BodyHandlers.ofString());
+    }
+
+    /// A route registered through `withBodyLimit` takes a body between the default limit and
+    /// its own, and refuses one byte over its own; a route registered without one, on the
+    /// same listener, still refuses one byte over 1,000,000. Both answer the platform's 413
+    /// envelope (`HttpError`) naming the limit the body was over. The limit survives `in`
+    /// taken either side of it, and the group survives `withBodyLimit`.
+    /// Mutants: the listener reads `MAX_BODY_BYTES` instead of the route's limit (the capped
+    /// route refuses 2,500,000); `in` drops the limit (`/grouped` refuses); the message names
+    /// the default limit (the capped route's message is wrong); 413 maps to `INTERNAL`.
+    @Test
+    void aRouteWithItsOwnBodyLimitTakesMoreAndEveryOtherRouteKeepsTheDefault() throws Exception {
+        var groups = new ConcurrentHashMap<String, Group>();
+        try (var l = VertxListener.start(VertxListener.Options.local(0), routes -> {
+            HttpError.install(routes);
+            routes.withBodyLimit(3_000_000).post("/capped", ctx -> ctx.result("accepted " + ctx.bodyAsBytes().length));
+            routes.withBodyLimit(3_000_000).in(Group.BFF).post("/grouped", ctx -> {
+                groups.put("grouped", ctx.group());
+                ctx.result("accepted " + ctx.bodyAsBytes().length);
+            });
+            routes.in(Group.API_WRITE).withBodyLimit(3_000_000).post("/limited", ctx -> {
+                groups.put("limited", ctx.group());
+                ctx.result("accepted " + ctx.bodyAsBytes().length);
+            });
+            routes.post("/plain", ctx -> ctx.result("accepted " + ctx.bodyAsBytes().length));
+        })) {
+            for (String path : List.of("/capped", "/grouped", "/limited")) {
+                var ok = postBytes(l.port(), path, 2_500_000);
+                assertThat(ok.statusCode()).as(path + " " + ok.body()).isEqualTo(200);
+                assertThat(ok.body()).isEqualTo("accepted 2500000");
+                var atCap = postBytes(l.port(), path, 3_000_000);
+                assertThat(atCap.statusCode()).as(path).isEqualTo(200);
+                var over = postBytes(l.port(), path, 3_000_001);
+                assertThat(over.statusCode()).as(path).isEqualTo(413);
+                assertThat(over.body().strip()).as(path)
+                        .isEqualTo("{\"error\":\"BODY_TOO_LARGE\",\"message\":\"request body is too large limit=3000000 bytes\"}");
+            }
+            assertThat(groups).containsEntry("grouped", Group.BFF).containsEntry("limited", Group.API_WRITE);
+
+            var plainOk = postBytes(l.port(), "/plain", 1_000_000);
+            assertThat(plainOk.statusCode()).isEqualTo(200);
+            var plainOver = postBytes(l.port(), "/plain", 1_000_001);
+            assertThat(plainOver.statusCode()).isEqualTo(413);
+            assertThat(plainOver.body().strip())
+                    .isEqualTo("{\"error\":\"BODY_TOO_LARGE\",\"message\":\"request body is too large limit=1000000 bytes\"}");
+        }
+    }
+
+    @Test
+    void aBodyLimitMustBePositive() {
+        var routes = new VertxRoutes(new ExceptionMappers());
+        assertThatThrownBy(() -> routes.withBodyLimit(0))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 
     // ── FIX 1: a streaming exchange's deadline is a STALL deadline ──────────

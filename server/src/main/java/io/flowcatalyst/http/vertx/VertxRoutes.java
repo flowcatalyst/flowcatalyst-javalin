@@ -21,8 +21,10 @@ import java.util.regex.Pattern;
 public final class VertxRoutes implements Routes, RouteRegistry {
     /// A route handler with the group its registration carried. `streaming`
     /// is set only by [#putStreaming] (spec `function-artifact-upload.md`
-    /// §3): [VertxListener] never buffers that route's body.
-    record Grouped(Handler handler, Group group, boolean streaming) {
+    /// §3): [VertxListener] never buffers that route's body. `maxBodyBytes`
+    /// is the most of a buffered body [VertxListener] keeps: the view's
+    /// [#withBodyLimit], else [VertxListener#MAX_BODY_BYTES].
+    record Grouped(Handler handler, Group group, boolean streaming, long maxBodyBytes) {
     }
 
     /// Everything registered under one Javalin-syntax path pattern.
@@ -49,19 +51,23 @@ public final class VertxRoutes implements Routes, RouteRegistry {
     private final List<Handler> afters;
     private final List<Registration> registrations;
     private final Group group;
+    /// The body limit of the routes registered through this view ([#withBodyLimit]).
+    private final long maxBodyBytes;
 
     VertxRoutes(ExceptionMappers mappers) {
-        this(mappers, new LinkedHashMap<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), null);
+        this(mappers, new LinkedHashMap<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), null,
+                VertxListener.MAX_BODY_BYTES);
     }
 
     private VertxRoutes(ExceptionMappers mappers, Map<String, Mount> mounts, List<Before> befores,
-                        List<Handler> afters, List<Registration> registrations, Group group) {
+                        List<Handler> afters, List<Registration> registrations, Group group, long maxBodyBytes) {
         this.mappers = mappers;
         this.mounts = mounts;
         this.befores = befores;
         this.afters = afters;
         this.registrations = registrations;
         this.group = group;
+        this.maxBodyBytes = maxBodyBytes;
     }
 
     private Routes add(String method, String path, Handler h) {
@@ -69,7 +75,7 @@ public final class VertxRoutes implements Routes, RouteRegistry {
     }
 
     private Routes add(String method, String path, Handler h, boolean streaming) {
-        mounts.computeIfAbsent(path, Mount::new).byMethod.put(method, new Grouped(h, group, streaming));
+        mounts.computeIfAbsent(path, Mount::new).byMethod.put(method, new Grouped(h, group, streaming, maxBodyBytes));
         registrations.add(new Registration(method, path, group));
         return this;
     }
@@ -135,7 +141,15 @@ public final class VertxRoutes implements Routes, RouteRegistry {
 
     @Override
     public Routes in(Group group) {
-        return new VertxRoutes(mappers, mounts, befores, afters, registrations, group);
+        return new VertxRoutes(mappers, mounts, befores, afters, registrations, group, maxBodyBytes);
+    }
+
+    @Override
+    public Routes withBodyLimit(long maxBodyBytes) {
+        if (maxBodyBytes <= 0) {
+            throw new IllegalArgumentException("a body limit must be positive: " + maxBodyBytes);
+        }
+        return new VertxRoutes(mappers, mounts, befores, afters, registrations, group, maxBodyBytes);
     }
 
     @Override

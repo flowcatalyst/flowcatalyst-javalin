@@ -18,7 +18,7 @@ none of them.
 | 1 | V37 (Go 122), the partition manager, the package below | built |
 | 2 | Readers and delivery (lists join, single reads resolve, `PAYLOAD_MISSING` at delivery) | built |
 | 3 | Writers behind `FC_PAYLOAD_TABLE_WRITES` | built |
-| 4 | Request caps and 413, the outbox processor's byte cut and 413 split | not started |
+| 4 | Request caps and 413, the outbox processor's byte cut and 413 split | built |
 | 5 | Health (`GET /health/payload-store`, `/ready`), the file store's clean-up, ledger | not started |
 
 The service is built once at start-up in a process that runs the platform API
@@ -59,8 +59,9 @@ with `PayloadService.resolve(joined.stored())`. What each reader returns is in
 
 Behind `FC_PAYLOAD_TABLE_WRITES` (`PayloadService.tableWrites()`, the one place the switch is
 read). **Off** (the default): every writer writes exactly what it wrote before (the payload in
-the row's own column, an event's data as JSONB), enforces no new limit and never calls the
-store. **On**:
+the row's own column, an event's data as JSONB) and never calls the store; the only new limit
+is the largest payload on the event and dispatch-job ingest routes (slice 4, "Request caps").
+**On**:
 
 | Writer | Prepared by | Statement | A refusal |
 |---|---|---|---|
@@ -90,8 +91,8 @@ store. **On**:
   (`docs/spec/stream.md` §3, §4): `payload_id` is copied, `data` only for a legacy event; the
   jobs of a new-shape event share its payload row under its `created_at`.
 - **Limits.** With the switch on, a payload over the largest payload is `PAYLOAD_TOO_LARGE`
-  wherever a payload enters (`prepare` checks it). With the switch off nothing new is enforced
-  (Go checks the largest payload with the switch off too: see "Differences from Go").
+  wherever a payload enters (`prepare` checks it). On the event and dispatch-job ingest routes
+  the largest payload holds with the switch off too (slice 4, "Request caps" below).
 - **Answers** (`PayloadRefusals`, `docs/spec/sdk-ingest.md` §2.1):
 
 | Refusal | Batch slot | Single route |
@@ -110,15 +111,48 @@ store. **On**:
   the bare `ON CONFLICT DO NOTHING` on `(deduplication_id, created_at)`, which only drops a
   repeat with the same `created_at`. A repeat that is not dropped is prepared and stored
   like any event.
-- **The largest payload with the switch off.** Go refuses a payload over the inline maximum
-  on the event and job routes whatever the switch says; this port enforces it only with the
-  switch on (the owner's brief for slice 3: nothing new with it off). The listener's 1 000 000
-  byte body cap is unchanged until slice 4, so with the default limits a payload over 1 MiB
-  cannot arrive anyway.
+- **The largest payload with the switch off.** Slice 3 enforced it only with the switch on;
+  slice 4 enforces it on the event and job routes whatever the switch says, as Go does.
 - **A function's events** answer a refusal in the event's slot (the route is a batch here);
   Go's emit takes one event and answers 400/503.
 - **Not ported**: `dispatch.create` from a function, the ingestion runtime, the payload edit
   (hand-off 9.6 to 9.8, Go 123).
+
+## Request caps (slice 4)
+
+Go hand-off sections 5, 11 and 15. **The largest payload** (`PayloadConfig.largestPayload`,
+Go `largestPayload`, the one definition every limit reads): `FC_PAYLOAD_MAX_BYTES` when, and
+only when, `FC_PAYLOAD_TABLE_WRITES` is on, a store is configured and
+`FC_PAYLOAD_OFFLOAD_MIN_BYTES` is not 0; otherwise `FC_PAYLOAD_INLINE_MAX_BYTES`. So with the
+switch off, no store, or the threshold 0, it is 1 MiB by default (pinned by
+`PayloadConfigTest.largestPayloadFollowsTheSwitch`). `PayloadService.maxPayloadBytes`,
+`checkSize`, `payloadRequestMaxBytes` (`2 x largest + 65536`: 2 162 688 by default,
+10 065 536 while offloading) and `batchRequestMaxBytes` (`FC_INGEST_BATCH_MAX_BYTES`, 16 MiB,
+refused at start-up below twice the largest) read it.
+
+| Route | Request body cap | Each payload |
+|---|---|---|
+| `POST /api/events/batch`, `/bff/events/batch`, `POST /api/dispatch-jobs/batch` | `batchRequestMaxBytes` | at most the largest: `BAD_REQUEST PAYLOAD_TOO_LARGE` in its own slot, the rest stored |
+| `POST /api/events`, `POST /api/dispatch-jobs` | `payloadRequestMaxBytes` | at most the largest: `400 PAYLOAD_TOO_LARGE` |
+| every other route (`/api/audit-logs/batch`, `/control/functions/events` included) | 1 000 000 bytes, the listener's default | unchanged |
+
+- The caps are per route (`Routes.withBodyLimit`, `IngestApi.register`), read from the payload
+  service of what the route writes. A body over its route's cap is `413 BODY_TOO_LARGE`
+  naming the cap, on every route (`vertx-listener.md`, "Body").
+- The size checked is what the payload table would store: an event's `data` as sent
+  (`RawJsonMembers`; on the batch route `EncodedJson.storedBytes`), a job's `payload` as UTF-8.
+  It is checked whatever the switch says, after the batch's whole-request refusals and before
+  `prepare`, so with the switch on a payload over the largest is refused here and `prepare`'s
+  own check is not reached on these routes.
+- Not changed, as Go: a function's events, the platform sink (with the switch off), and
+  every other route's cap. The payload edit route is not in this port.
+- The outbox processor's side (the byte cut, the 413 split): `docs/spec/outbox.md` §6a.
+
+Buffering. The listener buffers the whole body before the handler runs (as for every
+buffered route), so an ingest batch request holds up to 16 MiB, twice for a moment on the
+event loop's final copy, and a single route up to 10 MiB while offloading. The handler, the
+JSON parse and every payload store call run on the request's worker, never on the loop
+(`vertx-listener.md`, "Body", for the measured loop cost).
 
 ## Schema (V37, Go 122 statement for statement)
 
