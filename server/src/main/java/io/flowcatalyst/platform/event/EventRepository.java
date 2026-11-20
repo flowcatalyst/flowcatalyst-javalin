@@ -13,15 +13,21 @@ import io.flowcatalyst.platform.shared.auth.Visibility;
 import io.flowcatalyst.platform.shared.database.VisibilitySql;
 import io.flowcatalyst.platform.shared.json.Json;
 import io.flowcatalyst.platform.shared.payloadstore.JoinedPayload;
+import io.flowcatalyst.platform.shared.payloadstore.PayloadItem;
 import io.flowcatalyst.platform.shared.payloadstore.PayloadJoin;
+import io.flowcatalyst.platform.shared.payloadstore.PayloadRow;
 import io.flowcatalyst.platform.shared.payloadstore.PayloadService;
 import io.flowcatalyst.platform.shared.payloadstore.ReadFailure;
+import io.flowcatalyst.platform.shared.payloadstore.Refusal;
 import io.flowcatalyst.sdk.result.Result;
+import org.jooq.CommonTableExpression;
 import org.jooq.Condition;
 import org.jooq.DSLContext;
 import org.jooq.Field;
+import org.jooq.InsertSetMoreStep;
 import org.jooq.JSONB;
 import org.jooq.OrderField;
+import org.jooq.Query;
 import org.jooq.Record;
 import org.jooq.SQLDialect;
 import org.jooq.Select;
@@ -43,10 +49,11 @@ import java.util.function.Function;
 
 import static io.flowcatalyst.db.generated.Tables.MSG_EVENTS;
 import static io.flowcatalyst.db.generated.Tables.MSG_EVENTS_READ;
+import static io.flowcatalyst.db.generated.Tables.MSG_PAYLOADS;
 
-/// `msg_events` (write side) + `msg_events_read` (read side) via jOOQ —
-/// reads only (spec §9): the rows are written by the unit-of-work sink and
-/// projected by the stream processor, never here. Every lockfile route reads
+/// `msg_events` (write side) + `msg_events_read` (read side) via jOOQ (spec §9):
+/// the platform's own events are written by the unit-of-work sink and projected by
+/// the stream processor; this class writes only the ingested events ([#ingest]). Every lockfile route reads
 /// the projected table; [#findRecentRaw] is the one read over the write-side
 /// table (spec §6). Pure CRUD — no domain decisions live here.
 ///
@@ -313,18 +320,132 @@ public final class EventRepository {
 
     // ── Writes (infra ingest — no unit of work, sdk-ingest spec §1/§3) ──────
 
-    /// One batch insert for `POST /api/events`(`/batch`): bare
-    /// `ON CONFLICT DO NOTHING` (spec §3.1) — the conflict target is the
-    /// unique index on `(deduplication_id, created_at)`, so a repeated
-    /// `deduplicationId` silently drops that row without aborting the rest.
-    /// One JDBC batch, one round trip; empty input is a no-op.
-    public void insertBatch(List<Event> events) {
-        if (events.isEmpty()) return;
-        var queries = events.stream().map(this::insertQuery).toList();
-        dsl.batch(queries).execute();
+    /// The payload service the writes follow ([PayloadService#tableWrites]) and the reads of
+    /// one event resolve through.
+    public PayloadService payloads() {
+        return payloads;
     }
 
+    /// One event to ingest and its data as the producer sent it, byte for byte: what the
+    /// payload table stores for it (payload-store spec, "Writers"). The legacy shape
+    /// ignores the bytes and stores [Event#data] as JSONB, as it always has.
+    ///
+    /// @param data the data's bytes as received (copied in)
+    public record Incoming(Event event, byte[] data) {
+        public Incoming {
+            Objects.requireNonNull(event, "event");
+            data = Objects.requireNonNull(data, "data").clone();
+        }
+
+        /// An event whose data exists only as the parsed tree (one built in memory): the
+        /// data as the platform mapper writes it, the text the legacy column stores for it
+        /// (`null` for an event with no data).
+        public static Incoming of(Event event) {
+            return new Incoming(event, Json.write(event.data()).getBytes(StandardCharsets.UTF_8));
+        }
+
+        /// Never the data.
+        @Override
+        public String toString() {
+            return "Incoming[event=" + event.id() + ", " + data.length + " bytes]";
+        }
+    }
+
+    /// The ingest write for `POST /api/events`(`/batch`) and a function's events: one
+    /// result per event, in order, `Ok` with the event when it was written or dropped as a
+    /// conflict, `Err` with the reason the payload service refused its data. Bare
+    /// `ON CONFLICT DO NOTHING` (spec §3.1): the conflict target is the unique index on
+    /// `(deduplication_id, created_at)` (or the primary key), so a repeat silently drops
+    /// that row without aborting the rest. There is no duplicate query before the insert.
+    /// One JDBC batch, one round trip; empty input is a no-op.
+    ///
+    /// The shape follows the writers' switch ([PayloadService#tableWrites]):
+    ///
+    ///   - off: `msg_events.data` holds the data as JSONB, exactly as before; the bytes are
+    ///     not used, nothing is refused and the store is never called.
+    ///   - on: the bytes of every event are prepared first ([PayloadService#prepare]: the
+    ///     store, when one is configured, is written here, before the insert and with no
+    ///     transaction open). An event the service refuses is not written. Each other event
+    ///     is written with `payload_id` and a NULL `data`, together with its payload row in
+    ///     one statement ([#insertWithPayload]) that inserts the payload row only when the
+    ///     event row was inserted, so a dropped conflict leaves no payload row.
+    public List<Result<Event, Refusal>> ingest(List<Incoming> events) {
+        if (events.isEmpty()) return List.of();
+        var out = new ArrayList<Result<Event, Refusal>>(events.size());
+        var queries = new ArrayList<Query>(events.size());
+        if (!payloads.tableWrites()) {
+            for (Incoming in : events) {
+                queries.add(insertQuery(in.event()));
+                out.add(Result.ok(in.event()));
+            }
+            dsl.batch(queries).execute();
+            return out;
+        }
+        List<PayloadItem> items = events.stream()
+                .map(in -> new PayloadItem(in.event().clientId(), in.event().createdAt(), in.data))
+                .toList();
+        List<Result<PayloadRow, Refusal>> prepared = payloads.prepare(items);
+        for (int i = 0; i < events.size(); i++) {
+            Event e = events.get(i).event();
+            switch (prepared.get(i)) {
+                case Result.Ok<PayloadRow, Refusal>(PayloadRow row) -> {
+                    queries.add(insertWithPayload(e, row));
+                    out.add(Result.ok(e));
+                }
+                case Result.Err<PayloadRow, Refusal>(Refusal why) -> out.add(Result.err(why));
+            }
+        }
+        if (!queries.isEmpty()) dsl.batch(queries).execute();
+        return out;
+    }
+
+    /// [#ingest] for events built in memory ([Incoming#of]), by a caller that answers no
+    /// item on its own. A refusal of the payload service (switch on) is an
+    /// [IllegalStateException] after the other events were written.
+    public void insertBatch(List<Event> events) {
+        var results = ingest(events.stream().map(Incoming::of).toList());
+        for (int i = 0; i < results.size(); i++) {
+            if (results.get(i) instanceof Result.Err<Event, Refusal>(Refusal why)) {
+                throw new IllegalStateException("event " + events.get(i).id() + ": " + why.code() + ": " + why.message());
+            }
+        }
+    }
+
+    /// The legacy shape: the data in `msg_events.data`, as JSONB.
     private org.jooq.Insert<MsgEventsRecord> insertQuery(Event e) {
+        return eventRow(e)
+                .set(W.DATA, JSONB.jsonb(Json.write(e.data())))
+                .onConflictDoNothing();
+    }
+
+    /// An event of the new shape and its payload row, in one statement:
+    ///
+    /// ```sql
+    /// WITH e AS (INSERT INTO msg_events (..., payload_id) VALUES (..., <row id>)
+    ///            ON CONFLICT DO NOTHING RETURNING created_at)
+    /// INSERT INTO msg_payloads (id, created_at, data, ref, size)
+    /// SELECT <row id>, e.created_at, <data>, <ref>, <size> FROM e
+    /// ```
+    ///
+    /// `msg_events.data` is NULL. The payload row takes the inserted event's own
+    /// `created_at`, and is inserted only when the event row was: a conflict the bare
+    /// `ON CONFLICT DO NOTHING` drops returns no row from `e`, so nothing is selected.
+    private Query insertWithPayload(Event e, PayloadRow p) {
+        CommonTableExpression<MsgEventsRecord> inserted = DSL.name("e").as(eventRow(e)
+                .set(W.PAYLOAD_ID, p.id())
+                .onConflictDoNothing()
+                .returning(W.CREATED_AT));
+        return dsl.with(inserted)
+                .insertInto(MSG_PAYLOADS, MSG_PAYLOADS.ID, MSG_PAYLOADS.CREATED_AT, MSG_PAYLOADS.DATA,
+                        MSG_PAYLOADS.REF, MSG_PAYLOADS.SIZE)
+                .select(DSL.select(DSL.val(p.id()), inserted.field(W.CREATED_AT),
+                                DSL.val(p.dataColumn(), String.class), DSL.val(p.refColumn(), String.class),
+                                DSL.val(p.size()))
+                        .from(inserted));
+    }
+
+    /// Every column of an ingested event but the data, which the two shapes write apart.
+    private InsertSetMoreStep<MsgEventsRecord> eventRow(Event e) {
         return dsl.insertInto(W)
                 .set(W.ID, e.id())
                 .set(W.SPEC_VERSION, e.specVersion())
@@ -332,15 +453,13 @@ public final class EventRepository {
                 .set(W.SOURCE, e.source())
                 .set(W.SUBJECT, e.subject())
                 .set(W.TIME, e.time().atOffset(ZoneOffset.UTC))
-                .set(W.DATA, JSONB.jsonb(Json.write(e.data())))
                 .set(W.CORRELATION_ID, e.correlationId())
                 .set(W.CAUSATION_ID, e.causationId())
                 .set(W.DEDUPLICATION_ID, e.deduplicationId())
                 .set(W.MESSAGE_GROUP, e.messageGroup())
                 .set(W.CLIENT_ID, e.clientId())
                 .set(W.CONTEXT_DATA, JSONB.jsonb(Json.write(e.context())))
-                .set(W.CREATED_AT, e.createdAt().atOffset(ZoneOffset.UTC))
-                .onConflictDoNothing();
+                .set(W.CREATED_AT, e.createdAt().atOffset(ZoneOffset.UTC));
     }
 
     // ── Row ↔ entity ───────────────────────────────────────────────────────

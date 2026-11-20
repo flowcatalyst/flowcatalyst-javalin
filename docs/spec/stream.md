@@ -80,14 +80,17 @@ a client-bound subscription).
    unfanned events selected `ORDER BY created_at LIMIT n FOR UPDATE SKIP
    LOCKED` (keyed `(id, created_at)` — the table is partitioned on
    `created_at`), `RETURNING id, type, source, subject, data,
-   correlation_id, message_group, client_id, created_at`.
+   payload_id, correlation_id, message_group, client_id, created_at`, where
+   `data` is selected only for an event without a `payload_id` (payload-store
+   spec, "Writers").
 3. For each claimed event × each matching subscription, one job:
 
 | Job column | Value |
 |---|---|
 | `id` | fresh **untyped 13-char TSID** |
 | `code` / `source` / `subject` / `event_id` / `correlation_id` / `client_id` / `message_group` | the event's |
-| `payload` | the event's `data` as text, or the literal `null` when empty |
+| `payload` | a legacy event (no `payload_id`): its `data` as text, or the literal `null` when empty; an event of the new shape: `NULL` |
+| `payload_id` | the event's `payload_id` (the jobs share the event's payload row, read under the event's `created_at`); `NULL` for a legacy event |
 | `target_url`, `data_only`, `service_account_id`, `subscription_id`, `dispatch_pool_id`, `sequence`, `timeout_seconds`, `max_retries` | the subscription's |
 | `mode` | the subscription's, parsed with the shared `DispatchMode` (unknown/blank → `NEXT_ON_ERROR`, ledger X-01) |
 | `protocol` | `HTTP_WEBHOOK` |
@@ -96,6 +99,12 @@ a client-bound subscription).
 | `created_at`, `updated_at` | **the event's `created_at`** (so the job lands in the same monthly partition as its event and ages out with it) |
 
    inserted as one statement batch, `ON CONFLICT (id, created_at) DO NOTHING`.
+   The shape is decided per event row, by whether it has a `payload_id`, never
+   by `FC_PAYLOAD_TABLE_WRITES`: a backlog can hold both shapes when the switch
+   is turned on. The fan-out never reads or writes a payload row and never
+   calls the payload store. A new-shape event always has its payload row (every
+   writer inserts it in the event's own statement); if it were gone, the job
+   fails `PAYLOAD_MISSING` at delivery rather than delivering `null`.
 4. Commit; return the number of **events** claimed (not jobs). A failure
    anywhere rolls the claim back, so the events are retried next step.
 
@@ -108,7 +117,9 @@ ON CONFLICT (id, created_at) DO NOTHING`, then
 `UPDATE msg_events SET projected_at = NOW() WHERE id = ANY(ids)`, commit.
 Derived columns: `application = split_part(type, ':', 1)`,
 `subdomain = NULLIF(split_part(type, ':', 2), '')`,
-`aggregate = NULLIF(split_part(type, ':', 3), '')`; `data` copied as text;
+`aggregate = NULLIF(split_part(type, ':', 3), '')`; `payload_id` copied, and
+`data` copied as text only for a row without one (an event of the new shape
+has its data in its payload row; payload-store spec, "Writers");
 `created_at` = the **source** row's (same partition); `projected_at = NOW()`.
 Returns the number of ids claimed.
 

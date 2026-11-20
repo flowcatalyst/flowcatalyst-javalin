@@ -43,6 +43,8 @@ import io.flowcatalyst.platform.shared.httperror.HttpError;
 import io.flowcatalyst.platform.shared.json.Json;
 import io.flowcatalyst.platform.shared.platformsink.PlatformSink;
 import io.flowcatalyst.sdk.usecase.jdbc.UnitOfWork;
+import io.flowcatalyst.platform.shared.payloadstore.PayloadFixtures;
+import io.flowcatalyst.platform.shared.payloadstore.PayloadService;
 import io.flowcatalyst.testpg.TestPg;
 import org.jooq.DSLContext;
 import org.jooq.Record;
@@ -61,6 +63,7 @@ import java.util.Locale;
 import java.util.UUID;
 
 import static io.flowcatalyst.db.generated.Tables.MSG_EVENTS;
+import static io.flowcatalyst.db.generated.Tables.MSG_PAYLOADS;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// `/control/functions/*` end to end (spec `function-api.md` §6, §8 P6, P14,
@@ -890,6 +893,53 @@ class FunctionControlApiTest {
         assertThat(json(rRepeat).get("results").get(0).get("status").asString())
                 .as("mutant: a repeated dedupId becomes an error instead of the ingest path's own idempotent SUCCESS")
                 .isEqualTo("SUCCESS");
+    }
+
+    /// With the payload table written (`FC_PAYLOAD_TABLE_WRITES`, payload-store spec
+    /// "Writers") each event's data is the bytes sent, in its payload row, and a payload the
+    /// service refuses answers in that event's slot while the others are stored.
+    @Test
+    void withThePayloadTableWrittenEmittedDataIsTheBytesSentAndARefusalAnswersInItsSlot() {
+        PayloadService payloads = PayloadFixtures.writes(true, PayloadFixtures.Store.NONE, 0, 128, 128).service();
+        var keys = SigningKeys.generateEphemeral();
+        var verifier = new JwtVerifier(new JwtVerifier.Config("http://localhost:8080", new JwtVerifier.RsaKeys(keys.publicKey())));
+        var auth = new Authenticator(verifier, ClaimsResolver.none(), Authenticator.Config.of(true));
+        try (var tableWrites = TestHttp.routes(routes -> {
+            HttpError.install(routes);
+            routes.before(auth);
+            FunctionControlApi.register(routes,
+                    new FunctionControlApi.State(functions, versions, hosts, uow, serviceAccounts, settings, applications,
+                            eventTypes, new EventRepository(TestPg.dataSource(), payloads), FunctionControlApiTest.routes,
+                            java.util.Optional.empty()));
+        })) {
+            String hostId = "host-ptw-" + RUN;
+            String pool = "ptwpool" + RUN;
+            registerHost(hostId, pool);
+            Function f = testFunction("ptw");
+            f = promote(f, publish(f, 1, pool));
+            String type = "fc-" + RUN + "-ptw:orders:order:created";
+            eventType(type);
+            String odd = "{\"z\": 1,\"a\":  [3, 1] , \"z\":2}";
+            String okDedup = "dd-ptw-ok-" + RUN;
+            String bigDedup = "dd-ptw-big-" + RUN;
+
+            var r = tableWrites.post("/control/functions/events", emitBody(hostId, f.address().render(), 1,
+                    "[" + eventJson(type, okDedup, odd) + ","
+                            + eventJson(type, bigDedup, "{\"pad\":\"" + "x".repeat(200) + "\"}") + "]"), HOST);
+
+            assertThat(r.statusCode()).as(r.body()).isEqualTo(201);
+            var results = json(r).get("results");
+            assertThat(results.get(0).get("status").asString()).isEqualTo("SUCCESS");
+            assertThat(results.get(1).get("status").asString()).isEqualTo("BAD_REQUEST");
+            assertThat(results.get(1).get("error").asString()).startsWith("PAYLOAD_TOO_LARGE: ");
+            var row = eventRowByDedup(okDedup);
+            assertThat(row.get(MSG_EVENTS.DATA)).isNull();
+            assertThat(DB.select(MSG_PAYLOADS.DATA).from(MSG_PAYLOADS)
+                    .where(MSG_PAYLOADS.ID.eq(row.get(MSG_EVENTS.PAYLOAD_ID)))
+                    .and(MSG_PAYLOADS.CREATED_AT.eq(row.get(MSG_EVENTS.CREATED_AT)))
+                    .fetchOne(MSG_PAYLOADS.DATA)).as("the bytes sent").isEqualTo(odd);
+            assertThat(eventRowByDedup(bigDedup)).isNull();
+        }
     }
 
     @Test

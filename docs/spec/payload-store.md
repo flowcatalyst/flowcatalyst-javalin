@@ -17,16 +17,19 @@ none of them.
 |---|---|---|
 | 1 | V37 (Go 122), the partition manager, the package below | built |
 | 2 | Readers and delivery (lists join, single reads resolve, `PAYLOAD_MISSING` at delivery) | built |
-| 3 | Writers behind `FC_PAYLOAD_TABLE_WRITES` | not started |
+| 3 | Writers behind `FC_PAYLOAD_TABLE_WRITES` | built |
 | 4 | Request caps and 413, the outbox processor's byte cut and 413 split | not started |
 | 5 | Health (`GET /health/payload-store`, `/ready`), the file store's clean-up, ledger | not started |
 
 The service is built once at start-up in a process that runs the platform API
 (`Server.buildApiAndReaper`) and held by `Platform`, which gives it to `EventRepository`,
-`DispatchJobRepository` and the delivery callback (`ProcessingApi.State`). A component built
-without it (tests, tools, the scheduler's own repository) uses `PayloadService.none()`: the
-default configuration and no store, so it reads legacy rows and payloads held in the database,
-and an offloaded payload is `StoreNotConfigured`. No writer uses the service yet (slice 3).
+`DispatchJobRepository` and the delivery callback (`ProcessingApi.State`), and to the writers:
+the platform sink (`PlatformSink`), the lifecycle that creates the ingest routes' jobs
+(`DispatchJobLifecycle`) and `EventRepository`'s ingest. A component built without it (tests,
+tools, the scheduler's own repository, the reaper's lifecycle) uses `PayloadService.none()`:
+the default configuration, no store and the switch off, so it reads legacy rows and payloads
+held in the database, an offloaded payload is `StoreNotConfigured`, and it writes the legacy
+shape.
 
 ## Readers (slice 2)
 
@@ -51,6 +54,71 @@ with `PayloadService.resolve(joined.stored())`. What each reader returns is in
 | `Missing` | job `FAILED` (`FAIL_UNDELIVERED`), `PAYLOAD_MISSING`, `200 ack:true "payload missing"` | 409 `PAYLOAD_MISSING` | returned without it, `dataUnavailable` / `payloadUnavailable` |
 | `StoreUnavailable` | `503 ack:false "payload store unavailable"`, nothing moved | 500 `PAYLOAD_UNAVAILABLE` | same |
 | `StoreNotConfigured` | `503 ack:false "payload store not configured"`, nothing moved | 500 `PAYLOAD_UNAVAILABLE` | same |
+
+## Writers (slice 3)
+
+Behind `FC_PAYLOAD_TABLE_WRITES` (`PayloadService.tableWrites()`, the one place the switch is
+read). **Off** (the default): every writer writes exactly what it wrote before (the payload in
+the row's own column, an event's data as JSONB), enforces no new limit and never calls the
+store. **On**:
+
+| Writer | Prepared by | Statement | A refusal |
+|---|---|---|---|
+| Event ingest (`POST /api/events`, `/api/events/batch`, `/bff/events/batch`) and a function's events (`POST /control/functions/events`), through `EventRepository.ingest` | `prepare`, before the insert, no transaction open | per event: `WITH e AS (INSERT INTO msg_events (…, payload_id) … ON CONFLICT DO NOTHING RETURNING created_at) INSERT INTO msg_payloads … SELECT …, e.created_at, … FROM e` (one JDBC batch) | the event is not written; its batch slot answers (below), the single route 400/503 |
+| The platform's own events (`PlatformSink.writeEvent`, the use case's transaction) | `prepareInline`: the bytes always in the row, the store never called | `WITH p AS (INSERT INTO msg_payloads … VALUES (…)) INSERT INTO msg_events (…, payload_id) VALUES (…)`, both under one `created_at`, no `ON CONFLICT` (as before) | `SQLException` from the sink: the use case fails `EVENT_WRITE` and its transaction rolls back |
+| Direct jobs (`POST /api/dispatch-jobs`, `/batch`), through `DispatchJobLifecycle.prepare` then `insertKeyed` | `prepare`, before the keys' transaction | per job: `WITH j AS (INSERT INTO msg_dispatch_jobs (…, payload_id) … ON CONFLICT (id, created_at) DO NOTHING RETURNING created_at) INSERT INTO msg_payloads … SELECT …, j.created_at, … FROM j` | the job is not created; its batch slot answers, the single route 400/503 |
+
+- **The bytes are the producer's.** An event's data is the `data` member of the request body
+  exactly as it arrived (`RawJsonMembers`: found in the body's bytes, never re-serialised, so
+  spacing, key order, a repeated key and the spelling of numbers are kept; a member named
+  twice is the last, as the mapper reads it). On the batch route an SDK's encoded string
+  (`EncodedJson`) stores the encoded value's own text, less its surrounding JSON whitespace
+  (`EncodedJson.storedBytes`). A job's payload is its `payload` string's UTF-8 bytes. An event
+  built in memory (`EventRepository.Incoming.of`) stores the mapper's text.
+- **An event with no data.** The ingest routes refuse one (`data is required`) and a
+  function's events must be objects, as before; an event built in memory with none stores
+  the mapper's text `null`, which is what its legacy JSONB holds. The platform sink stores
+  `{}`, as before. So every new-shape event has a payload row, and a subscriber receives what
+  it received before: `{}` for the platform's events (pinned by `PayloadPipelineTest`).
+- **A job with no payload** gets no payload row and is written with neither, as before.
+- **The idempotency key.** `prepare` runs before the transaction that claims the keys, so a
+  repeat's payload is prepared (and, when offloaded, its segment written) before it is known
+  to be a repeat. A job whose key is held is not in the jobs inserted, so no payload row is
+  written for it; its segment is referenced by no row and expires with the store. A job row
+  the conflict drops inserts no payload row either (the CTE).
+- **The projection and the fan-out** follow the event row's shape, not the switch
+  (`docs/spec/stream.md` §3, §4): `payload_id` is copied, `data` only for a legacy event; the
+  jobs of a new-shape event share its payload row under its `created_at`.
+- **Limits.** With the switch on, a payload over the largest payload is `PAYLOAD_TOO_LARGE`
+  wherever a payload enters (`prepare` checks it). With the switch off nothing new is enforced
+  (Go checks the largest payload with the switch off too: see "Differences from Go").
+- **Answers** (`PayloadRefusals`, `docs/spec/sdk-ingest.md` §2.1):
+
+| Refusal | Batch slot | Single route |
+|---|---|---|
+| `TooLarge` | `BAD_REQUEST`, `PAYLOAD_TOO_LARGE: <message>` | 400 `PAYLOAD_TOO_LARGE` |
+| `NotText` | `BAD_REQUEST`, `PAYLOAD_NOT_TEXT: <message>` | 400 `PAYLOAD_NOT_TEXT` |
+| `StoreUnavailable` | `INTERNAL_ERROR`, `PAYLOAD_STORE_UNAVAILABLE: the payload store could not be written …; send it again later` | 503 `PAYLOAD_STORE_UNAVAILABLE` |
+
+  The other items of a batch are stored. The outbox processor (`OutboxStatus`) treats
+  `BAD_REQUEST` as terminal and `INTERNAL_ERROR` as retryable.
+
+### Differences from Go
+
+- **No duplicate query before the event insert.** Go drops a `deduplication_id` already
+  stored, or repeated earlier in the batch, before preparing; this port keeps its own rule,
+  the bare `ON CONFLICT DO NOTHING` on `(deduplication_id, created_at)`, which only drops a
+  repeat with the same `created_at`. A repeat that is not dropped is prepared and stored
+  like any event.
+- **The largest payload with the switch off.** Go refuses a payload over the inline maximum
+  on the event and job routes whatever the switch says; this port enforces it only with the
+  switch on (the owner's brief for slice 3: nothing new with it off). The listener's 1 000 000
+  byte body cap is unchanged until slice 4, so with the default limits a payload over 1 MiB
+  cannot arrive anyway.
+- **A function's events** answer a refusal in the event's slot (the route is a batch here);
+  Go's emit takes one event and answers 400/503.
+- **Not ported**: `dispatch.create` from a function, the ingestion runtime, the payload edit
+  (hand-off 9.6 to 9.8, Go 123).
 
 ## Schema (V37, Go 122 statement for statement)
 

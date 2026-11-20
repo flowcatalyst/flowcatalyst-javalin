@@ -136,8 +136,9 @@ empty list.
 From V37 a row of either table may carry a `payload_id`; its data is then the
 `msg_payloads` row `(payload_id, the row's own created_at)` and its own `data`
 column is not used. A row without one (the legacy shape) reads exactly as before.
-No writer in this port produces the new shape yet (slice 3), so until then the
-only wire change is `dataSize` on legacy rows. Behaviour, in `EventRepository`:
+The writers produce the new shape with `FC_PAYLOAD_TABLE_WRITES` on (slice 3, below);
+with it off the only wire change is `dataSize` on legacy rows. Behaviour, in
+`EventRepository`:
 
 | Read | The payload row | Data returned | Wire fields |
 |---|---|---|---|
@@ -164,6 +165,18 @@ only wire change is `dataSize` on legacy rows. Behaviour, in `EventRepository`:
   tests, tools) reads legacy rows and data held in the database in full; offloaded
   data reads as unavailable.
 
+**Writes (slice 3).** `EventRepository.ingest` (the ingest routes and a function's
+events) takes each event with its data's bytes as sent (`Incoming`) and answers per
+event: `Ok` (written, or dropped by the bare `ON CONFLICT DO NOTHING`) or `Err` with
+the payload service's `Refusal`. With the switch off it writes `data` as JSONB as
+before and nothing is refused. With it on the data is prepared first (the store
+written outside any transaction), and each event is written with `payload_id`, a
+NULL `data`, and its payload row in one statement that inserts the payload row only
+when the event row was inserted. `insertBatch(List<Event>)` is the same for events
+built in memory (`Incoming.of`: the mapper's text), throwing on a refusal. The
+platform sink writes the platform's own events the same way inside the use case's
+transaction (`payload-store.md`, "Writers").
+
 ## 7. Repository guards (constants)
 
 | Guard | Value | Load-bearing or accident? |
@@ -187,7 +200,7 @@ Invalid limits are *corrected* by the repository rather than rejected.
 
 ## 9. Persistence and the projection
 
-None in this package. `msg_events` rows are written by
+`msg_events` rows are written by the ingest write above and by
 `PlatformSink.writeEvent` (`created_at = now()`, `client_id = NULL`,
 `deduplication_id = type + "-" + id`, `context_data =
 [{principalId}, {aggregateType}]`). The projection into `msg_events_read`
@@ -211,6 +224,9 @@ SELECT e.id, e.spec_version, e.type, e.source, e.subject, e.time, e.data::text,
 ON CONFLICT (id, created_at) DO NOTHING;
 UPDATE msg_events SET projected_at = NOW() WHERE id IN (…);
 ```
+
+The stream processor's projection (`EventProjection`) also copies `payload_id`, and
+copies `data` only for a row without one (`docs/spec/stream.md` §4).
 
 Both tables are `PARTITION BY RANGE (created_at)` with monthly partitions
 (`<parent>_YYYY_MM`, month−1 .. month+3 at baseline); a row whose

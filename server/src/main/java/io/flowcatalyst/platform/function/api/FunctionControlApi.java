@@ -30,13 +30,17 @@ import io.flowcatalyst.platform.function.operations.DesiredState;
 import io.flowcatalyst.platform.function.operations.MarkVersionReady;
 import io.flowcatalyst.platform.function.operations.MarkVersionReadyCommand;
 import io.flowcatalyst.platform.ingest.EventIngestMapper;
+import io.flowcatalyst.platform.ingest.RawJsonMembers;
 import io.flowcatalyst.platform.ingest.api.IngestApi;
+import io.flowcatalyst.platform.ingest.api.PayloadRefusals;
 import io.flowcatalyst.platform.serviceaccount.ServiceAccountRepository;
 import io.flowcatalyst.platform.shared.auth.Auth;
 import io.flowcatalyst.platform.shared.auth.AuthContext;
 import io.flowcatalyst.platform.shared.auth.Checks;
 import io.flowcatalyst.platform.shared.httperror.HttpError;
 import io.flowcatalyst.platform.shared.json.Json;
+import io.flowcatalyst.platform.shared.payloadstore.Refusal;
+import io.flowcatalyst.sdk.result.Result;
 import io.flowcatalyst.sdk.usecase.UseCaseException;
 import io.flowcatalyst.sdk.usecase.jdbc.UnitOfWork;
 import org.slf4j.Logger;
@@ -286,6 +290,11 @@ public final class FunctionControlApi {
     /// (absent for a platform function) — one batch insert, so a repeated
     /// `dedupId` is the ingest path's own idempotent no-op (`ON CONFLICT DO
     /// NOTHING`), reported `SUCCESS` exactly as the ingest routes report it.
+    /// With the payload table written (`FC_PAYLOAD_TABLE_WRITES`, payload-store spec
+    /// "Writers") each event's data is stored as the bytes sent, and an event whose data
+    /// the payload service refuses answers in its own slot ([PayloadRefusals]: `BAD_REQUEST`
+    /// `PAYLOAD_TOO_LARGE` / `PAYLOAD_NOT_TEXT`, `INTERNAL_ERROR` `PAYLOAD_STORE_UNAVAILABLE`)
+    /// while the others are stored. The 256 KiB cap above comes first.
     private static void emitEvents(Exchange ctx, State s, DesiredState desiredState) {
         if (gate(ctx)) {
             return;
@@ -339,17 +348,32 @@ public final class FunctionControlApi {
         // is written unless every event passes"). One batch insert, same as the ingest routes.
         String source = "function:" + served.function().address().render();
         String clientId = served.function().owner() instanceof FunctionOwner.Client(String id) ? id : null;
-        List<Event> toInsert = new ArrayList<>(items.size());
-        for (EmitEventItem item : items) {
-            toInsert.add(EventIngestMapper.toEvent(new EventIngestMapper.RawItem(
-                    null, null, item.type(), source, item.subject(), item.data(), item.dedupId(),
-                    item.correlationId(), item.causationId(), item.messageGroup(), clientId, List.of())));
+        // Each event's data as sent, when the payload table is written (FC_PAYLOAD_TABLE_WRITES).
+        List<byte[]> raws = s.events().payloads().tableWrites()
+                ? RawJsonMembers.eachMember(ctx.bodyAsBytes(), "events", "data") : null;
+        if (raws != null && raws.size() != items.size()) {
+            throw new IllegalStateException("emit body has " + raws.size() + " events, the request " + items.size());
         }
-        s.events().insertBatch(toInsert);
+        List<EventRepository.Incoming> toInsert = new ArrayList<>(items.size());
+        for (int i = 0; i < items.size(); i++) {
+            EmitEventItem item = items.get(i);
+            Event event = EventIngestMapper.toEvent(new EventIngestMapper.RawItem(
+                    null, null, item.type(), source, item.subject(), item.data(), item.dedupId(),
+                    item.correlationId(), item.causationId(), item.messageGroup(), clientId, List.of()));
+            toInsert.add(raws == null || raws.get(i) == null
+                    ? EventRepository.Incoming.of(event) : new EventRepository.Incoming(event, raws.get(i)));
+        }
+        // The payload table's refusals answer in the event's own slot, as on the ingest batch
+        // route (PayloadRefusals); the four checks above stay all-or-nothing.
+        var stored = s.events().ingest(toInsert);
 
         List<IngestApi.BatchResultItem> results = new ArrayList<>(toInsert.size());
-        for (Event e : toInsert) {
-            results.add(new IngestApi.BatchResultItem(e.id(), "SUCCESS", null));
+        for (int i = 0; i < toInsert.size(); i++) {
+            String id = toInsert.get(i).event().id();
+            results.add(switch (stored.get(i)) {
+                case Result.Ok<Event, Refusal> _ -> new IngestApi.BatchResultItem(id, "SUCCESS", null);
+                case Result.Err<Event, Refusal>(Refusal why) -> PayloadRefusals.slot(id, why);
+            });
         }
         ctx.status(201).json(new IngestApi.BatchResponse(results));
     }

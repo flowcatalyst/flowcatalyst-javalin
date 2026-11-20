@@ -5,6 +5,10 @@ import io.flowcatalyst.platform.dispatchjob.DispatchJobRepository.ClaimRow;
 import io.flowcatalyst.platform.dispatchjob.jfr.DispatchTransitionRefusedEvent;
 import io.flowcatalyst.platform.dispatchjob.processing.ProcessingTransitions;
 import io.flowcatalyst.platform.shared.json.Json;
+import io.flowcatalyst.platform.shared.payloadstore.PayloadItem;
+import io.flowcatalyst.platform.shared.payloadstore.PayloadRow;
+import io.flowcatalyst.platform.shared.payloadstore.PayloadService;
+import io.flowcatalyst.platform.shared.payloadstore.Refusal;
 import io.flowcatalyst.sdk.result.Result;
 import io.flowcatalyst.sdk.usecase.jdbc.DbTx;
 import io.flowcatalyst.sdk.usecase.jdbc.Persist;
@@ -20,6 +24,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import javax.sql.DataSource;
+import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -241,11 +246,22 @@ public final class DispatchJobLifecycle implements ProcessingTransitions {
     // ── Construction ───────────────────────────────────────────────────────
 
     private final DataSource dataSource;
+    /// Prepares the payloads of the jobs created directly ([#prepare]); its switch
+    /// ([PayloadService#tableWrites]) decides their shape. [PayloadService#none] (switch
+    /// off) for a lifecycle that creates no jobs or was built without the platform's.
+    private final PayloadService payloads;
 
     /// `dataSource`: whatever pool the caller owns — the routed source, a
-    /// background pool, or the scheduler's own pool.
+    /// background pool, or the scheduler's own pool. Jobs it creates are of the legacy
+    /// shape ([PayloadService#none]).
     public DispatchJobLifecycle(DataSource dataSource) {
+        this(dataSource, PayloadService.none());
+    }
+
+    /// A lifecycle whose created jobs follow `payloads`' switch.
+    public DispatchJobLifecycle(DataSource dataSource, PayloadService payloads) {
         this.dataSource = Objects.requireNonNull(dataSource, "dataSource");
+        this.payloads = Objects.requireNonNull(payloads, "payloads");
     }
 
     // ── Executor and selector ──────────────────────────────────────────────
@@ -721,16 +737,103 @@ public final class DispatchJobLifecycle implements ProcessingTransitions {
 
     // ── Creation ───────────────────────────────────────────────────────────
 
+    /// A job to create and where its payload is written (payload-store spec, "Writers").
+    public record NewJob(DispatchJob job, Payload payload) {
+        public NewJob {
+            Objects.requireNonNull(job, "job");
+            Objects.requireNonNull(payload, "payload");
+        }
+
+        /// The legacy shape: the payload in the job's own column ([DispatchJob#payload],
+        /// none when it has none).
+        public static NewJob inColumn(DispatchJob job) {
+            return new NewJob(job, Payload.Column.INSTANCE);
+        }
+
+        /// Where the payload of a new job goes.
+        public sealed interface Payload {
+
+            /// `msg_dispatch_jobs.payload`, `payload_id` NULL.
+            record Column() implements Payload {
+                public static final Column INSTANCE = new Column();
+            }
+
+            /// The new shape: `row` is inserted with the job, in the same statement and
+            /// under the job's own `created_at`; the job gets its `payload_id` and a NULL
+            /// payload column.
+            record Row(PayloadRow row) implements Payload {
+                public Row {
+                    Objects.requireNonNull(row, "row");
+                }
+            }
+        }
+    }
+
+    /// The payloads of jobs about to be created, prepared by the payload service: one
+    /// result per job, in order. Call it before [#insertKeyed], never with a transaction
+    /// open: with the switch on and a store configured it writes the store.
+    ///
+    ///   - Switch off ([PayloadService#tableWrites]): every job keeps the legacy shape,
+    ///     nothing is refused and the store is never called.
+    ///   - Switch on: a job with a payload gets a payload row of its own under its
+    ///     `created_at` and client ([PayloadService#prepare]), or the reason it was
+    ///     refused; a job with no payload keeps the legacy shape (neither a payload nor a
+    ///     payload row).
+    public List<Result<NewJob, Refusal>> prepare(List<DispatchJob> jobs) {
+        var out = new ArrayList<Result<NewJob, Refusal>>(jobs.size());
+        if (!payloads.tableWrites()) {
+            for (DispatchJob j : jobs) out.add(Result.ok(NewJob.inColumn(j)));
+            return out;
+        }
+        var items = new ArrayList<PayloadItem>();
+        for (DispatchJob j : jobs) {
+            if (j.payload() != null) {
+                items.add(new PayloadItem(j.clientId(), j.createdAt(), j.payload().getBytes(StandardCharsets.UTF_8)));
+            }
+        }
+        List<Result<PayloadRow, Refusal>> prepared = items.isEmpty() ? List.of() : payloads.prepare(items);
+        int next = 0;
+        for (DispatchJob j : jobs) {
+            if (j.payload() == null) {
+                out.add(Result.ok(NewJob.inColumn(j)));
+                continue;
+            }
+            out.add(switch (prepared.get(next++)) {
+                case Result.Ok<PayloadRow, Refusal>(PayloadRow row) -> Result.ok(new NewJob(j, new NewJob.Payload.Row(row)));
+                case Result.Err<PayloadRow, Refusal>(Refusal why) -> Result.err(why);
+            });
+        }
+        return out;
+    }
+
+    /// [#prepare] for a caller that answers no job on its own: a refusal is an
+    /// [IllegalStateException] before anything is written.
+    private List<NewJob> prepareAll(List<DispatchJob> jobs) {
+        var prepared = prepare(jobs);
+        var out = new ArrayList<NewJob>(jobs.size());
+        for (int i = 0; i < prepared.size(); i++) {
+            switch (prepared.get(i)) {
+                case Result.Ok<NewJob, Refusal>(NewJob j) -> out.add(j);
+                case Result.Err<NewJob, Refusal>(Refusal why) -> throw new IllegalStateException(
+                        "dispatch job " + jobs.get(i).id() + ": " + why.code() + ": " + why.message());
+            }
+        }
+        return out;
+    }
+
     /// One batch insert of server-minted jobs, always `PENDING`:
     /// `ON CONFLICT (id, created_at) DO NOTHING` — the table is partitioned on
     /// `created_at`, so the conflict target names both halves of the primary
     /// key. That target does **not** stop a second row with an existing `id`
     /// and a later `created_at`: a caller-supplied id goes through
     /// [#insertNew] instead. One JDBC batch, one round trip; empty input is a no-op.
+    /// The payloads are prepared first ([#prepare]); a refusal throws before anything is
+    /// written.
     public void insertBatch(List<DispatchJob> jobs) {
         if (jobs.isEmpty()) return;
+        List<NewJob> prepared = prepareAll(jobs);
         try (Connection conn = dataSource.getConnection()) {
-            insertJobs(conn, jobs);
+            insertJobs(conn, prepared);
         } catch (SQLException e) {
             throw new DataAccessException("dispatch job insert failed", e);
         }
@@ -764,9 +867,18 @@ public final class DispatchJobLifecycle implements ProcessingTransitions {
     /// the batch inserted. `suppliedIds` must already be free of duplicates
     /// within the batch (the caller refuses those itself).
     public Result<Integer, InsertRefusal> insertNew(List<DispatchJob> jobs, List<String> suppliedIds) {
+        return insertNewPrepared(prepareAll(jobs), suppliedIds);
+    }
+
+    /// [#insertNew] of jobs whose payloads are prepared.
+    private Result<Integer, InsertRefusal> insertNewPrepared(List<NewJob> jobs, List<String> suppliedIds) {
         if (jobs.isEmpty()) return Result.ok(0);
         if (suppliedIds.isEmpty()) {
-            insertBatch(jobs);
+            try (Connection conn = dataSource.getConnection()) {
+                insertJobs(conn, jobs);
+            } catch (SQLException e) {
+                throw new DataAccessException("dispatch job insert failed", e);
+            }
             return Result.ok(jobs.size());
         }
         String[] ids = suppliedIds.stream().distinct().sorted().toArray(String[]::new);
@@ -827,13 +939,24 @@ public final class DispatchJobLifecycle implements ProcessingTransitions {
     /// is held) takes no part in the supplied-id check: a retry that sends the same `id` and key
     /// answers the first job rather than `DUPLICATE_ID`.
     public Result<List<String>, InsertRefusal> insertNewKeyed(List<DispatchJob> jobs, List<String> suppliedIds) {
+        return insertKeyed(prepareAll(jobs), suppliedIds);
+    }
+
+    /// [#insertNewKeyed] of jobs whose payloads [#prepare] prepared (the caller answered
+    /// the refused ones itself). A job of the new shape is inserted with its payload row
+    /// in one statement ([#INSERT_JOB_WITH_PAYLOAD_SQL]); a job that is not created
+    /// because its key is held, or whose row a conflict drops, leaves no payload row (a
+    /// segment [#prepare] wrote for it is then referenced by no row and expires with the
+    /// store).
+    public Result<List<String>, InsertRefusal> insertKeyed(List<NewJob> prepared, List<String> suppliedIds) {
+        List<DispatchJob> jobs = prepared.stream().map(NewJob::job).toList();
         List<String> out = new ArrayList<>(jobs.size());
         List<Integer> keyed = new ArrayList<>();
         for (int i = 0; i < jobs.size(); i++) {
             out.add(jobs.get(i).id());
             if (jobs.get(i).idempotencyKey() != null) keyed.add(i);
         }
-        if (keyed.isEmpty()) return insertNew(jobs, suppliedIds).map(n -> out);
+        if (keyed.isEmpty()) return insertNewPrepared(prepared, suppliedIds).map(n -> out);
         String[] lockIds = suppliedIds.stream().distinct().sorted().toArray(String[]::new);
         java.util.Set<String> supplied = java.util.Set.copyOf(suppliedIds);
         try {
@@ -843,16 +966,16 @@ public final class DispatchJobLifecycle implements ProcessingTransitions {
                     tx.fetch("SELECT pg_advisory_xact_lock(?, k) FROM (SELECT DISTINCT hashtext(x) AS k FROM unnest(?::text[]) AS x) s ORDER BY k",
                             SUPPLIED_ID_LOCK_CLASS, lockIds);
                 }
-                List<DispatchJob> create = new ArrayList<>(jobs.size());
+                List<NewJob> create = new ArrayList<>(jobs.size());
                 tx.connection(conn -> {
                     java.util.Set<String> won = claimKeys(conn, jobs, keyed, out);
                     for (int i = 0; i < jobs.size(); i++) {
                         if (jobs.get(i).idempotencyKey() == null || won.contains(jobs.get(i).id())) {
-                            create.add(jobs.get(i));
+                            create.add(prepared.get(i));
                         }
                     }
                 });
-                String[] checkIds = create.stream().map(DispatchJob::id).filter(supplied::contains)
+                String[] checkIds = create.stream().map(j -> j.job().id()).filter(supplied::contains)
                         .distinct().sorted().toArray(String[]::new);
                 if (checkIds.length > 0) {
                     List<String> taken = tx.selectDistinct(T.ID).from(T).where(T.ID.in(checkIds)).orderBy(T.ID).fetch(T.ID);
@@ -944,13 +1067,56 @@ public final class DispatchJobLifecycle implements ProcessingTransitions {
         return total;
     }
 
-    /// One job fan-out raised for one (event, subscription) match.
+    /// One job fan-out raised for one (event, subscription) match. `createdAt` is the
+    /// event's.
     public record FanOutJob(String id, String code, String source, String subject, String eventId,
-                            String correlationId, String clientId, String messageGroup, String payload,
+                            String correlationId, String clientId, String messageGroup, Payload payload,
                             String targetUrl, boolean dataOnly, String serviceAccountId, String subscriptionId,
                             String dispatchPoolId, int sequence, int timeoutSeconds, int maxRetries, String mode,
                             String idempotencyKey, String queue, String descriptor, String metadataJson,
                             Instant createdAt) {
+
+        public FanOutJob {
+            Objects.requireNonNull(payload, "payload");
+        }
+
+        /// What the job's payload is, decided by the shape of the event that raised it
+        /// (payload-store spec, "Writers"), never by the writers' switch.
+        public sealed interface Payload {
+
+            /// A legacy event's job: the event's data as text in the job's payload column
+            /// (the literal `null` when the event has none); `payload_id` NULL.
+            record Column(String text) implements Payload {
+                public Column {
+                    Objects.requireNonNull(text, "text");
+                }
+            }
+
+            /// The job of an event of the new shape: the event's own payload row, shared by
+            /// every job it raises and read under the event's `created_at` (which the job
+            /// takes); the payload column NULL. No payload row is written for the job.
+            record Shared(String payloadId) implements Payload {
+                public Shared {
+                    Objects.requireNonNull(payloadId, "payloadId");
+                }
+            }
+        }
+
+        /// `msg_dispatch_jobs.payload`.
+        String payloadColumn() {
+            return switch (payload) {
+                case Payload.Column(String text) -> text;
+                case Payload.Shared _ -> null;
+            };
+        }
+
+        /// `msg_dispatch_jobs.payload_id`.
+        String payloadIdColumn() {
+            return switch (payload) {
+                case Payload.Column _ -> null;
+                case Payload.Shared(String payloadId) -> payloadId;
+            };
+        }
     }
 
     /// Fan-out's multi-row insert, always `PENDING`, on the caller's open
@@ -970,9 +1136,10 @@ public final class DispatchJobLifecycle implements ProcessingTransitions {
             for (FanOutJob j : jobs) {
                 OffsetDateTime createdAt = utc(j.createdAt());
                 Object[] values = {j.id(), j.code(), j.source(), j.subject(), j.eventId(), j.correlationId(),
-                        j.clientId(), j.messageGroup(), j.payload(), j.targetUrl(), j.dataOnly(), j.serviceAccountId(),
-                        j.subscriptionId(), j.dispatchPoolId(), j.sequence(), j.timeoutSeconds(), j.maxRetries(),
-                        j.mode(), j.idempotencyKey(), j.queue(), j.descriptor(), j.metadataJson(), createdAt, createdAt};
+                        j.clientId(), j.messageGroup(), j.payloadColumn(), j.payloadIdColumn(), j.targetUrl(),
+                        j.dataOnly(), j.serviceAccountId(), j.subscriptionId(), j.dispatchPoolId(), j.sequence(),
+                        j.timeoutSeconds(), j.maxRetries(), j.mode(), j.idempotencyKey(), j.queue(), j.descriptor(),
+                        j.metadataJson(), createdAt, createdAt};
                 for (Object v : values) ps.setObject(i++, v);
             }
             ps.execute();
@@ -984,12 +1151,12 @@ public final class DispatchJobLifecycle implements ProcessingTransitions {
     /// The fan-out insert's columns, in order; `protocol` and `status` are
     /// literals in [#FAN_OUT_VALUES]. Born `PENDING`, always.
     private static final String FAN_OUT_COLUMNS = "id, code, source, subject, event_id, correlation_id, client_id, "
-            + "message_group, payload, target_url, data_only, service_account_id, subscription_id, dispatch_pool_id, "
-            + "sequence, timeout_seconds, max_retries, mode, protocol, status, idempotency_key, queue, descriptor, "
-            + "metadata, created_at, updated_at";
+            + "message_group, payload, payload_id, target_url, data_only, service_account_id, subscription_id, "
+            + "dispatch_pool_id, sequence, timeout_seconds, max_retries, mode, protocol, status, idempotency_key, queue, "
+            + "descriptor, metadata, created_at, updated_at";
 
-    /// One fan-out row: 24 bound values (`metadata` cast to `jsonb`) and the two literals.
-    private static final String FAN_OUT_VALUES = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
+    /// One fan-out row: 25 bound values (`metadata` cast to `jsonb`) and the two literals.
+    private static final String FAN_OUT_VALUES = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
             + "'HTTP_WEBHOOK', 'PENDING', ?, ?, ?, ?::jsonb, ?, ?)";
 
     /// The single-job insert's columns, in order; `status` is the literal `'PENDING'`.
@@ -999,32 +1166,82 @@ public final class DispatchJobLifecycle implements ProcessingTransitions {
             + "max_retries, retry_strategy, scheduled_for, expires_at, attempt_count, last_attempt_at, completed_at, "
             + "duration_millis, last_error, idempotency_key, descriptor, queue, connection_id, created_at, updated_at";
 
-    /// 38 bound values and the `status` literal, in [#JOB_COLUMNS] order.
-    private static final String JOB_VALUES = "(?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
-            + "'PENDING', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+    /// 38 bound values and the `status` literal, in [#JOB_COLUMNS] order, without the
+    /// parentheses.
+    private static final String JOB_BINDS = "?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
+            + "'PENDING', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?";
 
-    /// The create statement of one job.
+    /// The create statement of one job of the legacy shape.
     private static final String INSERT_JOB_SQL = "INSERT INTO msg_dispatch_jobs (" + JOB_COLUMNS
-            + ") VALUES " + JOB_VALUES + " ON CONFLICT (id, created_at) DO NOTHING";
+            + ") VALUES (" + JOB_BINDS + ") ON CONFLICT (id, created_at) DO NOTHING";
 
-    /// One JDBC batch of [#INSERT_JOB_SQL], one round trip; on the caller's connection and transaction, if any.
-    private static void insertJobs(Connection conn, List<DispatchJob> jobs) throws SQLException {
-        try (PreparedStatement ps = conn.prepareStatement(INSERT_JOB_SQL)) {
-            for (DispatchJob j : jobs) {
-                Object[] values = {j.id(), j.externalId(), j.source(), j.kind().name(), j.code(), j.subject(),
-                        j.eventId(), j.correlationId(), Json.write(j.metadata()), j.targetUrl(), j.protocol().name(),
-                        j.payload(), j.payloadContentType(), j.dataOnly(), j.serviceAccountId(), j.clientId(),
-                        j.subscriptionId(), j.mode().name(), j.dispatchPoolId(), j.messageGroup(), j.sequence(),
-                        j.timeoutSeconds(), j.schemaId(), j.maxRetries(), j.retryStrategy().wire(),
-                        utc(j.scheduledFor()), utc(j.expiresAt()), j.attemptCount(), utc(j.lastAttemptAt()),
-                        utc(j.completedAt()), j.durationMillis(), j.lastError(), j.idempotencyKey(), j.descriptor(),
-                        j.queue(), j.connectionId(), utc(j.createdAt()), utc(j.updatedAt())};
-                int i = 1;
-                for (Object v : values) ps.setObject(i++, v);
-                ps.addBatch();
+    /// The create statement of one job of the new shape and its payload row: the job with
+    /// a NULL payload and its `payload_id` (the 39th value), and the payload row (`id`,
+    /// `data`, `ref`, `size`, the 40th to 43rd) under the inserted job's own `created_at`,
+    /// inserted only when the job row was (a row the conflict drops returns nothing from
+    /// `j`, so nothing is selected).
+    private static final String INSERT_JOB_WITH_PAYLOAD_SQL = "WITH j AS (INSERT INTO msg_dispatch_jobs ("
+            + JOB_COLUMNS + ", payload_id) VALUES (" + JOB_BINDS + ", ?) ON CONFLICT (id, created_at) DO NOTHING "
+            + "RETURNING created_at) "
+            + "INSERT INTO msg_payloads (id, created_at, data, ref, size) "
+            + "SELECT ?::varchar, j.created_at, ?::text, ?::text, ?::integer FROM j";
+
+    /// A job of the new shape and its payload row, as [#insertJobs] writes them.
+    private record JobWithRow(DispatchJob job, PayloadRow row) {
+    }
+
+    /// One JDBC batch per shape ([#INSERT_JOB_SQL], [#INSERT_JOB_WITH_PAYLOAD_SQL]), on the
+    /// caller's connection and transaction, if any.
+    private static void insertJobs(Connection conn, List<NewJob> jobs) throws SQLException {
+        var legacy = new ArrayList<DispatchJob>();
+        var withRow = new ArrayList<JobWithRow>();
+        for (NewJob n : jobs) {
+            switch (n.payload()) {
+                case NewJob.Payload.Column _ -> legacy.add(n.job());
+                case NewJob.Payload.Row(PayloadRow row) -> withRow.add(new JobWithRow(n.job(), row));
             }
-            ps.executeBatch();
         }
+        if (!legacy.isEmpty()) {
+            try (PreparedStatement ps = conn.prepareStatement(INSERT_JOB_SQL)) {
+                for (DispatchJob j : legacy) {
+                    bindAll(ps, jobValues(j, j.payload()));
+                    ps.addBatch();
+                }
+                ps.executeBatch();
+            }
+        }
+        if (!withRow.isEmpty()) {
+            try (PreparedStatement ps = conn.prepareStatement(INSERT_JOB_WITH_PAYLOAD_SQL)) {
+                for (JobWithRow n : withRow) {
+                    var values = new ArrayList<>(jobValues(n.job(), null));
+                    values.add(n.row().id());
+                    values.add(n.row().id());
+                    values.add(n.row().dataColumn());
+                    values.add(n.row().refColumn());
+                    values.add(n.row().size());
+                    bindAll(ps, values);
+                    ps.addBatch();
+                }
+                ps.executeBatch();
+            }
+        }
+    }
+
+    /// The 38 values of [#JOB_COLUMNS] for `j`, its payload column `payloadColumn`.
+    private static List<Object> jobValues(DispatchJob j, String payloadColumn) {
+        return java.util.Arrays.asList(j.id(), j.externalId(), j.source(), j.kind().name(), j.code(), j.subject(),
+                j.eventId(), j.correlationId(), Json.write(j.metadata()), j.targetUrl(), j.protocol().name(),
+                payloadColumn, j.payloadContentType(), j.dataOnly(), j.serviceAccountId(), j.clientId(),
+                j.subscriptionId(), j.mode().name(), j.dispatchPoolId(), j.messageGroup(), j.sequence(),
+                j.timeoutSeconds(), j.schemaId(), j.maxRetries(), j.retryStrategy().wire(),
+                utc(j.scheduledFor()), utc(j.expiresAt()), j.attemptCount(), utc(j.lastAttemptAt()),
+                utc(j.completedAt()), j.durationMillis(), j.lastError(), j.idempotencyKey(), j.descriptor(),
+                j.queue(), j.connectionId(), utc(j.createdAt()), utc(j.updatedAt()));
+    }
+
+    private static void bindAll(PreparedStatement ps, List<Object> values) throws SQLException {
+        int i = 1;
+        for (Object v : values) ps.setObject(i++, v);
     }
 
     // ── Helpers ────────────────────────────────────────────────────────────

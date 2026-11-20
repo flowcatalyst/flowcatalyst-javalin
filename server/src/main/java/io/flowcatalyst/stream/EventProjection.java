@@ -27,14 +27,18 @@ public final class EventProjection implements Projector.Step {
             """;
 
     /// `application`/`subdomain`/`aggregate` derived from `type` (spec §4);
-    /// `data` copied as text; `created_at` is the source row's own (same
-    /// partition); `projected_at = now()`.
+    /// `created_at` is the source row's own (same partition); `projected_at = now()`.
+    /// `payload_id` is copied, and `data` copied as text only for a legacy event (no
+    /// `payload_id`): an event of the new shape has its data in its payload row, which the
+    /// projected row reads under the same `created_at` (payload-store spec, "Writers"). The
+    /// shape is the row's own, never the writers' switch.
     private static final String INSERT_SQL = """
             INSERT INTO msg_events_read (
-                id, spec_version, type, source, subject, "time", data, correlation_id, causation_id,
+                id, spec_version, type, source, subject, "time", data, payload_id, correlation_id, causation_id,
                 deduplication_id, message_group, client_id, application, subdomain, aggregate,
                 created_at, projected_at)
-            SELECT id, spec_version, type, source, subject, "time", data::text, correlation_id, causation_id,
+            SELECT id, spec_version, type, source, subject, "time",
+                CASE WHEN payload_id IS NULL THEN data::text END, payload_id, correlation_id, causation_id,
                 deduplication_id, message_group, client_id,
                 split_part(type, ':', 1),
                 NULLIF(split_part(type, ':', 2), ''),

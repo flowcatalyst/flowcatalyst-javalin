@@ -9,11 +9,11 @@ import java.util.List;
 
 import static io.flowcatalyst.db.generated.Tables.MSG_PAYLOADS;
 
-/// The payload store's fixtures for the readers' tests in other packages (events,
-/// dispatch jobs, delivery): a service over an in-memory store that counts its reads, one
-/// over a store that fails every call, and the `msg_payloads` rows a writer would have
-/// inserted. No writer exists yet in this port (slice 3), so a reader's test prepares the
-/// payload row here and inserts the event or job row pointing at it itself.
+/// The payload store's fixtures for the readers' and writers' tests in other packages
+/// (events, dispatch jobs, delivery, ingest, the platform sink, the stream): a service over
+/// an in-memory store that counts its reads, one over a store that fails every call, the
+/// `msg_payloads` rows a writer would have inserted, and ([#writes]) a service with the
+/// writers' switch and limits a writer's test chooses, over a store of its choice.
 public final class PayloadFixtures {
 
     private PayloadFixtures() {
@@ -65,6 +65,72 @@ public final class PayloadFixtures {
 
     public static Failing failing() {
         return new Failing();
+    }
+
+    /// The store behind [#writes].
+    public enum Store {
+        /// In memory, counting reads and writes.
+        MEMORY,
+        /// Refuses every write and read, counting them.
+        FAILING,
+        /// None configured: nothing is offloaded.
+        NONE
+    }
+
+    /// A payload service for a writer's test: the switch, the store, the threshold and the
+    /// inline and largest maximums given, the default codec, no cache (every read of an
+    /// offloaded payload reaches the store). An invalid combination throws, as at start-up.
+    public static final class Writes {
+        private final MemoryObjectStore memory;
+        private final FailingObjectStore failing;
+        private final PayloadService service;
+
+        private Writes(boolean tableWrites, Store store, long offloadMinBytes, long inlineMaxBytes, long maxBytes) {
+            this.memory = store == Store.MEMORY ? new MemoryObjectStore() : null;
+            this.failing = store == Store.FAILING ? new FailingObjectStore() : null;
+            ObjectStore chosen = switch (store) {
+                case MEMORY -> memory;
+                case FAILING -> failing;
+                case NONE -> null;
+            };
+            var d = PayloadConfig.defaults();
+            var config = new PayloadConfig(store == Store.NONE ? "" : "memory", offloadMinBytes, inlineMaxBytes, maxBytes,
+                    d.codec(), 0, tableWrites, d.ingestBatchMaxBytes());
+            this.service = PayloadService.withStore(config, chosen, Payloads.CLOCK, io.flowcatalyst.sdk.tsid.Tsid::generate);
+        }
+
+        public PayloadService service() {
+            return service;
+        }
+
+        /// Segment writes the store was asked for (written or refused).
+        public int puts() {
+            if (memory != null) return memory.puts.get();
+            return failing == null ? 0 : failing.puts.get();
+        }
+
+        /// Range reads the store was asked for.
+        public int reads() {
+            if (memory != null) return memory.gets.get();
+            return failing == null ? 0 : failing.gets.get();
+        }
+
+        /// The keys of the segments the in-memory store holds; empty for any other store.
+        public List<String> keys() {
+            return memory == null ? List.of() : memory.keys();
+        }
+    }
+
+    public static Writes writes(boolean tableWrites, Store store, long offloadMinBytes, long inlineMaxBytes,
+                                long maxBytes) {
+        return new Writes(tableWrites, store, offloadMinBytes, inlineMaxBytes, maxBytes);
+    }
+
+    /// [#writes] with the default limits (offloaded above 5 KiB when there is a store,
+    /// 1 MiB in the database, 5 MB at most).
+    public static Writes writes(boolean tableWrites, Store store) {
+        var d = PayloadConfig.defaults();
+        return writes(tableWrites, store, d.offloadMinBytes(), d.inlineMaxBytes(), d.maxBytes());
     }
 
     /// The payload row `service` prepares for `payload` under the owner's `createdAt` (it

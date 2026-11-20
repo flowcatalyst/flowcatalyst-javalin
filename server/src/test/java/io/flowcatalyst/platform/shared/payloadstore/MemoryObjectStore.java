@@ -5,16 +5,18 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
-/// Objects in memory, for tests: copies in and out, a count of reads, and the two
+/// Objects in memory, for tests: copies in and out, a count of reads and writes, and the two
 /// mutations a test of a damaged or missing object needs.
 final class MemoryObjectStore implements ObjectStore {
 
     private final Map<String, byte[]> objects = new ConcurrentHashMap<>();
     final AtomicInteger gets = new AtomicInteger();
+    final AtomicInteger puts = new AtomicInteger();
 
     @Override
     public void put(String key, byte[] data) {
         ObjectStore.requireKey(key);
+        puts.incrementAndGet();
         objects.put(key, data.clone());
     }
 

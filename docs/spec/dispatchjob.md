@@ -273,8 +273,22 @@ landed and where):
 From V37 a job row may carry a `payload_id`; its payload is then the `msg_payloads`
 row `(payload_id, the job's own created_at)` (the producer's bytes, or a reference
 into the payload store) and its own `payload` column is not used. Several jobs of
-one event share the event's row. A row without one reads exactly as before. No
-writer in this port produces the new shape yet (slice 3).
+one event share the event's row. A row without one reads exactly as before. The
+writers produce the new shape with `FC_PAYLOAD_TABLE_WRITES` on (slice 3):
+
+- **Fan-out** gives each job of an event with a `payload_id` that `payload_id`, a NULL
+  payload and the event's `created_at`; a legacy event's jobs copy its data as before
+  (`docs/spec/stream.md` §3). Decided by the event row, never the switch.
+- **Direct jobs** (`POST /api/dispatch-jobs`, `/batch`): `DispatchJobLifecycle.prepare`
+  prepares each payload (switch on: a payload row of the job's own under its
+  `created_at` and client, or a `Refusal`; switch off, or no payload: the legacy
+  column) before any transaction, and `insertKeyed` inserts each job of the new shape
+  with its payload row in one statement (`WITH j AS (INSERT … ON CONFLICT (id,
+  created_at) DO NOTHING RETURNING created_at) INSERT INTO msg_payloads … FROM j`).
+  A job whose `idempotencyKey` is held is not inserted and leaves no payload row; a
+  segment written for it is referenced by no row. A refused job answers in its batch
+  slot (`BAD_REQUEST` / `INTERNAL_ERROR`) or as the single route's 400 / 503, and its
+  supplied id takes no part in the `DUPLICATE_ID` check.
 
 - **Loading never reads the payload store.** `findById`, `findByIds` and
   `findRecentRaw` share one hydration path that joins each selected row to its

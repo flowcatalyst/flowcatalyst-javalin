@@ -37,7 +37,8 @@ on the Java side).
 Request `{ "items": [ … ] }`. Response `{ "results": [ {id, status, error?} ] }`,
 **one result per input item, in input order**; `status` is one of
 `SUCCESS` | `SKIPPED` (audit only, §4.3) | `BAD_REQUEST` (events and
-audit, per item, with `error` naming the reason). Empty `items` → 200 (events:
+audit, per item, with `error` naming the reason) | `INTERNAL_ERROR` (a payload
+the store could not take, §2.1). Empty `items` → 200 (events:
 201 — Go's huma default) with `{"results": []}` and nothing touched.
 Malformed JSON → 400 `INVALID_JSON`. Over the limit → 400 `BATCH_TOO_LARGE`
 ("max 1000 items per batch" for events and dispatch jobs, "Maximum 100
@@ -53,6 +54,26 @@ still rejects the whole batch (403) before anything is written; dispatch
 jobs keep whole-batch rejection on validation too (Go unchanged there).
 Senders (the outbox dispatcher, the SDK pollers) must read `results[]`
 per item: a batch is no longer one outcome.
+
+### 2.1 Payloads the payload table refuses (`FC_PAYLOAD_TABLE_WRITES` on)
+
+With the writers' switch on (`payload-store.md`, "Writers") an event's data and a
+dispatch job's payload are stored as `msg_payloads` rows, and the payload service
+may refuse one. On `POST /api/events/batch`, `/bff/events/batch`,
+`POST /api/dispatch-jobs/batch` (and a function's `POST /control/functions/events`)
+the item answers in its own slot and the others are stored:
+
+| Refusal | `status` | `error` starts with |
+|---|---|---|
+| larger than the largest payload | `BAD_REQUEST` | `PAYLOAD_TOO_LARGE: ` |
+| not UTF-8, or a NUL byte | `BAD_REQUEST` | `PAYLOAD_NOT_TEXT: ` |
+| the store could not be written and the payload is over the inline maximum | `INTERNAL_ERROR` | `PAYLOAD_STORE_UNAVAILABLE: ` |
+
+`INTERNAL_ERROR` is a new slot status on these routes (the lock types `status` as a
+plain string, so no lock change); the outbox processor retries it and treats
+`BAD_REQUEST` as terminal. The single routes answer `400 PAYLOAD_TOO_LARGE`,
+`400 PAYLOAD_NOT_TEXT` or `503 PAYLOAD_STORE_UNAVAILABLE` in the error envelope.
+With the switch off nothing here applies.
 
 ## 3. Events [C]
 

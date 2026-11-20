@@ -22,6 +22,8 @@ import io.flowcatalyst.platform.ingest.AuditLogIngestMapper;
 import io.flowcatalyst.platform.ingest.EncodedJson;
 import io.flowcatalyst.platform.ingest.DispatchJobIngestMapper;
 import io.flowcatalyst.platform.ingest.EventIngestMapper;
+import io.flowcatalyst.platform.ingest.RawJsonMembers;
+import io.flowcatalyst.platform.shared.payloadstore.Refusal;
 import io.flowcatalyst.platform.subscription.Subscription;
 import io.flowcatalyst.platform.subscription.SubscriptionRepository;
 import io.flowcatalyst.platform.shared.auth.Auth;
@@ -50,6 +52,11 @@ import java.util.function.Function;
 /// exactly: coarse permission (or, for audit, bare authentication) → decode
 /// → per-item map/validate/resolve (whole-batch rejection on any failure,
 /// spec §2) → one repository batch insert → one result per item, in order.
+/// With `FC_PAYLOAD_TABLE_WRITES` on, the event and dispatch-job routes store
+/// each payload as a `msg_payloads` row (payload-store spec, "Writers"): an
+/// event's data as the bytes sent ([RawJsonMembers]), prepared before the
+/// insert, and a payload the service refuses answers in its own slot or as the
+/// single route's 400 / 503 ([PayloadRefusals], spec §2.1).
 ///
 /// | Method | Path | Lockfile | Gate | Status |
 /// |---|---|---|---|---|
@@ -149,8 +156,22 @@ public final class IngestApi {
         var event = EventIngestMapper.toEvent(new EventIngestMapper.RawItem(
                 null, null, req.eventType(), req.source(), req.subject(), req.data(), req.deduplicationId(),
                 req.correlationId(), req.causationId(), req.messageGroup(), clientId, contextEntries(req.contextData())));
-        s.eventRepo().insertBatch(List.of(event));
+        // With the payload table written (FC_PAYLOAD_TABLE_WRITES), the data is stored as the
+        // bytes sent; a refusal is 400 PAYLOAD_TOO_LARGE / PAYLOAD_NOT_TEXT or 503
+        // PAYLOAD_STORE_UNAVAILABLE (PayloadRefusals).
+        byte[] raw = s.eventRepo().payloads().tableWrites() ? RawJsonMembers.member(ctx.bodyAsBytes(), "data") : null;
+        if (s.eventRepo().ingest(List.of(incoming(event, raw))).getFirst()
+                instanceof Result.Err<Event, Refusal>(Refusal why)) {
+            PayloadRefusals.write(ctx, why);
+            return;
+        }
         ctx.status(201).json(new CreateEventResponse(createdEvent(event), 0, false));
+    }
+
+    /// The event to ingest with its data as sent (`raw`, the member's bytes in the body), or,
+    /// when the payload table is not written (`raw` `null`), as the mapper writes it.
+    private static EventRepository.Incoming incoming(Event event, byte[] raw) {
+        return raw == null ? EventRepository.Incoming.of(event) : new EventRepository.Incoming(event, raw);
     }
 
     private static void batchIngestEvents(Exchange ctx, State s) {
@@ -169,7 +190,13 @@ public final class IngestApi {
         var clients = new IngestClients(s.clientLookup());
         var signing = s.signing().perRequest();
         var scope = newScope(s);
-        List<Event> events = new ArrayList<>(items.size());
+        // Each item's data as sent, when the payload table is written (FC_PAYLOAD_TABLE_WRITES).
+        List<byte[]> raws = s.eventRepo().payloads().tableWrites()
+                ? RawJsonMembers.eachMember(ctx.bodyAsBytes(), "items", "data") : null;
+        if (raws != null && raws.size() != items.size()) {
+            throw new IllegalStateException("batch body has " + raws.size() + " items, the request " + items.size());
+        }
+        List<EventRepository.Incoming> events = new ArrayList<>(items.size());
         List<Integer> eventSlot = new ArrayList<>(items.size());
         BatchResultItem[] results = new BatchResultItem[items.size()];
         for (int i = 0; i < items.size(); i++) {
@@ -195,16 +222,26 @@ public final class IngestApi {
             // The SDK outbox writers send data as a JSON string holding the encoded object; store
             // the object (owner ruling 2026-10-12, Go 8bf67d1; EncodedJson for the exact rule).
             // The singular POST /api/events is not changed.
-            events.add(EventIngestMapper.toEvent(new EventIngestMapper.RawItem(
+            // With the payload table written the stored bytes are the item's data as sent, or the
+            // encoded value's own text when it is unwrapped (EncodedJson#storedBytes).
+            Event event = EventIngestMapper.toEvent(new EventIngestMapper.RawItem(
                     item.id(), item.specVersion(), item.type(), item.source(), item.subject(),
                     EncodedJson.unwrap(item.data()),
                     item.deduplicationId(), item.correlationId(), item.causationId(), item.messageGroup(),
-                    clientId, contextEntries(item.contextData()))));
+                    clientId, contextEntries(item.contextData())));
+            byte[] raw = raws == null || raws.get(i) == null ? null : EncodedJson.storedBytes(item.data(), raws.get(i));
+            events.add(incoming(event, raw));
             eventSlot.add(i);
         }
-        if (!events.isEmpty()) s.eventRepo().insertBatch(events);
+        // An item whose data the payload table refuses answers in its own slot (PayloadRefusals:
+        // BAD_REQUEST for good, INTERNAL_ERROR to be sent again); the others are stored.
+        var stored = s.eventRepo().ingest(events);
         for (int j = 0; j < events.size(); j++) {
-            results[eventSlot.get(j)] = new BatchResultItem(events.get(j).id(), "SUCCESS", null);
+            String id = events.get(j).event().id();
+            results[eventSlot.get(j)] = switch (stored.get(j)) {
+                case Result.Ok<Event, Refusal> _ -> new BatchResultItem(id, "SUCCESS", null);
+                case Result.Err<Event, Refusal>(Refusal why) -> PayloadRefusals.slot(id, why);
+            };
         }
         ctx.status(201).json(new BatchResponse(List.of(results)));
     }
@@ -248,8 +285,19 @@ public final class IngestApi {
         // The job's own connection, checked against the client and code settled above.
         job = new IngestJobConnections(s.connectionLookup(), s.subscriptionLookup()).apply(job, req.connectionId());
         requireSignable(s.signing().perRequest(), ac, job);
-        // idempotencyKey: a repeat answers the first job's id (insertNewKeyed). No supplied id, so no refusal.
-        String id = s.dispatchJobs().insertNewKeyed(List.of(job), List.of())
+        // The payload, prepared before the insert (FC_PAYLOAD_TABLE_WRITES; the store is written
+        // here, outside any transaction): a refusal is 400 PAYLOAD_TOO_LARGE / PAYLOAD_NOT_TEXT or
+        // 503 PAYLOAD_STORE_UNAVAILABLE (PayloadRefusals).
+        DispatchJobLifecycle.NewJob prepared;
+        switch (s.dispatchJobs().prepare(List.of(job)).getFirst()) {
+            case Result.Ok<DispatchJobLifecycle.NewJob, Refusal>(var ready) -> prepared = ready;
+            case Result.Err<DispatchJobLifecycle.NewJob, Refusal>(Refusal why) -> {
+                PayloadRefusals.write(ctx, why);
+                return;
+            }
+        }
+        // idempotencyKey: a repeat answers the first job's id (insertKeyed). No supplied id, so no refusal.
+        String id = s.dispatchJobs().insertKeyed(List.of(prepared), List.of())
                 .orElseThrow(r -> new IllegalStateException("insert refused without a supplied id: " + r)).getFirst();
         ctx.status(201).json(new CreatedResponse(id));
     }
@@ -294,17 +342,36 @@ public final class IngestApi {
             }
             jobs.add(job);
         }
-        // Every item reports SUCCESS: with its new job's id, or, for an idempotencyKey already held,
-        // the id of the job holding it (insertNewKeyed).
-        List<String> ids = switch (s.dispatchJobs().insertNewKeyed(jobs, List.copyOf(suppliedIds))) {
+        // The payloads, prepared before the insert (FC_PAYLOAD_TABLE_WRITES; the store is written
+        // here, outside any transaction). A job whose payload is refused answers in its own slot
+        // (PayloadRefusals) and is not created; its supplied id takes no part in the check below.
+        var prepared = s.dispatchJobs().prepare(jobs);
+        BatchResultItem[] results = new BatchResultItem[jobs.size()];
+        List<DispatchJobLifecycle.NewJob> create = new ArrayList<>(jobs.size());
+        List<Integer> createSlot = new ArrayList<>(jobs.size());
+        Set<String> createIds = new LinkedHashSet<>();
+        for (int i = 0; i < jobs.size(); i++) {
+            switch (prepared.get(i)) {
+                case Result.Ok<DispatchJobLifecycle.NewJob, Refusal>(var ready) -> {
+                    create.add(ready);
+                    createSlot.add(i);
+                    createIds.add(ready.job().id());
+                }
+                case Result.Err<DispatchJobLifecycle.NewJob, Refusal>(Refusal why) ->
+                        results[i] = PayloadRefusals.slot(jobs.get(i).id(), why);
+            }
+        }
+        List<String> createSupplied = suppliedIds.stream().filter(createIds::contains).toList();
+        // Every item created reports SUCCESS: with its new job's id, or, for an idempotencyKey
+        // already held, the id of the job holding it (insertKeyed).
+        List<String> ids = switch (s.dispatchJobs().insertKeyed(create, createSupplied)) {
             case Result.Ok<List<String>, DispatchJobLifecycle.InsertRefusal>(var resolved) -> resolved;
             case Result.Err<List<String>, DispatchJobLifecycle.InsertRefusal>(
                     DispatchJobLifecycle.InsertRefusal.IdsTaken(var taken)) ->
                     throw HttpError.conflict("DUPLICATE_ID", "dispatch job id already exists: " + String.join(", ", taken));
         };
-        var results = new ArrayList<BatchResultItem>(ids.size());
-        for (String id : ids) results.add(new BatchResultItem(id, "SUCCESS", null));
-        var response = new BatchResponse(results);
+        for (int k = 0; k < ids.size(); k++) results[createSlot.get(k)] = new BatchResultItem(ids.get(k), "SUCCESS", null);
+        var response = new BatchResponse(List.of(results));
         if (jobs.isEmpty()) ctx.json(response); else ctx.status(201).json(response);
     }
 
@@ -443,8 +510,9 @@ public final class IngestApi {
     // ── Wire DTOs ────────────────────────────────────────────────────────
 
     /// The common batch result shape (spec §2), shared by all three ingest
-    /// routes: `{id, status, error?}`; `error` is never set (Go never sets
-    /// it either — kept on the shape for lockfile/SDK parity).
+    /// routes: `{id, status, error?}`; `error` names why an item was not
+    /// stored (`BAD_REQUEST`, or `INTERNAL_ERROR` for a payload the store could
+    /// not take, [PayloadRefusals]) and is absent on `SUCCESS`.
     public record BatchResultItem(String id, String status, @JsonInclude(JsonInclude.Include.NON_EMPTY) String error) {
     }
 

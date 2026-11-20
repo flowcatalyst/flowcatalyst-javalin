@@ -214,7 +214,8 @@ public final class Platform {
     private final UnitOfWork uow;
     /// The payload store service (Go hand-off `docs/java-handoff-2026-11-20-payload-table.md`),
     /// built once by [Server]. The event and dispatch-job readers and the delivery callback
-    /// resolve offloaded payloads through it; the writers (a later slice) do not use it yet.
+    /// resolve offloaded payloads through it; the writers (event ingest, the platform sink,
+    /// directly created jobs) follow its switch, `FC_PAYLOAD_TABLE_WRITES`.
     private final PayloadService payloads;
 
     public Platform(Env env, io.flowcatalyst.platform.shared.database.Pools pools, SigningKeys signingKeys,
@@ -223,8 +224,10 @@ public final class Platform {
         this.pools = Objects.requireNonNull(pools, "pools");
         this.pool = pools.routed();
         this.signingKeys = Objects.requireNonNull(signingKeys, "signingKeys");
-        this.uow = new UnitOfWork(pool, new PlatformSink(Json.MAPPER));
         this.payloads = Objects.requireNonNull(payloads, "payloads");
+        // The platform's own events follow the writers' switch (payload rows held in the
+        // database, never the store, inside a use case's transaction).
+        this.uow = new UnitOfWork(pool, new PlatformSink(Json.MAPPER, payloads));
     }
 
     public UnitOfWork unitOfWork() {
@@ -465,7 +468,8 @@ public final class Platform {
         var dispatchJobRepo = new DispatchJobRepository(pool, payloads);
         // The one owner of the dispatch-job status column (and of every insert into the table);
         // the repository above only reads. Over the same routed pool.
-        var dispatchJobLifecycle = new DispatchJobLifecycle(pool);
+        // Creates the jobs of the ingest routes: their payloads follow the writers' switch.
+        var dispatchJobLifecycle = new DispatchJobLifecycle(pool, payloads);
         // ClientCodeResolver over `clientRepo` (already built above for ClientApi) — the same
         // seam ProcessingApi's own SubscriberDelivery uses, wired here so the list DTOs'
         // `clientIdentifier` (catch-up-2026-09-22.md C1) is never a second implementation.

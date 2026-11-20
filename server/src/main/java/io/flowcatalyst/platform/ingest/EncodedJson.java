@@ -6,6 +6,8 @@ import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectReader;
 
+import java.nio.charset.StandardCharsets;
+
 /// Undoes one level of the SDK outbox writers' JSON encoding of a structured
 /// batch member (owner ruling 2026-10-12, Go `sdk.UnwrapEncodedJSON`, commit
 /// `8bf67d1`: the platform unwraps at ingest). The Java, TypeScript, Laravel,
@@ -59,6 +61,15 @@ public final class EncodedJson {
         } catch (JacksonException e) {
             return node;
         }
+    }
+
+    /// The bytes the payload table stores for a batch item's member sent as `raw` and read
+    /// as `node` (payload-store spec, "Writers"): the encoded value's text, less its
+    /// surrounding JSON whitespace, when [#unwrap] unwraps `node`; otherwise `raw`, the
+    /// member exactly as sent.
+    public static byte[] storedBytes(JsonNode node, byte[] raw) {
+        if (unwrap(node) == node) return raw;
+        return trimJsonSpace(node.asString()).getBytes(StandardCharsets.UTF_8);
     }
 
     /// `s` less leading and trailing JSON whitespace only (not

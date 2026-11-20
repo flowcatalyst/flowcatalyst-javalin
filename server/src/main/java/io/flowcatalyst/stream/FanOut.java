@@ -40,7 +40,9 @@ public final class FanOut implements Projector.Step {
     /// FROM (SELECT … FOR UPDATE SKIP LOCKED)` so two concurrent steps can
     /// never claim the same row — a locked row is skipped by the other
     /// transaction's `SELECT`, not raced. Keyed `(id, created_at)` because
-    /// `msg_events` is partitioned on `created_at`.
+    /// `msg_events` is partitioned on `created_at`. An event of the new shape (a
+    /// `payload_id`, payload-store spec "Writers") has its data in its payload row, so its
+    /// `data` column is not selected.
     private static final String CLAIM_SQL = """
             UPDATE msg_events e
             SET fanned_out_at = now()
@@ -52,8 +54,10 @@ public final class FanOut implements Projector.Step {
                 FOR UPDATE SKIP LOCKED
             ) claim
             WHERE e.id = claim.id AND e.created_at = claim.created_at
-            RETURNING e.id, e.type, e.source, e.subject, e.data::text AS data, e.correlation_id,
-                      e.message_group, e.client_id, e.context_data::text AS context_data, e.created_at
+            RETURNING e.id, e.type, e.source, e.subject,
+                      CASE WHEN e.payload_id IS NULL THEN e.data::text END AS data, e.payload_id,
+                      e.correlation_id, e.message_group, e.client_id, e.context_data::text AS context_data,
+                      e.created_at
             """;
 
     private final DataSource dataSource;
@@ -181,7 +185,7 @@ public final class FanOut implements Projector.Step {
                 // Go `newJob.Metadata`).
                 jobs.add(new DispatchJobLifecycle.FanOutJob(Tsid.generate(), event.type(), event.source(),
                         event.subject(), event.id(), event.correlationId(), event.clientId(), event.messageGroup(),
-                        payloadOf(event.data()), sub.endpoint(), sub.dataOnly(), sub.serviceAccountId(), sub.id(),
+                        payloadOf(event), sub.endpoint(), sub.dataOnly(), sub.serviceAccountId(), sub.id(),
                         sub.dispatchPoolId(), sub.sequence(), sub.timeoutSeconds(), sub.maxRetries(),
                         sub.mode().name(), event.id() + ":" + sub.id(), sub.queue(), descriptorFor(sub.name()),
                         metadataOf(event.contextData()), event.createdAt()));
@@ -193,10 +197,19 @@ public final class FanOut implements Projector.Step {
         return new FanOutResult(claimed.size(), jobCount);
     }
 
-    /// The event's `data` as text, or the JSON literal `null` when the
-    /// column is empty (spec §3 job shape table).
-    private static String payloadOf(String data) {
-        return data == null ? "null" : data;
+    /// The raised job's payload, by the shape of the event (never the writers' switch: a
+    /// backlog holds both shapes when the switch is turned on). A legacy event's job copies
+    /// its `data` as text, or the JSON literal `null` when the column is empty (spec §3 job
+    /// shape table). An event of the new shape always has a payload row (each writer inserts
+    /// it in the same statement as the event, `{}` or the literal `null` for an event with
+    /// no data, whatever its legacy shape held), and its jobs share it: the job's payload
+    /// column stays NULL and it reads the row under the event's `created_at`, which it takes.
+    /// The fan-out never reads or writes a payload row and never calls the store.
+    private static DispatchJobLifecycle.FanOutJob.Payload payloadOf(ClaimedEvent event) {
+        if (event.payloadId() != null) {
+            return new DispatchJobLifecycle.FanOutJob.Payload.Shared(event.payloadId());
+        }
+        return new DispatchJobLifecycle.FanOutJob.Payload.Column(event.data() == null ? "null" : event.data());
     }
 
     /// The raised job's `descriptor`: the raising subscription's name,
@@ -226,6 +239,7 @@ public final class FanOut implements Projector.Step {
                         r.get("source", String.class),
                         r.get("subject", String.class),
                         r.get("data", String.class),
+                        r.get("payload_id", String.class),
                         r.get("correlation_id", String.class),
                         r.get("message_group", String.class),
                         r.get("client_id", String.class),
@@ -234,7 +248,9 @@ public final class FanOut implements Projector.Step {
                 .toList();
     }
 
-    private record ClaimedEvent(String id, String type, String source, String subject, String data,
+    /// `data` is `null` for an event of the new shape (`payloadId` set) and for a legacy
+    /// event with no data.
+    private record ClaimedEvent(String id, String type, String source, String subject, String data, String payloadId,
                                  String correlationId, String messageGroup, String clientId, String contextData,
                                  Instant createdAt) {
     }
