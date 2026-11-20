@@ -35,6 +35,8 @@ import io.flowcatalyst.router.queue.postgres.PostgresQueue;
 import io.flowcatalyst.router.standby.LeaderElection;
 import io.flowcatalyst.router.standby.RedisLockStore;
 import io.flowcatalyst.stream.StreamProcessor;
+import io.flowcatalyst.platform.shared.payloadstore.PayloadConfig;
+import io.flowcatalyst.platform.shared.payloadstore.PayloadService;
 import io.prometheus.metrics.model.registry.PrometheusRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -768,12 +770,24 @@ public record Server(Env env, Mode mode, Spa spa, PrometheusRegistry registry) {
 
     ApiAndReaper buildApiAndReaper(Router router) {
         DispatchJobReaper[] reaperHolder = new DispatchJobReaper[1];
+        // The payload store (Go hand-off docs/java-handoff-2026-11-20-payload-table.md):
+        // built once, here and not in the route lambda, so a bad FC_PAYLOAD_* value or store
+        // URL stops the start before the API listener binds. Only a process that runs the platform
+        // API has one. Nothing on a request path calls it yet; Platform holds it for the
+        // readers and writers.
+        PayloadService payloads = null;
+        if (mode instanceof Mode.Platform) {
+            payloads = PayloadService.open(PayloadConfig.fromEnv(env.reader()), Clock.systemUTC());
+            registry.register(payloads.metrics().collector());
+        }
+        PayloadService platformPayloads = payloads;
         Consumer<Routes> configure = routes -> {
 
             routes.get("/health", health(mode)::handle);
 
             switch (mode) {
-                case Mode.Platform(var pools) -> reaperHolder[0] = new Platform(env, pools, loadSigningKeys()).register(routes);
+                case Mode.Platform(var pools) -> reaperHolder[0] =
+                        new Platform(env, pools, loadSigningKeys(), platformPayloads).register(routes);
                 case Mode.Worker _, Mode.RouterOnly _ -> {
                     // no platform API on this instance
                 }

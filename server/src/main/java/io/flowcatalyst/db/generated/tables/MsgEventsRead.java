@@ -140,6 +140,11 @@ public class MsgEventsRead extends TableImpl<MsgEventsReadRecord> {
      */
     public final TableField<MsgEventsReadRecord, OffsetDateTime> PROJECTED_AT = createField(DSL.name("projected_at"), SQLDataType.TIMESTAMPWITHTIMEZONE(6).nullable(false).defaultValue(DSL.field(DSL.raw("now()"), SQLDataType.TIMESTAMPWITHTIMEZONE)), this, "");
 
+    /**
+     * The column <code>public.msg_events_read.payload_id</code>.
+     */
+    public final TableField<MsgEventsReadRecord, String> PAYLOAD_ID = createField(DSL.name("payload_id"), SQLDataType.VARCHAR(13), this, "");
+
     private MsgEventsRead(Name alias, Table<MsgEventsReadRecord> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
     }

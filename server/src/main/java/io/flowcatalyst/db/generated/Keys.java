@@ -53,6 +53,7 @@ import io.flowcatalyst.db.generated.tables.MsgEventTypeSpecVersions;
 import io.flowcatalyst.db.generated.tables.MsgEventTypes;
 import io.flowcatalyst.db.generated.tables.MsgEvents;
 import io.flowcatalyst.db.generated.tables.MsgEventsRead;
+import io.flowcatalyst.db.generated.tables.MsgPayloads;
 import io.flowcatalyst.db.generated.tables.MsgProcesses;
 import io.flowcatalyst.db.generated.tables.MsgScheduledJobInstanceLogs;
 import io.flowcatalyst.db.generated.tables.MsgScheduledJobInstances;
@@ -136,6 +137,7 @@ import io.flowcatalyst.db.generated.tables.records.MsgEventTypeSpecVersionsRecor
 import io.flowcatalyst.db.generated.tables.records.MsgEventTypesRecord;
 import io.flowcatalyst.db.generated.tables.records.MsgEventsReadRecord;
 import io.flowcatalyst.db.generated.tables.records.MsgEventsRecord;
+import io.flowcatalyst.db.generated.tables.records.MsgPayloadsRecord;
 import io.flowcatalyst.db.generated.tables.records.MsgProcessesRecord;
 import io.flowcatalyst.db.generated.tables.records.MsgScheduledJobInstanceLogsRecord;
 import io.flowcatalyst.db.generated.tables.records.MsgScheduledJobInstancesRecord;
@@ -255,6 +257,7 @@ public class Keys {
     public static final UniqueKey<MsgEventTypesRecord> MSG_EVENT_TYPES_PKEY = Internal.createUniqueKey(MsgEventTypes.MSG_EVENT_TYPES, DSL.name("msg_event_types_pkey"), new TableField[] { MsgEventTypes.MSG_EVENT_TYPES.ID }, true);
     public static final UniqueKey<MsgEventsRecord> MSG_EVENTS_PKEY = Internal.createUniqueKey(MsgEvents.MSG_EVENTS, DSL.name("msg_events_pkey"), new TableField[] { MsgEvents.MSG_EVENTS.ID, MsgEvents.MSG_EVENTS.CREATED_AT }, true);
     public static final UniqueKey<MsgEventsReadRecord> MSG_EVENTS_READ_PKEY = Internal.createUniqueKey(MsgEventsRead.MSG_EVENTS_READ, DSL.name("msg_events_read_pkey"), new TableField[] { MsgEventsRead.MSG_EVENTS_READ.ID, MsgEventsRead.MSG_EVENTS_READ.CREATED_AT }, true);
+    public static final UniqueKey<MsgPayloadsRecord> MSG_PAYLOADS_PKEY = Internal.createUniqueKey(MsgPayloads.MSG_PAYLOADS, DSL.name("msg_payloads_pkey"), new TableField[] { MsgPayloads.MSG_PAYLOADS.ID, MsgPayloads.MSG_PAYLOADS.CREATED_AT }, true);
     public static final UniqueKey<MsgProcessesRecord> MSG_PROCESSES_CODE_KEY = Internal.createUniqueKey(MsgProcesses.MSG_PROCESSES, DSL.name("msg_processes_code_key"), new TableField[] { MsgProcesses.MSG_PROCESSES.CODE }, true);
     public static final UniqueKey<MsgProcessesRecord> MSG_PROCESSES_PKEY = Internal.createUniqueKey(MsgProcesses.MSG_PROCESSES, DSL.name("msg_processes_pkey"), new TableField[] { MsgProcesses.MSG_PROCESSES.ID }, true);
     public static final UniqueKey<MsgScheduledJobInstanceLogsRecord> MSG_SCHEDULED_JOB_INSTANCE_LOGS_PKEY = Internal.createUniqueKey(MsgScheduledJobInstanceLogs.MSG_SCHEDULED_JOB_INSTANCE_LOGS, DSL.name("msg_scheduled_job_instance_logs_pkey"), new TableField[] { MsgScheduledJobInstanceLogs.MSG_SCHEDULED_JOB_INSTANCE_LOGS.ID, MsgScheduledJobInstanceLogs.MSG_SCHEDULED_JOB_INSTANCE_LOGS.CREATED_AT }, true);

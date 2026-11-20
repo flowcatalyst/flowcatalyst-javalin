@@ -53,6 +53,7 @@ import io.flowcatalyst.db.generated.tables.MsgEventTypeSpecVersions;
 import io.flowcatalyst.db.generated.tables.MsgEventTypes;
 import io.flowcatalyst.db.generated.tables.MsgEvents;
 import io.flowcatalyst.db.generated.tables.MsgEventsRead;
+import io.flowcatalyst.db.generated.tables.MsgPayloads;
 import io.flowcatalyst.db.generated.tables.MsgProcesses;
 import io.flowcatalyst.db.generated.tables.MsgScheduledJobInstanceLogs;
 import io.flowcatalyst.db.generated.tables.MsgScheduledJobInstances;
@@ -357,6 +358,11 @@ public class Public extends SchemaImpl {
     public final MsgEventsRead MSG_EVENTS_READ = MsgEventsRead.MSG_EVENTS_READ;
 
     /**
+     * The table <code>public.msg_payloads</code>.
+     */
+    public final MsgPayloads MSG_PAYLOADS = MsgPayloads.MSG_PAYLOADS;
+
+    /**
      * The table <code>public.msg_processes</code>.
      */
     public final MsgProcesses MSG_PROCESSES = MsgProcesses.MSG_PROCESSES;
@@ -597,6 +603,7 @@ public class Public extends SchemaImpl {
             MsgEventTypes.MSG_EVENT_TYPES,
             MsgEvents.MSG_EVENTS,
             MsgEventsRead.MSG_EVENTS_READ,
+            MsgPayloads.MSG_PAYLOADS,
             MsgProcesses.MSG_PROCESSES,
             MsgScheduledJobInstanceLogs.MSG_SCHEDULED_JOB_INSTANCE_LOGS,
             MsgScheduledJobInstances.MSG_SCHEDULED_JOB_INSTANCES,

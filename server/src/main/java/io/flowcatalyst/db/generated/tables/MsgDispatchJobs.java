@@ -262,6 +262,11 @@ public class MsgDispatchJobs extends TableImpl<MsgDispatchJobsRecord> {
      */
     public final TableField<MsgDispatchJobsRecord, String> CONNECTION_ID = createField(DSL.name("connection_id"), SQLDataType.VARCHAR(17), this, "");
 
+    /**
+     * The column <code>public.msg_dispatch_jobs.payload_id</code>.
+     */
+    public final TableField<MsgDispatchJobsRecord, String> PAYLOAD_ID = createField(DSL.name("payload_id"), SQLDataType.VARCHAR(13), this, "");
+
     private MsgDispatchJobs(Name alias, Table<MsgDispatchJobsRecord> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
     }

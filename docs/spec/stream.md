@@ -23,7 +23,7 @@ toggled:
 | `event_fan_out` | `FC_STREAM_FAN_OUT_ENABLED` | `msg_events` where `fanned_out_at IS NULL` + active subscriptions | `msg_dispatch_jobs` (one per matching subscription) | 200 |
 | `event_projection` | `FC_STREAM_EVENTS_ENABLED` | `msg_events` where `projected_at IS NULL` | `msg_events_read` | 100 |
 | `dispatch_job_projection` | `FC_STREAM_DISPATCH_JOBS_ENABLED` | `msg_dispatch_jobs` where `projected_at IS NULL OR updated_at > projected_at` | `msg_dispatch_jobs_read` | 100 |
-| `partition_manager` | `FC_STREAM_PARTITION_MANAGER_ENABLED` (alias `FC_STREAM_PARTITIONS_ENABLED`) | `pg_inherits` | monthly partitions of seven `msg_*` parents | tick, not batch |
+| `partition_manager` | `FC_STREAM_PARTITION_MANAGER_ENABLED` (alias `FC_STREAM_PARTITIONS_ENABLED`) | `pg_inherits` | monthly partitions of eight `msg_*` parents | tick, not batch |
 
 A non-leader instance runs the loops but **never claims** (it sleeps
 `IdleSleep` and re-checks). Shutdown = cancel; each loop exits at its next
@@ -130,7 +130,8 @@ projected_at` on conflict. Derived: `is_completed = status = 'COMPLETED'`;
 
 `PartitionedTables` = `msg_events`, `msg_events_read`, `msg_dispatch_jobs`,
 `msg_dispatch_jobs_read`, `msg_dispatch_job_attempts`,
-`msg_scheduled_job_instances`, `msg_scheduled_job_instance_logs` (**not**
+`msg_scheduled_job_instances`, `msg_scheduled_job_instance_logs`, `msg_payloads`
+(V37, the payload table, `payload-store.md`; global retention) (**not**
 `iam_login_attempts` — its quarterly partitions are the purger's job,
 `scheduled-job-scheduler.md` §4). Config
 `MonthsForward=3`, `RetentionDays=90`, `ScheduledJobRetentionDays=30` (for

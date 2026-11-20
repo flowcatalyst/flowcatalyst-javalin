@@ -132,6 +132,31 @@ class SchemaFingerprintTest {
             "CONSTRAINT\tiam_mfa_trusted_devices\tiam_mfa_trusted_devices_principal_id_fkey\tf\tFOREIGN KEY (principal_id) REFERENCES iam_principals(id) ON DELETE CASCADE",
             "CONSTRAINT\tiam_reset_approval_requests\tiam_reset_approval_requests_principal_id_fkey\tf\tFOREIGN KEY (principal_id) REFERENCES iam_principals(id) ON DELETE CASCADE");
 
+    /// V37 (Go `122_payload_table.sql`, statement for statement) creates `msg_payloads` and adds
+    /// `payload_id` to `msg_events`, `msg_events_read` and `msg_dispatch_jobs`. The fixture is the Go
+    /// schema captured at goose 57, before Go 122, so it lacks all of them: named and exact, and any
+    /// other change to those tables still fails (the dated `msg_payloads_YYYY_MM` partitions are not
+    /// in any fingerprint). Drop the list when the fixture is next re-captured from a Go database at
+    /// 122 or later.
+    static final List<String> PAYLOAD_TABLE_LINES_GO_122 = List.of(
+            "COLUMN\tmsg_dispatch_jobs\tpayload_id\t42\tcharacter varying\t13\t\tYES\t\tNO",
+            "COLUMN\tmsg_events\tpayload_id\t17\tcharacter varying\t13\t\tYES\t\tNO",
+            "COLUMN\tmsg_events_read\tpayload_id\t18\tcharacter varying\t13\t\tYES\t\tNO",
+            "COLUMN\tmsg_payloads\tcreated_at\t2\ttimestamp with time zone\t\t\tNO\t\tNO",
+            "COLUMN\tmsg_payloads\tdata\t3\ttext\t\t\tYES\t\tNO",
+            "COLUMN\tmsg_payloads\tid\t1\tcharacter varying\t13\t\tNO\t\tNO",
+            "COLUMN\tmsg_payloads\tref\t4\ttext\t\t\tYES\t\tNO",
+            "COLUMN\tmsg_payloads\tsize\t5\tinteger\t\t32\tNO\t\tNO",
+            "CONSTRAINT\tmsg_payloads\tchk_msg_payloads_data_or_ref\tc\tCHECK (((data IS NULL) <> (ref IS NULL)))",
+            "CONSTRAINT\tmsg_payloads\tmsg_payloads_pkey\tp\tPRIMARY KEY (id, created_at)",
+            "INDEX\tmsg_payloads\tmsg_payloads_pkey\tCREATE UNIQUE INDEX msg_payloads_pkey ON ONLY public.msg_payloads USING btree (id, created_at)\ttrue",
+            "TABLE\tmsg_payloads\tp\tRANGE (created_at)");
+
+    static boolean isPayloadTableLine(String fingerprintLine) {
+        String[] fields = fingerprintLine.split("\t", -1);
+        return fields.length > 1 && "msg_payloads".equals(fields[1]);
+    }
+
     static boolean isArchiveTableLine(String fingerprintLine) {
         String[] fields = fingerprintLine.split("\t", -1);
         return fields.length > 1 && ARCHIVE_TABLE_GO_071.equals(fields[1]);
@@ -270,9 +295,20 @@ class SchemaFingerprintTest {
                 .doesNotContainAnyElementsOf(FOREIGN_KEYS_DROPPED_GO_114);
         assertThat(expected.lines().toList()).as("the fixture predates Go 114").containsAll(FOREIGN_KEYS_DROPPED_GO_114);
 
+        // V37's table and columns (Go 122), which the fixture predates: exactly Go's lines.
+        assertThat(javaLines).as("msg_payloads and the three payload_id columns as Go 122 creates them, exactly")
+                .containsAll(PAYLOAD_TABLE_LINES_GO_122);
+        assertThat(javaLines.stream().filter(SchemaFingerprintTest::isPayloadTableLine).toList())
+                .as("msg_payloads has no line beyond Go 122's")
+                .containsExactlyInAnyOrderElementsOf(PAYLOAD_TABLE_LINES_GO_122.stream()
+                        .filter(SchemaFingerprintTest::isPayloadTableLine).toList());
+        assertThat(expected.lines().toList()).as("the fixture predates Go 122")
+                .doesNotContainAnyElementsOf(PAYLOAD_TABLE_LINES_GO_122);
+
         var javaLinesExceptDivergent = javaLines.stream().filter(l -> !isDivergentConstraintLine(l))
                 .filter(l -> !isArchiveTableLine(l))
                 .filter(l -> !DISPATCH_JOB_CONNECTION_AND_KEYS_LINES_GO_082_099.contains(l))
+                .filter(l -> !PAYLOAD_TABLE_LINES_GO_122.contains(l))
                 .filter(l -> !DISPATCH_POOL_OWNER_LINES_GO_078.contains(l))
                 .filter(l -> !SCHEDULER_INDEXES_V22.contains(l)).toList();
         var expectedLinesExceptDivergent = expected.lines().filter(l -> !isDivergentConstraintLine(l))

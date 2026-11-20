@@ -53,6 +53,7 @@ import io.flowcatalyst.db.generated.tables.MsgEventTypeSpecVersions;
 import io.flowcatalyst.db.generated.tables.MsgEventTypes;
 import io.flowcatalyst.db.generated.tables.MsgEvents;
 import io.flowcatalyst.db.generated.tables.MsgEventsRead;
+import io.flowcatalyst.db.generated.tables.MsgPayloads;
 import io.flowcatalyst.db.generated.tables.MsgProcesses;
 import io.flowcatalyst.db.generated.tables.MsgScheduledJobInstanceLogs;
 import io.flowcatalyst.db.generated.tables.MsgScheduledJobInstances;
@@ -340,6 +341,11 @@ public class Tables {
      * The table <code>public.msg_events_read</code>.
      */
     public static final MsgEventsRead MSG_EVENTS_READ = MsgEventsRead.MSG_EVENTS_READ;
+
+    /**
+     * The table <code>public.msg_payloads</code>.
+     */
+    public static final MsgPayloads MSG_PAYLOADS = MsgPayloads.MSG_PAYLOADS;
 
     /**
      * The table <code>public.msg_processes</code>.

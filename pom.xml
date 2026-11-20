@@ -48,6 +48,9 @@
     <!-- Overridden to false in `sdk`, whose generated sources we cannot fix. -->
     <maven.compiler.failOnWarning>true</maven.compiler.failOnWarning>
     <awssdk.version>2.54.2</awssdk.version>
+    <!-- zstd for the payload store (Go docs/java-handoff-2026-11-20-payload-table.md section 4.3): its pure-Java codec only,
+         ZstdJavaCompressor / ZstdJavaDecompressor; no JNI, nothing for native-image to bind. -->
+    <aircompressor.version>3.16</aircompressor.version>
     <jnats.version>2.26.2</jnats.version>
     <zonky.version>2.2.2</zonky.version>
     <zonky-binaries.version>18.4.0</zonky-binaries.version>
@@ -127,6 +130,12 @@
         <groupId>io.flowcatalyst</groupId>
         <artifactId>flowcatalyst-extism-endive</artifactId>
         <version>${project.version}</version>
+      </dependency>
+
+      <dependency>
+        <groupId>io.airlift</groupId>
+        <artifactId>aircompressor-v3</artifactId>
+        <version>${aircompressor.version}</version>
       </dependency>
 
       <!-- Wasm runtime (docs/spec/function-wasm-runtime.md §1) -->

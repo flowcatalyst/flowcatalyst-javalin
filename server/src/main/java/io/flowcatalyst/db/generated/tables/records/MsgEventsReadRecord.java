@@ -258,6 +258,20 @@ public class MsgEventsReadRecord extends UpdatableRecordImpl<MsgEventsReadRecord
         return (OffsetDateTime) get(16);
     }
 
+    /**
+     * Setter for <code>public.msg_events_read.payload_id</code>.
+     */
+    public void setPayloadId(String value) {
+        set(17, value);
+    }
+
+    /**
+     * Getter for <code>public.msg_events_read.payload_id</code>.
+     */
+    public String getPayloadId() {
+        return (String) get(17);
+    }
+
     // -------------------------------------------------------------------------
     // Primary key information
     // -------------------------------------------------------------------------
@@ -281,7 +295,7 @@ public class MsgEventsReadRecord extends UpdatableRecordImpl<MsgEventsReadRecord
     /**
      * Create a detached, initialised MsgEventsReadRecord
      */
-    public MsgEventsReadRecord(String id, String specVersion, String type, String source, String subject, OffsetDateTime time, String data, String correlationId, String causationId, String deduplicationId, String messageGroup, String clientId, String application, String subdomain, String aggregate, OffsetDateTime createdAt, OffsetDateTime projectedAt) {
+    public MsgEventsReadRecord(String id, String specVersion, String type, String source, String subject, OffsetDateTime time, String data, String correlationId, String causationId, String deduplicationId, String messageGroup, String clientId, String application, String subdomain, String aggregate, OffsetDateTime createdAt, OffsetDateTime projectedAt, String payloadId) {
         super(MsgEventsRead.MSG_EVENTS_READ);
 
         setId(id);
@@ -301,6 +315,7 @@ public class MsgEventsReadRecord extends UpdatableRecordImpl<MsgEventsReadRecord
         setAggregate(aggregate);
         setCreatedAt(createdAt);
         setProjectedAt(projectedAt);
+        setPayloadId(payloadId);
         resetTouchedOnNotNull();
     }
 }

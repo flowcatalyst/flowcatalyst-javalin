@@ -1,5 +1,6 @@
 package io.flowcatalyst.stream;
 
+import io.flowcatalyst.platform.shared.database.Migrator;
 import io.flowcatalyst.testpg.TestPg;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -16,6 +17,8 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
@@ -44,11 +47,12 @@ class PartitionManagerTest {
     // ── PARENTS ──────────────────────────────────────────────────────────────
 
     @Test
-    @DisplayName("the seven partitioned parents, and never iam_login_attempts")
-    void parentsListIsExactlyTheSeven() {
+    @DisplayName("the eight partitioned parents, and never iam_login_attempts")
+    void parentsListIsExactlyTheEight() {
         assertThat(PartitionManager.PARENTS).containsExactlyInAnyOrder(
                 "msg_events", "msg_events_read", "msg_dispatch_jobs", "msg_dispatch_jobs_read",
-                "msg_dispatch_job_attempts", "msg_scheduled_job_instances", "msg_scheduled_job_instance_logs");
+                "msg_dispatch_job_attempts", "msg_scheduled_job_instances", "msg_scheduled_job_instance_logs",
+                "msg_payloads");
         assertThat(PartitionManager.PARENTS).doesNotContain("iam_login_attempts");
     }
 
@@ -61,6 +65,7 @@ class PartitionManagerTest {
             "msg_events,                       90",
             "msg_dispatch_jobs,                90",
             "msg_dispatch_job_attempts,        90",
+            "msg_payloads,                     90",
     })
     void retentionDaysForScheduledJobTables(String parent, int expectedDays) {
         assertThat(PartitionManager.retentionDaysFor(parent, CONFIG)).isEqualTo(expectedDays);
@@ -162,6 +167,42 @@ class PartitionManagerTest {
             assertThat(dropped).isZero();
             assertThat(tableExists(conn, parent + "_default")).isTrue();
         }
+    }
+
+    // ── msg_payloads (V37) through a whole pass ──────────────────────────────
+
+    @Test
+    @DisplayName("a pass keeps msg_payloads like the other messaging tables: forward months made, months past the 90-day retention dropped")
+    void passKeepsThePayloadTable() throws SQLException {
+        // A database of its own: a pass at a future instant drops every partition the
+        // migrations made, which the shared class database must keep.
+        DataSource ds = TestPg.newDatabase("pm_payloads_" + RUN);
+        Migrator.migrate(ds);
+        var pass = new PartitionManager(ds, CONFIG, () -> true, new Health("partition-test"), Clock.systemUTC());
+        try (Connection conn = ds.getConnection()) {
+            assertThat(children(conn, "msg_payloads")).as("V37 made msg_payloads partitions").isNotEmpty();
+
+            pass.tick(Instant.parse("2040-06-15T00:00:00Z"));
+
+            assertThat(children(conn, "msg_payloads")).as("exactly this month and the next three")
+                    .containsExactlyInAnyOrder("msg_payloads_2040_06", "msg_payloads_2040_07",
+                            "msg_payloads_2040_08", "msg_payloads_2040_09");
+        }
+    }
+
+    private static List<String> children(Connection conn, String parent) throws SQLException {
+        var names = new ArrayList<String>();
+        try (PreparedStatement stmt = conn.prepareStatement("""
+                SELECT c.relname FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid
+                WHERE i.inhparent = to_regclass(?)""")) {
+            stmt.setString(1, parent);
+            try (var rs = stmt.executeQuery()) {
+                while (rs.next()) {
+                    names.add(rs.getString(1));
+                }
+            }
+        }
+        return names;
     }
 
     private static void createPartitionedParent(Connection conn, String name) throws SQLException {

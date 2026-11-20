@@ -204,6 +204,13 @@
       </exclusions>
     </dependency>
     <dependency>
+      <!-- The payload store zstd codec (Go docs/java-handoff-2026-11-20-payload-table.md section 4.3): the pure-Java
+           implementation only. The jar also carries native libraries for its FFM codecs,
+           which this module never loads; the fc-server shade below leaves them out. -->
+      <groupId>io.airlift</groupId>
+      <artifactId>aircompressor-v3</artifactId>
+    </dependency>
+    <dependency>
       <groupId>io.nats</groupId>
       <artifactId>jnats</artifactId>
     </dependency>
@@ -345,6 +352,14 @@
                     <exclude>META-INF/*.EC</exclude>
                     <exclude>module-info.class</exclude>
                     <exclude>META-INF/versions/*/module-info.class</exclude>
+                  </excludes>
+                </filter>
+                <filter>
+                  <!-- aircompressor's native libraries (about 6 MB) for its FFM codecs: the
+                       payload store uses the pure-Java zstd codec only. -->
+                  <artifact>io.airlift:aircompressor-v3</artifact>
+                  <excludes>
+                    <exclude>aircompressor/**</exclude>
                   </excludes>
                 </filter>
               </filters>

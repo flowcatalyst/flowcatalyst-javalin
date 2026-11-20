@@ -136,6 +136,11 @@ public class MsgEvents extends TableImpl<MsgEventsRecord> {
      */
     public final TableField<MsgEventsRecord, OffsetDateTime> FANNED_OUT_AT = createField(DSL.name("fanned_out_at"), SQLDataType.TIMESTAMPWITHTIMEZONE(6), this, "");
 
+    /**
+     * The column <code>public.msg_events.payload_id</code>.
+     */
+    public final TableField<MsgEventsRecord, String> PAYLOAD_ID = createField(DSL.name("payload_id"), SQLDataType.VARCHAR(13), this, "");
+
     private MsgEvents(Name alias, Table<MsgEventsRecord> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
     }

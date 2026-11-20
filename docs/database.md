@@ -46,10 +46,12 @@ a DDL baseline of the Go schema**.
 
 ## Partitions
 
-Seven tables are monthly `RANGE (created_at)` partitions, exactly as in Go
-migrations 019/022: `msg_events`, `msg_events_read`, `msg_dispatch_jobs`,
+Eight tables are monthly `RANGE (created_at)` partitions: seven exactly as in Go
+migrations 019/022 (`msg_events`, `msg_events_read`, `msg_dispatch_jobs`,
 `msg_dispatch_jobs_read`, `msg_dispatch_job_attempts`,
-`msg_scheduled_job_instances`, `msg_scheduled_job_instance_logs`.
+`msg_scheduled_job_instances`, `msg_scheduled_job_instance_logs`), and
+`msg_payloads` (V37, Go 122), whose own DO block gives it one partition for every
+month `msg_events` or `msg_dispatch_jobs` has, with that partition's bounds.
 
 The baseline does not contain dated partition tables. Its last statement is a
 `DO $$ … $$` block (ported from 019/022) that creates `<parent>_YYYY_MM`
@@ -65,7 +67,7 @@ mvn -q -B -pl server -Dtest='Migrator*,*Fingerprint*,*Adoption*' -Dsurefire.fail
 ```
 
 * `MigratorTest` — fresh embedded PG → V1 applied, second run is a no-op, the
-  seven parents exist with ≥ 5 partitions and valid indexes, no goose table.
+  eight parents exist with ≥ 5 partitions and valid indexes, no goose table.
 * `SchemaFingerprintTest` — Java-migrated schema vs the committed Go
   fingerprint (tables, columns, constraints, indexes incl. definitions and
   validity, sequences; dated partitions and the goose/flyway tables ignored).

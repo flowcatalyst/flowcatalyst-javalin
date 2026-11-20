@@ -1,6 +1,7 @@
 package io.flowcatalyst.server;
 
 import io.flowcatalyst.platform.client.ClientRepository;
+import io.flowcatalyst.platform.shared.payloadstore.PayloadService;
 import io.flowcatalyst.platform.client.api.ClientApi;
 import io.flowcatalyst.platform.application.ApplicationRepository;
 import io.flowcatalyst.platform.application.ClientConfigRepository;
@@ -211,13 +212,19 @@ public final class Platform {
     private final io.flowcatalyst.platform.shared.database.Pools pools;
     private final SigningKeys signingKeys;
     private final UnitOfWork uow;
+    /// The payload store service (Go hand-off `docs/java-handoff-2026-11-20-payload-table.md`),
+    /// built once by [Server]. Held here for the event and dispatch-job readers and writers;
+    /// nothing reads it yet.
+    private final PayloadService payloads;
 
-    public Platform(Env env, io.flowcatalyst.platform.shared.database.Pools pools, SigningKeys signingKeys) {
+    public Platform(Env env, io.flowcatalyst.platform.shared.database.Pools pools, SigningKeys signingKeys,
+                    PayloadService payloads) {
         this.env = Objects.requireNonNull(env, "env");
         this.pools = Objects.requireNonNull(pools, "pools");
         this.pool = pools.routed();
         this.signingKeys = Objects.requireNonNull(signingKeys, "signingKeys");
         this.uow = new UnitOfWork(pool, new PlatformSink(Json.MAPPER));
+        this.payloads = Objects.requireNonNull(payloads, "payloads");
     }
 
     public UnitOfWork unitOfWork() {

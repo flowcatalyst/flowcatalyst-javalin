@@ -35,8 +35,11 @@ public final class PartitionManager implements Runnable {
 
     private static final Logger LOG = LoggerFactory.getLogger(PartitionManager.class);
 
-    /// The seven partitioned parents (stream spec §6) — deliberately **not**
-    /// `iam_login_attempts` (owner question, `docs/backlog.md`).
+    /// The eight partitioned parents (stream spec §6) — deliberately **not**
+    /// `iam_login_attempts` (owner question, `docs/backlog.md`). `msg_payloads`
+    /// (V37, the payload table) keeps the global retention, so a payload row is
+    /// dropped in the same month as the event or job whose `created_at` it
+    /// carries.
     public static final List<String> PARENTS = List.of(
             "msg_events",
             "msg_events_read",
@@ -44,7 +47,8 @@ public final class PartitionManager implements Runnable {
             "msg_dispatch_jobs_read",
             "msg_dispatch_job_attempts",
             "msg_scheduled_job_instances",
-            "msg_scheduled_job_instance_logs");
+            "msg_scheduled_job_instance_logs",
+            "msg_payloads");
 
     /// The two parents using [Config#scheduledJobRetentionDays] instead of
     /// [Config#retentionDays] (spec §6).

@@ -177,6 +177,33 @@ class ServerTest {
                 .hasMessageContaining("FC_DISPATCH_QUEUE_PREFIX");
     }
 
+    /// The payload store (Go hand-off section 5): a value that does not parse stops the
+    /// start, unlike the port's other numeric knobs, and so does an unusable store URL.
+    @Test
+    void aBadPayloadSettingStopsThePlatformStart() {
+        for (var bad : Map.of("FC_PAYLOAD_CODEC", "gzip", "FC_PAYLOAD_MAX_BYTES", "5MB",
+                "FC_PAYLOAD_STORE", "ftp://payloads").entrySet()) {
+            Env env = Env.load(Map.of(
+                    "FC_API_PORT", "0",
+                    "FC_METRICS_PORT", "0",
+                    "FC_PLATFORM_ENABLED", "true",
+                    "FC_AUTH_ALLOW_TEST_HEADERS", "true",
+                    bad.getKey(), bad.getValue()));
+            var server = new Server(env, new Server.Mode.Platform(io.flowcatalyst.platform.shared.database.Pools.ofSingle(TestPg.dataSource())), Server.Spa.none(), new PrometheusRegistry());
+            assertThatThrownBy(server::start).as(bad.getKey())
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining(bad.getKey());
+        }
+    }
+
+    /// The service is built once with the platform API and its series are on `/metrics`.
+    @Test
+    void thePayloadSeriesAreScraped() throws Exception {
+        var scrape = get(running.metricsPort(), "/metrics");
+        assertThat(scrape.body()).contains("fc_payload_missing_total", "fc_payload_offloaded_bytes{form=\"raw\"}",
+                "fc_payload_store_get_seconds_bucket");
+    }
+
     @Test
     void stopClosesTheDispatchJobReaper() {
         Env env = Env.load(Map.of(
