@@ -1,13 +1,18 @@
 package io.flowcatalyst.stream;
 
 import io.flowcatalyst.platform.shared.database.Migrator;
+import io.flowcatalyst.platform.shared.payloadstore.FileObjectStore;
+import io.flowcatalyst.platform.shared.payloadstore.PayloadExpirer;
 import io.flowcatalyst.testpg.TestPg;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
 import javax.sql.DataSource;
+import java.nio.file.AccessDeniedException;
+import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
@@ -15,6 +20,7 @@ import java.sql.Statement;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -187,6 +193,86 @@ class PartitionManagerTest {
             assertThat(children(conn, "msg_payloads")).as("exactly this month and the next three")
                     .containsExactlyInAnyOrder("msg_payloads_2040_06", "msg_payloads_2040_07",
                             "msg_payloads_2040_08", "msg_payloads_2040_09");
+        }
+    }
+
+    // ── the file payload store's clean-up (Go hand-off section 10) ─────────────
+
+    /// Go `TestPartitionManager_PayloadCutoff`: the retention of `msg_payloads` (the global
+    /// one, not the scheduled-job one) plus 35 days, as a UTC date.
+    @Test
+    @DisplayName("stored payloads are kept for the retention of msg_payloads plus 35 days: 125 days at 90")
+    void payloadCutoffIsTheGlobalRetentionPlus35Days() {
+        Instant now = Instant.parse("2026-11-20T03:00:00Z");
+        assertThat(manager().payloadCutoff(now)).isEqualTo(LocalDate.parse("2026-07-18"));
+        var thirty = new PartitionManager(DS, new PartitionManager.Config(true, 3, 30, 7, Duration.ofHours(24)),
+                () -> true, new Health("partition-test"), Clock.systemUTC());
+        assertThat(thirty.payloadCutoff(now)).isEqualTo(LocalDate.parse("2026-09-16"));
+        assertThat(manager().payloadCutoff(Instant.parse("2026-11-20T23:59:59Z")))
+                .as("the UTC date of now").isEqualTo(LocalDate.parse("2026-07-18"));
+    }
+
+    /// The database of the clean-up tests: its own, because a pass at a future instant
+    /// drops the partitions the migrations made.
+    private static DataSource cleanupDatabase;
+
+    private static synchronized DataSource cleanupDatabase() {
+        if (cleanupDatabase == null) {
+            cleanupDatabase = TestPg.newDatabase("pm_cleanup_" + RUN);
+            Migrator.migrate(cleanupDatabase);
+        }
+        return cleanupDatabase;
+    }
+
+    /// Go `TestPartitionManager_RemovesExpiredFilePayloads`, through a whole pass: with a
+    /// `file://` store the pass removes the date directories before the cutoff, keeps the
+    /// cutoff's own date, and removes a client directory left empty.
+    @Test
+    @DisplayName("a pass with a file payload store removes the stored payloads past the cutoff and keeps the rest")
+    void aPassRemovesExpiredFilePayloads(@TempDir Path dir) throws Exception {
+        var store = (FileObjectStore) PayloadExpirer.forStore("file://" + dir).orElseThrow();
+        Instant now = Instant.parse("2040-06-15T03:00:00Z");
+        LocalDate cutoff = LocalDate.parse("2040-02-11"); // 125 days before
+        String old = cutoff.minusDays(1).toString();
+        store.put("v1/clt_A/" + old + "/seg1", new byte[] {1});
+        store.put("v1/clt_A/" + cutoff + "/seg2", new byte[] {2});
+        store.put("v1/clt_A/2040-06-15/seg3", new byte[] {3});
+        store.put("v1/clt_B/" + old + "/seg4", new byte[] {4});
+
+        var pass = new PartitionManager(cleanupDatabase(), CONFIG, () -> true, new Health("partition-test"),
+                Clock.systemUTC(), store);
+        pass.tick(now);
+
+        assertThat(dir.resolve("v1/clt_A/" + old)).doesNotExist();
+        assertThat(dir.resolve("v1/clt_A/" + cutoff + "/seg2")).as("the cutoff's own date is kept").exists();
+        assertThat(dir.resolve("v1/clt_A/2040-06-15/seg3")).as("today is kept").exists();
+        assertThat(dir.resolve("v1/clt_B")).as("a client directory left empty is removed").doesNotExist();
+    }
+
+    /// A clean-up that fails, by throwing or by reporting failures, is logged and the pass
+    /// goes on: its partitions are made and counted, and its health records no error.
+    @Test
+    @DisplayName("a failing clean-up of the payload store never fails the pass")
+    void aFailingCleanupDoesNotFailThePass() throws SQLException {
+        DataSource ds = cleanupDatabase();
+        PayloadExpirer throwing = cutoff -> {
+            throw new IllegalStateException("disk gone");
+        };
+        PayloadExpirer reporting = cutoff -> new PayloadExpirer.Removal(0,
+                List.of(new AccessDeniedException("v1/clt_A/2040-01-01")));
+        int month = 7;
+        for (PayloadExpirer failing : List.of(throwing, reporting)) {
+            var health = new Health("partition-test");
+            var pass = new PartitionManager(ds, CONFIG, () -> true, health, Clock.systemUTC(), failing);
+            Instant now = Instant.parse(String.format(Locale.ROOT, "2041-%02d-15T00:00:00Z", month));
+            int processed = pass.tick(now);
+            assertThat(processed).as("the partitions of a new month were still made").isPositive();
+            try (Connection conn = ds.getConnection()) {
+                assertThat(children(conn, "msg_payloads"))
+                        .contains(String.format(Locale.ROOT, "msg_payloads_2041_%02d", month + 3));
+            }
+            assertThat(health.errorCount()).as("the pass's health has no error").isZero();
+            month++;
         }
     }
 

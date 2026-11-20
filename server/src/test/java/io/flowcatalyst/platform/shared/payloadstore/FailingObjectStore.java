@@ -30,4 +30,10 @@ final class FailingObjectStore implements ObjectStore {
     public String location() {
         return "";
     }
+
+    /// No start-up check: it fails only the operations it is asked for.
+    @Override
+    public StartupCheck startupCheck() {
+        return new StartupCheck.Unproven();
+    }
 }

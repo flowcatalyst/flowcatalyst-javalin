@@ -15,6 +15,8 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 
 /// The second listener (`FC_METRICS_PORT`, default 9090): `/health`,
 /// `/ready` and `/metrics` — the "is the binary up" surface every
@@ -29,6 +31,9 @@ public final class Metrics {
 
     private final Env env;
     private final PrometheusRegistry registry;
+    /// The payload store's status for `/ready`, set once the platform API is wired
+    /// ([Running#reportPayloadStore]); `null` in a process without the platform API.
+    private final AtomicReference<Supplier<String>> payloadStore = new AtomicReference<>();
 
     public Metrics(Env env, PrometheusRegistry registry) {
         this.env = Objects.requireNonNull(env, "env");
@@ -62,20 +67,30 @@ public final class Metrics {
             noDb.get("/ready", this::ready);
             noDb.get("/metrics", ctx -> scrape(ctx, formats));
         });
-        return new Running(listener);
+        return new Running(listener, payloadStore);
     }
 
     /// A bound metrics listener.
     public static final class Running {
         private final VertxListener listener;
+        private final AtomicReference<Supplier<String>> payloadStore;
 
-        private Running(VertxListener listener) {
+        private Running(VertxListener listener, AtomicReference<Supplier<String>> payloadStore) {
             this.listener = listener;
+            this.payloadStore = payloadStore;
         }
 
         /// The bound port (differs from the configured one when it was 0, e.g. in tests).
         public int port() {
             return listener.port();
+        }
+
+        /// From now on `/ready` carries `payload_store`, the status `status` gives
+        /// (`NOT_CONFIGURED`, `UP`, `DEGRADED`; Go hand-off section 13). The listener is
+        /// bound before the payload service exists, hence this late call. `status` must
+        /// answer without I/O. The answer stays `ready` whatever it says.
+        public void reportPayloadStore(Supplier<String> status) {
+            payloadStore.set(Objects.requireNonNull(status, "status"));
         }
 
         public void stop() {
@@ -85,10 +100,20 @@ public final class Metrics {
 
     /// `{"status":"ready", …every subsystem toggle…}` — keys in Go's
     /// (alphabetical map) order, newline-terminated like `json.Encoder`.
+    /// `payload_store` only in a process that runs the platform API: reported, never a
+    /// reason to answer not ready, because ingest keeps working without the store.
     private void ready(Exchange ctx) {
         var body = new LinkedHashMap<String, Object>();
         body.put("mcp", env.mcpEnabled());
         body.put("outbox", env.outboxEnabled());
+        var payloadStatus = payloadStore.get();
+        if (payloadStatus != null) {
+            try {
+                body.put("payload_store", payloadStatus.get());
+            } catch (RuntimeException _) {
+                // left out: the store's report must never turn readiness into an error
+            }
+        }
         body.put("platform", env.platformEnabled());
         body.put("router", env.routerEnabled());
         body.put("scheduled_job", env.scheduledJobEnabled());

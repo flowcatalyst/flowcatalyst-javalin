@@ -5,11 +5,14 @@ import io.prometheus.metrics.model.registry.PrometheusRegistry;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -61,11 +64,59 @@ class ServerTest {
         assertThat(metrics.body()).isEqualTo("{\"status\":\"UP\",\"version\":\"dev\"}\n");
     }
 
+    /// A process that runs the platform API also carries the payload store's status
+    /// (Go hand-off section 13), in Go's key order.
     @Test
     void readyListsEverySubsystemToggleInGoOrder() throws Exception {
         var r = get(running.metricsPort(), "/ready");
         assertThat(r.body()).isEqualTo(
-                "{\"mcp\":false,\"outbox\":false,\"platform\":true,\"router\":false,\"scheduled_job\":false,\"scheduler\":false,\"status\":\"ready\",\"stream\":false}\n");
+                "{\"mcp\":false,\"outbox\":false,\"payload_store\":\"NOT_CONFIGURED\",\"platform\":true,\"router\":false,\"scheduled_job\":false,\"scheduler\":false,\"status\":\"ready\",\"stream\":false}\n");
+    }
+
+    /// `GET /health/payload-store` on the API listener, beside `/health`, with no
+    /// credentials: no store configured is a healthy state.
+    @Test
+    void thePayloadStoreHealthIsOnTheApiListenerWithoutCredentials() throws Exception {
+        var r = get(running.apiPort(), "/health/payload-store");
+        assertThat(r.statusCode()).as(r.body()).isEqualTo(200);
+        assertThat(r.body()).isEqualTo(
+                "{\"status\":\"NOT_CONFIGURED\",\"configured\":false,\"offloading\":false,\"windowSeconds\":300}\n");
+        // Not on the metrics listener. (Its answer to an unknown path is a 500, not a 404:
+        // that listener has no not-found mapping; reported, not changed here.)
+        assertThat(get(running.metricsPort(), "/health/payload-store").statusCode())
+                .as("not on the metrics listener").isNotEqualTo(200);
+    }
+
+    /// A payload store that cannot be used never stops the start and never makes the
+    /// process unready or unhealthy: it is reported DEGRADED, on the health route and in
+    /// `/ready`, while `/ready` stays `ready` and both `/health`s stay 200.
+    @Test
+    void aPayloadStoreThatCannotBeUsedIsDegradedAndTheProcessStaysReady(@TempDir Path tmp) throws Exception {
+        Path blocker = Files.writeString(tmp.resolve("a-file"), "not a directory");
+        Env env = Env.load(Map.of(
+                "FC_API_PORT", "0",
+                "FC_METRICS_PORT", "0",
+                "FC_PLATFORM_ENABLED", "true",
+                "FC_AUTH_ALLOW_TEST_HEADERS", "true",
+                "FC_PAYLOAD_STORE", "file://" + blocker.resolve("payloads"),
+                "FC_PAYLOAD_TABLE_WRITES", "true"));
+        var server = new Server(env, new Server.Mode.Platform(io.flowcatalyst.platform.shared.database.Pools.ofSingle(TestPg.dataSource())), Server.Spa.none(), new PrometheusRegistry());
+        var degraded = server.start();
+        try {
+            var health = get(degraded.apiPort(), "/health/payload-store");
+            assertThat(health.statusCode()).isEqualTo(200);
+            assertThat(health.body()).contains("\"status\":\"DEGRADED\"", "\"kind\":\"file\"", "\"reachable\":false",
+                    "\"offloading\":true", "\"lastFailure\":\"startup\"");
+            assertThat(health.body()).as("never the directory").doesNotContain(tmp.toString());
+
+            var ready = get(degraded.metricsPort(), "/ready");
+            assertThat(ready.statusCode()).isEqualTo(200);
+            assertThat(ready.body()).contains("\"payload_store\":\"DEGRADED\"", "\"status\":\"ready\"");
+            assertThat(get(degraded.metricsPort(), "/health").statusCode()).isEqualTo(200);
+            assertThat(get(degraded.apiPort(), "/health").statusCode()).isEqualTo(200);
+        } finally {
+            degraded.stop();
+        }
     }
 
     @Test

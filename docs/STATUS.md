@@ -4,11 +4,38 @@
 
 > **Go -> Java mirroring is PAUSED (owner, 2026-10-16).** The outstanding Go changes (F20, F21, `fn.dispatch`,
 > fcdev, `x-sdk`, requeue-by-filter) and how to resume are in `docs/go-mirror/PENDING.md`.
-> Read it before assuming Java matches Go `main`.
+> Read it before assuming Java matches Go `main`. The payload table (below) was mirrored as the
+> owner's exception; the rest stays paused.
 
 Updated whenever a unit lands. A fresh session (human or agent) should be
 able to resume from this file + `CONVENTIONS.md` + `docs/backlog.md` +
 `docs/process/agent-prompts.md` without re-deriving anything.
+
+## The payload table and payload store, mirrored from Go (2026-11-20/21)
+
+The owner's exception to the paused mirror: Go's `feat/payload-table` (hand-off
+`docs/java-handoff-2026-11-20-payload-table.md`), in five commits on branch `feat/payload-table`
+(`42bcecb8`, `a754ff0a`, `19c0561b`, `a2780822`, `PAYLOAD_SLICE_5_HASH`), not pushed. Ledger
+`docs/go-mirror/2026-11-21-payload-table.md`; spec `docs/spec/payload-store.md`.
+
+- **Schema:** V37 (Go 122): `msg_payloads`, partitioned and kept by the partition manager, and
+  `payload_id` on `msg_events`, `msg_events_read`, `msg_dispatch_jobs`. Every database the port
+  serves needs it (the platform runs it at start). Go 123 is not mirrored (payload edit only).
+- **Readers** accept both shapes whatever the switch says; lists never call the store; delivery
+  resolves before the claim and fails a job whose payload is gone (`PAYLOAD_MISSING`).
+- **Writers** write the payload table only with `FC_PAYLOAD_TABLE_WRITES=true`, off by default;
+  an optional S3 or `file://` store takes payloads over 5 KiB (zstd, one segment per client per
+  write).
+- **Request caps:** 16 MiB on the three batch ingest routes, twice the largest payload plus
+  64 KiB on the two single routes, `413 BODY_TOO_LARGE` everywhere; the outbox processor cuts at
+  8 MiB and splits a 413.
+- **Health:** `GET /health/payload-store` (no credentials, always 200: `NOT_CONFIGURED`, `UP`,
+  `DEGRADED`) and `payload_store` in `/ready`, never a readiness failure. The partition manager
+  cleans a `file://` store after the retention plus 35 days; S3 is cleaned by its bucket's
+  lifecycle rule, never by the platform.
+- **Open with the owner:** bodies of up to 16 MiB are buffered before authentication on five
+  ingest routes, with no bound on how many at once (ledger, "Open risk"). Not in this port: the
+  payload edit, `dispatch.create`, the ingestion runtime, the stale-claim takeover.
 
 ## Event-loop check (2026-09-28)
 

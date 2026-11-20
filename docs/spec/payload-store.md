@@ -19,7 +19,11 @@ none of them.
 | 2 | Readers and delivery (lists join, single reads resolve, `PAYLOAD_MISSING` at delivery) | built |
 | 3 | Writers behind `FC_PAYLOAD_TABLE_WRITES` | built |
 | 4 | Request caps and 413, the outbox processor's byte cut and 413 split | built |
-| 5 | Health (`GET /health/payload-store`, `/ready`), the file store's clean-up, ledger | not started |
+| 5 | Health (`GET /health/payload-store`, `/ready`), the file store's clean-up, ledger | built |
+
+The ledger of the port, with the operator's steps and every deviation from Go, is
+`docs/go-mirror/2026-11-21-payload-table.md`. Not in this port, by the owner's scope: the
+payload edit and Go 123, a function's `dispatch.create`, the ingestion runtime.
 
 The service is built once at start-up in a process that runs the platform API
 (`Server.buildApiAndReaper`) and held by `Platform`, which gives it to `EventRepository`,
@@ -199,31 +203,45 @@ segments to `server/target/payload_vectors_java.json` for the Go reader.
 | Value | Store |
 |---|---|
 | empty | none: nothing is offloaded; a reference reads as "store not configured" |
-| `s3://bucket/prefix` | `S3ObjectStore`: AWS SDK v2 sync `S3Client`, default credential and region chains; ranged `GetObject`; `NoSuchKey`, `NotFound`, bare 404 are not found; 416 or `InvalidRange` is zero bytes; anything else is a store failure (a 403 included) |
-| `file:///abs/path` | `FileObjectStore`: temporary file beside the target, forced to disk, renamed into place |
+| `s3://bucket/prefix` | `S3ObjectStore`: AWS SDK v2 sync `S3Client`, default credential and region chains; ranged `GetObject`; `NoSuchKey`, `NotFound`, bare 404 are not found; 416 or `InvalidRange` is zero bytes; anything else is a store failure (a 403 included). Never cleaned by the platform (below) |
+| `file:///abs/path` | `FileObjectStore`: temporary file beside the target, forced to disk, renamed into place; cleaned by the partition manager (below) |
 
 Anything else, or a bucket-less S3 URL, or a relative directory, stops the server.
 
+**A 403 from S3.** `S3ObjectStore` treats a `403` (and every other answer that is not a
+not-found or a range past the end) as a store failure: a read is `ReadFailure.StoreUnavailable`
+(retryable; delivery answers 503 and the queue tries again), a write falls back to the database
+or is refused retryable. It is never read as a missing object (pinned by
+`S3ObjectStoreTest.anyOtherAnswerIsAFailure`, which includes `403 AccessDenied`, and
+`anAccessDeniedPutSaysSo`). S3 answers a key that does not exist with `403`, not `404`, when the role
+lacks `s3:ListBucket`; so without that permission a job whose object is gone is retried for ever
+instead of failing with `PAYLOAD_MISSING`. Hence the role's three actions below.
+
 ## Configuration
 
-Read by `PayloadConfig.fromEnv(env.reader())`; every name, default and rule is Go's. A value
-that is not a whole number, a codec or a boolean stops the server, unlike the port's other
-numeric knobs.
+This section is the port's reference for these variables. Read by
+`PayloadConfig.fromEnv(env.reader())` in a process that runs the platform API; every name,
+default and rule is Go's. A value that is not a whole number, a codec or a boolean stops the
+server, unlike the port's other numeric knobs; so does a combination the rules refuse. The
+readers accept both shapes of a row whatever is set here.
 
 | Variable | Default | Rule |
 |---|---|---|
-| `FC_PAYLOAD_STORE` | empty | see above |
-| `FC_PAYLOAD_OFFLOAD_MIN_BYTES` | `5120` | larger than this is offloaded; `0` never; negative or 1 to 2047 refused; with a store, below the inline maximum |
-| `FC_PAYLOAD_INLINE_MAX_BYTES` | `1048576` | 1 to 2 147 483 647 |
-| `FC_PAYLOAD_MAX_BYTES` | `5000000` | 1 to 2 147 483 647; with a store, at least the inline maximum |
-| `FC_PAYLOAD_CODEC` | `zstd` | `zstd` or `none` once trimmed |
-| `FC_PAYLOAD_CACHE_BYTES` | `67108864` | `0` disables; negative refused |
-| `FC_PAYLOAD_TABLE_WRITES` | `false` | `1/true/yes/on`, `0/false/no/off`, any case |
-| `FC_INGEST_BATCH_MAX_BYTES` | `16777216` | positive; at least twice the largest payload |
+| `FC_PAYLOAD_STORE` | empty (none: nothing is offloaded) | `s3://bucket/prefix` (bucket required, prefix optional and trimmed of `/`, the default AWS credential and region chains) or `file:///abs/path` (an absolute directory, for fcdev, tests and a single node, or nodes sharing the directory). Anything else stops the server. Also read by the stream processor, whose partition manager cleans a `file://` store. Removing it while rows still hold references makes those payloads unreadable (see "Turning offloading off again") |
+| `FC_PAYLOAD_OFFLOAD_MIN_BYTES` | `5120` | a payload larger than this (strictly) is offloaded; `0` stops offloading (references already written stay readable) and lowers the largest payload to the inline maximum; negative or 1 to 2047 refused; with a store, below the inline maximum. Ignored with no store |
+| `FC_PAYLOAD_INLINE_MAX_BYTES` | `1048576` (1 MiB) | 1 to 2 147 483 647. The largest payload kept in PostgreSQL: with no store (or offloading stopped) the largest accepted; with a store, the most kept in the database when the store cannot be written (a larger one is then refused, retryable) |
+| `FC_PAYLOAD_MAX_BYTES` | `5000000` (5 MB, so an envelope still fits a 5 MiB receiver) | 1 to 2 147 483 647; with a store, at least the inline maximum. The largest payload accepted while offloading. Ignored with no store |
+| `FC_PAYLOAD_CODEC` | `zstd` | `zstd` or `none` once trimmed. Each reference records its own codec, so changing it leaves stored payloads readable |
+| `FC_PAYLOAD_CACHE_BYTES` | `67108864` (64 MiB) | `0` disables; negative refused. A payload larger than an eighth of it is not cached |
+| `FC_PAYLOAD_TABLE_WRITES` | `false` | `1/true/yes/on`, `0/false/no/off`, any case. The writers' switch (slice 3); turn it on only once every instance runs a release that reads both shapes. Rolling back past such a release is unsafe once rows are written |
+| `FC_INGEST_BATCH_MAX_BYTES` | `16777216` (16 MiB) | positive; at least twice the largest payload as actually configured. The body cap of `POST /api/events/batch`, `/bff/events/batch`, `POST /api/dispatch-jobs/batch`; a larger body is `413 BODY_TOO_LARGE` |
+| `FC_OUTBOX_MAX_REQUEST_BYTES` (the outbox processor, `outbox.md` §6a) | `0` = 8 MiB | the largest request body the outbox processor sends; a non-positive value is the default. Keep it at or under half the platform's `FC_INGEST_BATCH_MAX_BYTES`; neither side checks it. Raise the platform's cap before the processor's |
+| `FC_STREAM_PARTITION_RETENTION_DAYS` (the stream processor, `stream.md` §6) | `0` = 90 | the retention of `msg_payloads` partitions, as of the other messaging tables; a `file://` store's segments are removed this many days plus 35 after their write date |
 
 The largest payload is `FC_PAYLOAD_MAX_BYTES` when the switch is on, a store is configured and
 the threshold is not 0; otherwise `FC_PAYLOAD_INLINE_MAX_BYTES`. The single-payload request cap
-is twice that plus 65 536 bytes.
+is twice that plus 65 536 bytes (2 162 688 by default, 10 065 536 while offloading at the
+defaults), not configurable on its own.
 
 ## Outcomes
 
@@ -249,4 +267,139 @@ Series (Go's names and labels): `fc_payload_offloaded_total`,
 `fc_payload_store_get_seconds`, `fc_payload_store_errors_total{operation}`,
 `fc_payload_inline_fallback_total`, `fc_payload_cache_hits_total`, `fc_payload_missing_total`.
 `fc_payload_offloaded_bytes` is exposed untyped: this Prometheus client appends `_total` to
-every counter, and Go's counter of that name has none.
+every counter, and Go's counter of that name has none. No key, id or payload is ever a label.
+A missing object is not counted in `fc_payload_store_errors_total`.
+
+## Health (slice 5)
+
+Go hand-off section 13 and Go `docs/wire-contract.md`, "The payload store's health".
+`PayloadHealth` records the outcome of every real store operation `PayloadService` makes, and
+`PayloadService.health()` derives a report from them at the service clock's time. A report never
+calls the store.
+
+| Recorded | Outcome |
+|---|---|
+| a segment written (`prepare`) | success |
+| a segment write that failed (its payloads kept in the database, or refused) | failure, `put` |
+| a range read the store answered, including an object that is not there and bytes then found short, damaged or undecodable (each a missing payload: the store answered) | success |
+| a range read that failed (`ReadFailure.StoreUnavailable`) | failure, `get` |
+| the start-up check failed | failure, `startup` |
+| a cache hit, a payload held in the database, `prepareInline` | nothing (no store operation) |
+
+**The start-up check** (`ObjectStore.startupCheck`, made once by `PayloadService.open`, never
+fatal): the file store makes its directory and writes and removes a temporary file
+(`Proven`: recorded as a success; failure recorded); the S3 store resolves its credential chain
+on a virtual thread for at most 5 seconds and records only a failure (`Unproven` when it
+resolves: that says nothing of the bucket, and a request cannot either without writing).
+
+**`GET /health/payload-store`** (`PayloadHealthRoute`), on the API listener beside `/health` in a
+process that runs the platform API (`Server.buildApiAndReaper`, platform mode only): no
+credentials, always `200`, `Cache-Control: no-store`, group `NO_DB` (no database connection, a
+virtual thread, never the event loop). Not in the OpenAPI lock, as `/health` is not
+(`LockfileCoverageTest` keeps `/health` outside the lockfile by prefix).
+
+```json
+{"status":"UP","configured":true,"kind":"file","reachable":true,"offloading":false,
+ "lastSuccessAt":"2026-11-20T10:00:00.000000Z","windowSeconds":300}
+```
+
+| Field | Value |
+|---|---|
+| `status` | `NOT_CONFIGURED` (no store: healthy), `DEGRADED` (a failure of any operation less than `windowSeconds` ago), else `UP` |
+| `configured` | a store is configured |
+| `kind` | `s3` or `file` (`memory` in tests); absent with no store. Never the bucket, prefix or directory |
+| `reachable` | `true` when the last recorded outcome was a success, `false` when it was a failure; absent while nothing has been recorded |
+| `offloading` | the switch on, a store, and a threshold that is not 0 |
+| `lastSuccessAt`, `lastFailureAt` | the last success and the last failure, the platform's time format; absent while there was none |
+| `lastFailure` | `put`, `get` or `startup`: the operation of the last failure; absent while there was none |
+| `windowSeconds` | `300` |
+
+**The metrics listener's `/ready`** carries `"payload_store": "<status>"`, in Go's key order
+(between `outbox` and `platform`), in a process that runs the platform API, and only there.
+`Metrics` is bound before the payload service exists, so `Server.start` hands it the status
+late (`Metrics.Running.reportPayloadStore`). It stays `"status": "ready"` and `200` whatever
+the status says (and leaves the field out if the report ever threw). Neither `/health` changes:
+a store that is down never makes the process unready or fails its liveness, because ingest
+keeps payloads up to the inline maximum in the database. Alert on `DEGRADED`, or on
+`fc_payload_inline_fallback_total` and `fc_payload_store_errors_total`.
+
+## Clean-up (slice 5)
+
+Go hand-off section 10.
+
+- **Rows**: `msg_payloads` partitions are dropped with the others by the partition manager,
+  at the global retention (`stream.md` §6).
+- **S3: the platform never deletes.** `S3ObjectStore` is not a `PayloadExpirer`, and no S3
+  client is built for clean-up. The infrastructure sets a lifecycle rule on the bucket that
+  expires objects under `<prefix>/v1/` after the partition retention plus 35 days (a monthly
+  partition keeps a row up to 31 days past the retention): 125 days at the default 90. The
+  platform neither writes nor checks it.
+- **File store: the partition manager's daily pass.** `StreamProcessor.start` opens the
+  expirer of `FC_PAYLOAD_STORE` where it builds the partition manager
+  (`PayloadExpirer.forStore`: a `file://` store only; a value that cannot be used is logged and
+  the store is not cleaned). Each pass, after the partitions, removes under `<dir>/v1/` every
+  date directory `<client segment>/<yyyy-mm-dd>` whose date is before the UTC date of
+  `now - (retention + 35 days)` (the cutoff's own date is kept), then every client directory
+  left empty (`FileObjectStore.removeExpired`). It never touches anything outside the layout: an
+  entry under `v1` that is not a directory named as a client segment is, a date directory not
+  named exactly `yyyy-mm-dd` or not a real date, a symbolic link (never followed, not even
+  inside a removed directory), another version, anything outside `v1`. A directory that cannot be
+  removed is reported and the others still go. A failure is logged as a warning and never fails
+  the pass or counts against its health. The process that runs the partition manager (the
+  stream leader) must see the directory the writers use.
+
+## Turning payload storage on (for an operator)
+
+Go `docs/environment-variables.md`, "Turning payload storage on". In this order; each step is
+safe to stop at.
+
+1. **Deploy the release that carries V37 everywhere with `FC_PAYLOAD_TABLE_WRITES` off** (the
+   default). V37 adds the payload table and the `payload_id` columns; nothing writes them yet.
+   Every instance now reads both shapes. Rolling back is still safe.
+2. **Turn `FC_PAYLOAD_TABLE_WRITES=true` on, on every instance, once every instance (Java and
+   Go alike) runs a release that reads both shapes.** An older instance would read a row of the
+   new shape as having no payload and deliver an empty body. From here, rolling back past this
+   release is unsafe once rows are written; rolling back to it with the switch off is safe.
+3. **Optionally, offload large payloads**: set `FC_PAYLOAD_STORE` (and
+   `FC_PAYLOAD_OFFLOAD_MIN_BYTES` if 5 KiB is not right) on every instance. The largest payload
+   accepted rises from 1 MiB to `FC_PAYLOAD_MAX_BYTES` (5 MB); subscribers of event types with
+   large payloads must accept a body of that size.
+   - **S3**: the role needs `s3:PutObject` and `s3:GetObject` on
+     `arn:aws:s3:::<bucket>/<prefix>/*`, and `s3:ListBucket` on the bucket limited to that
+     prefix, and nothing that deletes or reconfigures. `s3:ListBucket` is there because without
+     it S3 answers a missing key with `403`, which this port reads as a store failure: the job is
+     retried and never fails with `PAYLOAD_MISSING`. Keep the bucket private and encrypted at
+     rest, and set the lifecycle rule (125 days at the default retention; change it with the
+     retention):
+
+     ```json
+     {"ID": "fc-payloads", "Status": "Enabled", "Filter": {"Prefix": "<prefix>/v1/"}, "Expiration": {"Days": 125}}
+     ```
+
+   - **`file://`**: fcdev, tests and a single node (several only when they share the
+     directory). The stream leader's partition manager (`FC_STREAM_PARTITION_MANAGER_ENABLED`)
+     cleans it as above and must see the same directory.
+4. **The outbox processor's `FC_OUTBOX_MAX_REQUEST_BYTES`** (8 MiB) stays at or under half the
+   platform's `FC_INGEST_BATCH_MAX_BYTES` (16 MiB). Raise the platform's cap first.
+
+**Turning offloading off again.** Set `FC_PAYLOAD_OFFLOAD_MIN_BYTES=0`: nothing new is
+offloaded, and what is stored stays readable. Wait one retention period plus the month a
+partition can outlive it, so every row that refers to the store is dropped; only then remove
+`FC_PAYLOAD_STORE`. Removing it earlier makes those payloads unreadable: their jobs are not
+delivered (`503 payload store not configured`, the queue tries again) and their reads come back
+with `dataUnavailable` / `payloadUnavailable`. A threshold of `0` also lowers the largest
+payload accepted to `FC_PAYLOAD_INLINE_MAX_BYTES`: a larger one is then refused
+`PAYLOAD_TOO_LARGE`, and the outbox processor does not send it again.
+
+## Differences from Go in health and clean-up
+
+- **Timestamps** in the health report are the platform's wire format (six fractional digits,
+  `Z`), not Go's `time.Time` text (up to nine digits, trailing zeros dropped). The same instant.
+- **The S3 start-up check** resolves the credential chain when the service starts (on a virtual
+  thread, 5 seconds at most), not when the store is built; the outcome recorded is the same.
+- **The clean-up runs after the partitions whatever they did**: Go's pass returns before it when
+  it cannot tell whether a parent is partitioned; this port runs it after a database failure too
+  (it touches no database). A thread interrupt stops it early without reporting a failure (Go
+  returns the context's error).
+- **`/ready`** leaves `payload_store` out if the report ever threw (it cannot today); Go has no
+  such case.

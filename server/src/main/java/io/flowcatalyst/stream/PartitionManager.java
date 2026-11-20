@@ -1,5 +1,6 @@
 package io.flowcatalyst.stream;
 
+import io.flowcatalyst.platform.shared.payloadstore.PayloadExpirer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -12,6 +13,7 @@ import java.sql.Statement;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.YearMonth;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -30,7 +32,8 @@ import java.util.regex.Pattern;
 /// past their retention window. One pass at start, then every
 /// `Config#tickInterval`, leader only; a failing parent is logged and the
 /// pass continues (spec: "A failing parent is logged and the pass
-/// continues").
+/// continues"). With a `file://` payload store, each pass also removes the
+/// stored payloads past the retention plus 35 days ([#expirePayloads]).
 public final class PartitionManager implements Runnable {
 
     private static final Logger LOG = LoggerFactory.getLogger(PartitionManager.class);
@@ -81,13 +84,24 @@ public final class PartitionManager implements Runnable {
     private final BooleanSupplier leader;
     private final Health health;
     private final Clock clock;
+    /// The payload store the pass cleans (a `file://` store); `null` for none, and for an
+    /// S3 store, which its bucket's lifecycle rule expires.
+    private final PayloadExpirer payloadStore;
 
     public PartitionManager(DataSource dataSource, Config config, BooleanSupplier leader, Health health, Clock clock) {
+        this(dataSource, config, leader, health, clock, null);
+    }
+
+    /// `payloadStore` is the payload store each pass cleans ([#expirePayloads]), or `null`
+    /// for none.
+    public PartitionManager(DataSource dataSource, Config config, BooleanSupplier leader, Health health, Clock clock,
+                            PayloadExpirer payloadStore) {
         this.dataSource = Objects.requireNonNull(dataSource, "dataSource");
         this.config = Objects.requireNonNull(config, "config");
         this.leader = Objects.requireNonNull(leader, "leader");
         this.health = Objects.requireNonNull(health, "health");
         this.clock = Objects.requireNonNull(clock, "clock");
+        this.payloadStore = payloadStore;
     }
 
     // ── Pure functions (Go `TestParsePartitionEnd*`, `TestRetentionFor_*`) ──
@@ -143,7 +157,50 @@ public final class PartitionManager implements Runnable {
             LOG.warn("partition manager: could not acquire a connection", e);
             health.recordError();
         }
+        expirePayloads(now);
         return processed;
+    }
+
+    /// The first UTC date whose stored payloads a pass at `now` keeps: the retention of
+    /// `msg_payloads` (the global one) plus [PayloadExpirer#SLACK_DAYS] before `now`'s
+    /// date, the figure of the S3 lifecycle rule (125 days at the default 90).
+    LocalDate payloadCutoff(Instant now) {
+        return LocalDate.ofInstant(now, ZoneOffset.UTC)
+                .minusDays(retentionDaysFor("msg_payloads", config) + PayloadExpirer.SLACK_DAYS);
+    }
+
+    /// Removes the stored payloads of a `file://` payload store written before
+    /// [#payloadCutoff] (Go hand-off section 10). A failure is logged as a warning, never
+    /// returned and never counted against the pass: the partitions are what the pass is
+    /// for. An S3 store is not cleaned here.
+    void expirePayloads(Instant now) {
+        if (payloadStore == null) {
+            return;
+        }
+        LocalDate cutoff = payloadCutoff(now);
+        PayloadExpirer.Removal removal;
+        try {
+            removal = payloadStore.removeExpired(cutoff);
+        } catch (RuntimeException e) {
+            LOG.atWarn().setMessage("partition manager: removing expired stored payloads failed")
+                    .addKeyValue("cutoff", cutoff)
+                    .setCause(e)
+                    .log();
+            return;
+        }
+        if (!removal.failures().isEmpty()) {
+            LOG.atWarn().setMessage("partition manager: removing expired stored payloads failed")
+                    .addKeyValue("cutoff", cutoff)
+                    .addKeyValue("date_directories", removal.dateDirectories())
+                    .addKeyValue("failures", removal.failures().size())
+                    .setCause(removal.failures().getFirst())
+                    .log();
+        } else if (removal.dateDirectories() > 0) {
+            LOG.atInfo().setMessage("partition manager: removed expired stored payloads")
+                    .addKeyValue("cutoff", cutoff)
+                    .addKeyValue("date_directories", removal.dateDirectories())
+                    .log();
+        }
     }
 
     /// `CREATE TABLE IF NOT EXISTS <parent>_YYYY_MM PARTITION OF <parent> FOR

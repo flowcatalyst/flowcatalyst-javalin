@@ -36,6 +36,7 @@ import io.flowcatalyst.router.standby.LeaderElection;
 import io.flowcatalyst.router.standby.RedisLockStore;
 import io.flowcatalyst.stream.StreamProcessor;
 import io.flowcatalyst.platform.shared.payloadstore.PayloadConfig;
+import io.flowcatalyst.platform.shared.payloadstore.PayloadHealthRoute;
 import io.flowcatalyst.platform.shared.payloadstore.PayloadService;
 import io.prometheus.metrics.model.registry.PrometheusRegistry;
 import org.slf4j.Logger;
@@ -390,6 +391,13 @@ public record Server(Env env, Mode mode, Spa spa, PrometheusRegistry registry) {
             router = env.routerEnabled() ? Router.build(env, dbPool, Clock.systemUTC()) : null;
 
             var built = buildApiAndReaper(router);
+            // The metrics listener was bound before the payload service existed: its
+            // `/ready` reports the store's status from here on, in a process that runs the
+            // platform API (Go hand-off section 13). Reported, never a readiness failure.
+            if (built.payloads() != null) {
+                PayloadService payloads = built.payloads();
+                metrics.reportPayloadStore(() -> payloads.health().status().name());
+            }
 
             // ── background subsystems ───────────────────────────────────────
             McpServer.Running mcp = null;
@@ -747,7 +755,10 @@ public record Server(Env env, Mode mode, Spa spa, PrometheusRegistry registry) {
         ApiListener start(int port);
     }
 
-    record ApiAndReaper(ApiStarter starter, RouteRegistry registry, DispatchJobReaper dispatchJobReaper) {
+    /// `payloads` is the platform's payload service, `null` in a process that runs no
+    /// platform API (the metrics listener's `/ready` then has no `payload_store`).
+    record ApiAndReaper(ApiStarter starter, RouteRegistry registry, DispatchJobReaper dispatchJobReaper,
+                        PayloadService payloads) {
     }
 
     /// Where the router API verifies platform tokens (`docs/spec/router-api-auth.md`
@@ -773,9 +784,9 @@ public record Server(Env env, Mode mode, Spa spa, PrometheusRegistry registry) {
         DispatchJobReaper[] reaperHolder = new DispatchJobReaper[1];
         // The payload store (Go hand-off docs/java-handoff-2026-11-20-payload-table.md):
         // built once, here and not in the route lambda, so a bad FC_PAYLOAD_* value or store
-        // URL stops the start before the API listener binds. Only a process that runs the platform
-        // API has one. Nothing on a request path calls it yet; Platform holds it for the
-        // readers and writers.
+        // URL stops the start before the API listener binds; a store that cannot be used does
+        // not (its start-up check is recorded for health). Only a process that runs the
+        // platform API has one; Platform holds it for the readers and writers.
         PayloadService payloads = null;
         if (mode instanceof Mode.Platform) {
             payloads = PayloadService.open(PayloadConfig.fromEnv(env.reader()), Clock.systemUTC());
@@ -787,8 +798,11 @@ public record Server(Env env, Mode mode, Spa spa, PrometheusRegistry registry) {
             routes.get("/health", health(mode)::handle);
 
             switch (mode) {
-                case Mode.Platform(var pools) -> reaperHolder[0] =
-                        new Platform(env, pools, loadSigningKeys(), platformPayloads).register(routes);
+                case Mode.Platform(var pools) -> {
+                    // Beside /health: the payload store's health, no credentials, always 200.
+                    PayloadHealthRoute.register(routes, platformPayloads);
+                    reaperHolder[0] = new Platform(env, pools, loadSigningKeys(), platformPayloads).register(routes);
+                }
                 case Mode.Worker _, Mode.RouterOnly _ -> {
                     // no platform API on this instance
                 }
@@ -868,7 +882,7 @@ public record Server(Env env, Mode mode, Spa spa, PrometheusRegistry registry) {
                 }
             };
         };
-        return new ApiAndReaper(starter, prepared.registry(), reaperHolder[0]);
+        return new ApiAndReaper(starter, prepared.registry(), reaperHolder[0], platformPayloads);
     }
 
     private SigningKeys loadSigningKeys() {

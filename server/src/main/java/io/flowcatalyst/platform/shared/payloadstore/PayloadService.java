@@ -54,6 +54,8 @@ public final class PayloadService {
     private final ObjectStore store;
     private final PayloadCache cache;
     private final PayloadMetrics metrics = new PayloadMetrics();
+    /// The outcomes of the store's operations, for [#health].
+    private final PayloadHealth health = new PayloadHealth();
     private final Clock clock;
     private final Supplier<String> ids;
 
@@ -67,11 +69,15 @@ public final class PayloadService {
 
     /// The service a validated configuration describes, opening the store its URL names.
     /// An invalid configuration or an unusable store URL throws [IllegalStateException],
-    /// so the server does not start.
+    /// so the server does not start. A store that is configured but cannot be used does
+    /// not: the one check made of it here ([#checkAtStartup]) is recorded for [#health].
+    /// Blocks for that check (up to a few seconds for S3's credential chain): call it at
+    /// start-up, never from an event loop.
     public static PayloadService open(PayloadConfig config, Clock clock) {
         requireValid(config, !config.store().isEmpty());
         var service = new PayloadService(config, ObjectStores.open(config.store()).orElse(null), clock, Tsid::generate);
         service.logConfig();
+        service.checkAtStartup();
         return service;
     }
 
@@ -179,6 +185,44 @@ public final class PayloadService {
     /// The service's series, for the shared registry.
     public PayloadMetrics metrics() {
         return metrics;
+    }
+
+    // ── health ───────────────────────────────────────────────────────────
+
+    /// The store's health at the service clock's current time (Go hand-off section 13):
+    /// no store is [PayloadHealth.Status#NOT_CONFIGURED], a healthy state; a write, read or
+    /// start-up check that failed within [PayloadHealth#WINDOW] is
+    /// [PayloadHealth.Status#DEGRADED]; anything else [PayloadHealth.Status#UP]. Derived
+    /// from the outcomes of the operations already made: it never calls the store and
+    /// holds a lock for a few field reads only.
+    public PayloadHealth.Report health() {
+        if (store == null) {
+            return PayloadHealth.notConfigured();
+        }
+        return health.report(clock.instant(), store.kind().wireName(), config.tableWrites() && offloading());
+    }
+
+    /// The store's one start-up check ([ObjectStore#startupCheck]), its outcome recorded
+    /// for [#health]. Never fails the start: a store that cannot be used is reported
+    /// `DEGRADED` and its writes fall back to the database.
+    void checkAtStartup() {
+        if (store == null) {
+            return;
+        }
+        switch (store.startupCheck()) {
+            case ObjectStore.StartupCheck.Proven _ -> health.success(clock.instant());
+            case ObjectStore.StartupCheck.Unproven _ -> {
+                // nothing shown either way: health learns from the first write or read
+            }
+            case ObjectStore.StartupCheck.Failed(String reason) -> {
+                health.failure(clock.instant(), PayloadHealth.Operation.STARTUP);
+                LOG.atError().setMessage("payload store: start-up check failed; health reports the store DEGRADED "
+                                + "and writes fall back to the database")
+                        .addKeyValue("store_kind", store.kind().wireName())
+                        .addKeyValue("reason", reason)
+                        .log();
+            }
+        }
     }
 
     // ── writing ──────────────────────────────────────────────────────────
@@ -350,10 +394,12 @@ public final class PayloadService {
             store.put(key, segment.toByteArray());
         } catch (IOException e) {
             metrics.putErrors.increment();
+            health.failure(clock.instant(), PayloadHealth.Operation.PUT);
             throw e;
         } finally {
             metrics.put.observe((System.nanoTime() - start) / 1e9);
         }
+        health.success(clock.instant());
         return refs;
     }
 
@@ -412,10 +458,14 @@ public final class PayloadService {
             range = store.getRange(ref.key(), ref.offset(), ref.length());
         } catch (IOException e) {
             metrics.getErrors.increment();
+            health.failure(clock.instant(), PayloadHealth.Operation.GET);
             return Result.err(new ReadFailure.StoreUnavailable(id, Failures.describe(e)));
         } finally {
             metrics.get.observe((System.nanoTime() - start) / 1e9);
         }
+        // The store answered: an object that is not there, or whose bytes are then found
+        // short, damaged or undecodable, is a missing payload, not an unreachable store.
+        health.success(clock.instant());
         byte[] bytes;
         switch (range) {
             case ObjectStore.Range.NotFound _ -> {

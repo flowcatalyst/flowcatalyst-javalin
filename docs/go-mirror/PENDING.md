@@ -20,6 +20,26 @@ confirm modal `c38933f` (Java `35bec741`), the compact `ConfirmDialog` `77d35c9`
 the `fcdev start` boot-failure Postgres cleanup `dc26ff9` (Java `24fc118e`, equivalent). Go
 F-ledger statuses that are "Go-only by design" are listed at the end.
 
+## Mirrored since the pause
+
+The pause still holds for everything in the sections below this one.
+
+- **The payload table, payload store and request caps**, mirrored 2026-11-20/21 as the owner's
+  explicit exception to the pause (Go `feat/payload-table`, `76a528ec` to `88b1914e`; Go 122 =
+  Java V37; Go 123 not mirrored, it serves only the payload edit, K5):
+  `2026-11-21-payload-table.md`. Not mirrored with it: the payload edit (K1, K5), a function's
+  `dispatch.create` (C), the ingestion runtime. Its open risk for the owner (request bodies of up
+  to 16 MiB buffered before authentication on five ingest routes) is in that ledger. Nothing
+  else on this page was resumed by it.
+- Earlier, also outside the batches below: dispatch-job `connectionId` and idempotency keys (Go
+  `c33249ee`, migrations 082 and 099 = Java V34, V35), `2026-11-06-dispatch-job-connection-idempotency.md`;
+  Go's 2026-11-10 fixes (`FLOWCATALYST_APP_KEY_PREVIOUS` a list; the three statements of Go 114
+  that apply here = Java V36), commit `6d0d4337`.
+
+**Migrations: Java is at V37.** V34 = Go 082, V35 = Go 099, V36 = three statements of Go 114,
+V37 = Go 122. The next free number is **V38**, whatever Go number it mirrors; the V34 the
+sections below reserve for A1 (Go 080) is taken, so A1 becomes V38 or later.
+
 ## How to resume
 
 1. Read this file, then `README.md` in this directory, then the Go ledger entry named in the row
@@ -35,9 +55,11 @@ F-ledger statuses that are "Go-only by design" are listed at the end.
    `server/src/main/resources/openapi/openapi.lock.json`), read the wire shapes from Go
    `docs/wire-contract.md`, and update `docs/spec/*.md` (`event.md`, `dispatchjob.md`, `role.md`,
    `application.md`, `app-managed-invitations.md`) where behaviour changes.
-5. Migrations: Java is at `V33`. The next is **V34**. Go `080` -> Java `V34` (Go numbering ran ahead
-   because Go 070-074 are event-type catalogue migrations Java did in earlier batches). Bump the
-   counts in `MigratorTest`, `GoAdoptionTest`, `SchemaFingerprintTest`.
+5. Migrations: Java is at `V37` (corrected 2026-11-21; this said `V33` when it was written, and
+   V34 to V37 were since taken by the exceptions above). The next is **V38**: Go `080` -> Java
+   `V38` or the next free number when A1 lands (Go numbering runs ahead because Go 070-074 are
+   event-type catalogue migrations Java did in earlier batches). Bump the counts in
+   `MigratorTest`, `GoAdoptionTest`, `SchemaFingerprintTest`.
 6. Re-run `tools/frontend-drift.sh` and `tools/sdk-drift.sh` at the end of any batch that touches the
    SPA or the OpenAPI lock.
 7. Tell the owner, per batch, which deployed databases need a migration run and which application
@@ -102,7 +124,8 @@ Size: S under half a day, M about a day, L several days. "Go tests" are under
   (`internal/platform/shared/sdk/app_scope.go`).
 - **Java files.** `server/.../platform/seed/Permissions.java` (`APPLICATION_SERVICE`, around line 207:
   append the six), `seed/PlatformRoles.java` (role at ~line 216), new
-  `server/src/main/resources/db/migration/V34__application_service_admin_pages.sql`,
+  `server/src/main/resources/db/migration/V38__application_service_admin_pages.sql` (the next free
+  number; V34 to V37 are taken),
   `shared/auth/Checks.java` (add the confinement helper beside `requireApplicationRead`/
   `canReadAllApplications`; Java resolves `AuthContext.canAccessApplication(id)`/`applications()`,
   so the id-to-code resolution needs `ApplicationRepository`), `shared/auth/Permission.java`
@@ -279,7 +302,7 @@ choice". No work until ruled.
 ### K. Dispatch-job operator tooling (K1..K7): see `2026-10-19-dispatch-job-operator-tooling.md`
 
 Full hand-off written 2026-10-19 against Go `3f40c8d4`: every endpoint, parameter, default, limit, status and error code,
-the SQL guards, migrations 085/086 and the Java numbering (next free `V<n>`; V34 is reserved for A1 if it lands first),
+the SQL guards, migrations 085/086 and the Java numbering (next free `V<n>`, V38 today; the hand-off's V34 is taken),
 permission codes and role grants, event/schema fields, audit masking, env var, the Go tests to port by name, the Java
 classes each change lands in, and the material differences from Java today (notably: Java's requeue is *total* by
 documented ruling and is reversed by K3; all three writes are gated on `view`; no window; no requeue-by-filter; the
@@ -293,7 +316,7 @@ Java on 2026-10-20: see L below. F22..F27 and F35 are Go function-runner work an
 
 Audited 2026-10-20 against Go `04b9c564` and Java `d2289701`, every item with the Java file:line it was read at, the
 exact Go behaviour to match (status codes, error codes, env switch names and defaults), the Go tests to port by name,
-and whether it ships default-on or behind a switch. No migration is needed (Java stays at `V33`; `V34` is A1's).
+and whether it ships default-on or behind a switch. No migration is needed (Java was at `V33` then and is at `V37` now).
 Already matching Go, no code change: F36 (Java is *ahead*: it keeps the 10 s refresh replay leeway Go declined; do not
 remove it), F37, F38 (different gate, L13), F43 (passkey counter, persisted and refused), F44 (Java's `RelativeRedirect`
 is stricter), and from the Go vs Rust review: JWT leeway 0 on platform tokens, no bearer cache, password-login timing

@@ -23,7 +23,7 @@ toggled:
 | `event_fan_out` | `FC_STREAM_FAN_OUT_ENABLED` | `msg_events` where `fanned_out_at IS NULL` + active subscriptions | `msg_dispatch_jobs` (one per matching subscription) | 200 |
 | `event_projection` | `FC_STREAM_EVENTS_ENABLED` | `msg_events` where `projected_at IS NULL` | `msg_events_read` | 100 |
 | `dispatch_job_projection` | `FC_STREAM_DISPATCH_JOBS_ENABLED` | `msg_dispatch_jobs` where `projected_at IS NULL OR updated_at > projected_at` | `msg_dispatch_jobs_read` | 100 |
-| `partition_manager` | `FC_STREAM_PARTITION_MANAGER_ENABLED` (alias `FC_STREAM_PARTITIONS_ENABLED`) | `pg_inherits` | monthly partitions of eight `msg_*` parents | tick, not batch |
+| `partition_manager` | `FC_STREAM_PARTITION_MANAGER_ENABLED` (alias `FC_STREAM_PARTITIONS_ENABLED`) | `pg_inherits` | monthly partitions of eight `msg_*` parents; removes a `file://` payload store's expired date directories (§6) | tick, not batch |
 
 A non-leader instance runs the loops but **never claims** (it sleeps
 `IdleSleep` and re-checks). Shutdown = cancel; each loop exits at its next
@@ -159,6 +159,21 @@ those whose **end** ≤ now − retention. A failing parent is logged and the
 pass continues. Health counts created + dropped as "processed". Pinned by
 `TestParsePartitionEnd`, `TestParsePartitionEndDriveRetention`,
 `TestRetentionFor_ScheduledJobTables`.
+
+**The file payload store's clean-up** (payload-store spec, "Clean-up"; Go hand-off
+section 10). `Settings.payloadStore` is `FC_PAYLOAD_STORE`; where `start` builds the
+partition manager it opens that store's `PayloadExpirer`, which only a `file://` store
+has (none, and no S3 client built, for an S3 store, which its bucket's lifecycle rule
+expires). After the parents, each pass removes the store's date directories
+`v1/<client>/<yyyy-mm-dd>` before the UTC date of `now − (msg_payloads' retention + 35
+days)` (`PartitionManager.payloadCutoff`; 125 days at the default 90) and the client
+directories left empty, and nothing outside that layout. A failure is a warning: it never
+fails the pass, is not counted as an error, and runs even when the database part of the
+pass could not get a connection. Pinned by `PartitionManagerTest`
+(`payloadCutoffIsTheGlobalRetentionPlus35Days`, `aPassRemovesExpiredFilePayloads`,
+`aFailingCleanupDoesNotFailThePass`), `StreamProcessorTest`
+(`thePayloadStoreThePartitionManagerCleans`, `theStartedPartitionManagerCleansTheFileStore`)
+and `FileObjectStoreExpiryTest`.
 
 ## 7. Health and readiness [C]
 

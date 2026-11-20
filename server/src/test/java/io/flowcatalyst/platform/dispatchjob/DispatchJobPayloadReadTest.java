@@ -25,8 +25,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// `dispatchjob/payload_read_pg_test.go`): a legacy job has its payload in its own column,
 /// one with a `payload_id` in its `msg_payloads` row. No read calls the payload store; a
 /// job's bytes are produced by [ResolvedJob], and for a read that returns one job by
-/// [DispatchJobRepository#viewPayload]. The rows are written here, as no writer in this
-/// port produces the new shape yet.
+/// [DispatchJobRepository#viewPayload]. The rows are written here, so the readers are
+/// pinned apart from the writers (`DispatchJobPayloadWriteTest`, behind
+/// `FC_PAYLOAD_TABLE_WRITES`) and over rows another implementation wrote.
 class DispatchJobPayloadReadTest {
 
     /// Bytes JSONB would have changed, which a payload row keeps exactly.

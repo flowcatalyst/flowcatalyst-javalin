@@ -1,8 +1,16 @@
 package io.flowcatalyst.stream;
 
+import io.flowcatalyst.platform.shared.payloadstore.FileObjectStore;
+import io.flowcatalyst.server.Env;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -17,9 +25,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 class StreamProcessorTest {
 
     private static final StreamProcessor.Settings ALL_ENABLED = new StreamProcessor.Settings(
-            true, 0, true, 0, true, 0, true, 0, 0, 0, 0, 0, 0);
+            true, 0, true, 0, true, 0, true, 0, 0, 0, 0, 0, 0, "");
     private static final StreamProcessor.Settings ALL_DISABLED = new StreamProcessor.Settings(
-            false, 0, false, 0, false, 0, false, 0, 0, 0, 0, 0, 0);
+            false, 0, false, 0, false, 0, false, 0, 0, 0, 0, 0, 0, "");
 
     @Test
     @DisplayName("every enabled projector registers its own health, named for its stage")
@@ -61,6 +69,43 @@ class StreamProcessorTest {
         assertThat(elapsedMs).as("shutdown must not wait out a full idle/tick sleep").isLessThan(5_000);
         for (var snapshot : processor.healthService().aggregate().streams()) {
             assertThat(snapshot.running()).as(snapshot.name() + " must have stopped").isFalse();
+        }
+    }
+
+    /// Go hand-off section 10: only a `file://` payload store is cleaned by the platform;
+    /// none and S3 (its bucket's lifecycle rule) are not, and no S3 client is built.
+    @Test
+    @DisplayName("the partition manager cleans a file payload store, never an S3 one")
+    void thePayloadStoreThePartitionManagerCleans(@TempDir Path dir) {
+        assertThat(StreamProcessor.payloadExpirer("")).isNull();
+        assertThat(StreamProcessor.payloadExpirer("s3://bucket/prefix")).isNull();
+        assertThat(StreamProcessor.payloadExpirer("file://" + dir)).isInstanceOf(FileObjectStore.class);
+        assertThat(StreamProcessor.payloadExpirer("file://relative")).as("logged, not cleaned, not fatal").isNull();
+        assertThat(StreamProcessor.Settings.fromEnv(Env.load(Map.of("FC_PAYLOAD_STORE", "file://" + dir))).payloadStore())
+                .isEqualTo("file://" + dir);
+    }
+
+    /// The wiring end to end: the started partition manager's first pass cleans the store
+    /// `FC_PAYLOAD_STORE` names.
+    @Test
+    @DisplayName("the started partition manager's first pass removes expired stored payloads")
+    void theStartedPartitionManagerCleansTheFileStore(@TempDir Path dir) throws Exception {
+        var store = new FileObjectStore(dir);
+        String today = LocalDate.now(ZoneOffset.UTC).toString();
+        store.put("v1/clt_A/2000-01-01/seg1", new byte[] {1});
+        store.put("v1/clt_A/" + today + "/seg2", new byte[] {2});
+        var partitionsOnly = new StreamProcessor.Settings(false, 0, false, 0, false, 0, true, 0, 0, 0, 0, 0, 0,
+                "file://" + dir);
+        var processor = StreamProcessor.start(StreamFixture.DS, partitionsOnly, () -> true);
+        try {
+            long deadline = System.nanoTime() + 20_000_000_000L;
+            while (Files.exists(dir.resolve("v1/clt_A/2000-01-01")) && System.nanoTime() < deadline) {
+                Thread.sleep(50);
+            }
+            assertThat(dir.resolve("v1/clt_A/2000-01-01")).doesNotExist();
+            assertThat(dir.resolve("v1/clt_A/" + today + "/seg2")).exists();
+        } finally {
+            processor.close();
         }
     }
 }

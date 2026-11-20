@@ -25,8 +25,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /// The readers of an event's data accept both shapes (payload-store spec, "Readers"; Go
 /// `event/payload_read_pg_test.go`): a legacy row has its data in its own column, a row
-/// with a `payload_id` in its `msg_payloads` row. No writer produces the new shape yet in
-/// this port, so these tests write the rows of either shape themselves. A list never calls
+/// with a `payload_id` in its `msg_payloads` row. These tests write the rows of either shape
+/// themselves, so the readers are pinned apart from the writers (`EventPayloadWriteTest`,
+/// behind `FC_PAYLOAD_TABLE_WRITES`) and over rows another implementation wrote. A list never calls
 /// the payload store (counted); a read of one event resolves offloaded data and, when it
 /// cannot, returns the event without it.
 class EventPayloadReadTest {

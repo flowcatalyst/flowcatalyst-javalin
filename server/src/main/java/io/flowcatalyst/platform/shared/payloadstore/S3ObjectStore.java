@@ -8,16 +8,25 @@ import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import software.amazon.awssdk.services.s3.model.S3Exception;
 
+import io.flowcatalyst.platform.shared.Failures;
+
 import java.io.IOException;
 import java.io.InputStream;
+import java.time.Duration;
 import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /// Objects in an S3 bucket under a prefix (`FC_PAYLOAD_STORE=s3://bucket/prefix`), through
 /// the AWS SDK v2 sync [S3Client] the function artifact store also uses, built from the
 /// default credential and region chains (environment, instance profile, ECS task role).
 ///
-/// The platform never deletes from the bucket: its objects expire by a lifecycle rule the
-/// infrastructure sets on `<prefix>/v1/`. The role needs `s3:PutObject` and
+/// The platform never deletes from the bucket, so this store is not a [PayloadExpirer]: its
+/// objects expire by a lifecycle rule the infrastructure sets on `<prefix>/v1/` (the
+/// partition retention plus [PayloadExpirer#SLACK_DAYS], 125 days at the default 90), which
+/// the platform neither writes nor checks. The role needs `s3:PutObject` and
 /// `s3:GetObject` under the prefix, and `s3:ListBucket` on the bucket limited to the
 /// prefix: without it S3 answers a missing key `403`, which this store reads as a store
 /// failure (retryable), not as a missing object.
@@ -97,6 +106,38 @@ public final class S3ObjectStore implements ObjectStore {
     @Override
     public String location() {
         return prefix.isEmpty() ? bucket : bucket + "/" + prefix;
+    }
+
+    /// How long the start-up check waits for the credential chain (an instance profile
+    /// answers over the network).
+    static final Duration CREDENTIALS_TIMEOUT = Duration.ofSeconds(5);
+
+    /// Resolves the client's credential chain, waiting at most [#CREDENTIALS_TIMEOUT].
+    /// A chain that does not resolve is [StartupCheck.Failed]. One that resolves is only
+    /// [StartupCheck.Unproven]: it says nothing of the bucket, and a request cannot either
+    /// without writing an object (with only `s3:GetObject`, S3 answers a missing key `403`),
+    /// so health learns whether the bucket is reachable from the first real write or read.
+    /// Never a credential value in the reason.
+    @Override
+    public StartupCheck startupCheck() {
+        var provider = client.serviceClientConfiguration().credentialsProvider();
+        if (provider == null) {
+            return new StartupCheck.Failed("no AWS credentials provider");
+        }
+        var resolving = CompletableFuture.supplyAsync(() -> provider.resolveIdentity().join(),
+                task -> Thread.ofVirtual().name("payload-store-credentials").start(task));
+        try {
+            resolving.get(CREDENTIALS_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
+            return new StartupCheck.Unproven();
+        } catch (TimeoutException _) {
+            resolving.cancel(true);
+            return new StartupCheck.Failed("AWS credentials did not resolve within " + CREDENTIALS_TIMEOUT.toSeconds() + " s");
+        } catch (ExecutionException e) {
+            return new StartupCheck.Failed("AWS credentials did not resolve: " + Failures.describe(e.getCause()));
+        } catch (InterruptedException _) {
+            Thread.currentThread().interrupt();
+            return new StartupCheck.Failed("interrupted while resolving the AWS credentials");
+        }
     }
 
     /// The SDK's failure with the operation and object, and a hint for the two classes

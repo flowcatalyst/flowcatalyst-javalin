@@ -59,4 +59,10 @@ final class MemoryObjectStore implements ObjectStore {
     public String location() {
         return "";
     }
+
+    /// Like Go's memory store: no start-up check, nothing recorded.
+    @Override
+    public StartupCheck startupCheck() {
+        return new StartupCheck.Unproven();
+    }
 }

@@ -1,5 +1,6 @@
 package io.flowcatalyst.stream;
 
+import io.flowcatalyst.platform.shared.payloadstore.PayloadExpirer;
 import io.flowcatalyst.platform.subscription.SubscriptionRepository;
 import io.flowcatalyst.server.Env;
 import org.slf4j.Logger;
@@ -63,7 +64,14 @@ public final class StreamProcessor implements AutoCloseable {
                             int partitionMonthsForward,
                             int partitionRetentionDays,
                             int partitionScheduledJobRetentionDays,
-                            int partitionTickHours) {
+                            int partitionTickHours,
+                            String payloadStore) {
+
+        /// `payloadStore` is `FC_PAYLOAD_STORE` as set (`""` for none): the partition
+        /// manager cleans a `file://` store (Go hand-off section 10).
+        public Settings {
+            Objects.requireNonNull(payloadStore, "payloadStore");
+        }
 
         public static Settings fromEnv(Env env) {
             return new Settings(
@@ -76,7 +84,8 @@ public final class StreamProcessor implements AutoCloseable {
                     env.streamPartitionMonthsForward(),
                     env.streamPartitionRetentionDays(),
                     env.streamPartitionScheduledJobRetentionDays(),
-                    env.streamPartitionTickHours());
+                    env.streamPartitionTickHours(),
+                    env.reader().get("FC_PAYLOAD_STORE"));
         }
     }
 
@@ -140,7 +149,8 @@ public final class StreamProcessor implements AutoCloseable {
                             PartitionManager.Config.DEFAULT_SCHEDULED_JOB_RETENTION_DAYS),
                     settings.partitionTickHours() > 0 ? Duration.ofHours(settings.partitionTickHours())
                             : PartitionManager.Config.DEFAULT_TICK_INTERVAL);
-            projectors.add(new PartitionManager(pool, config, leader, health, Clock.systemUTC()));
+            projectors.add(new PartitionManager(pool, config, leader, health, Clock.systemUTC(),
+                    payloadExpirer(settings.payloadStore())));
         }
 
         Thread owner = Thread.ofPlatform().name("stream-processor-owner").start(() -> runScope(projectors));
@@ -162,6 +172,23 @@ public final class StreamProcessor implements AutoCloseable {
             Thread.currentThread().interrupt();
         } catch (RuntimeException e) {
             LOG.warn("stream processor scope ended abnormally", e);
+        }
+    }
+
+    /// The payload store the partition manager cleans: a `file://` store, on the same
+    /// cutoff plus the slack of the S3 lifecycle rule (Go hand-off section 10). `null` for
+    /// none and for an S3 store, which its bucket's lifecycle rule expires and the platform
+    /// never deletes from; no S3 client is built here. A `file://` value that cannot be
+    /// used is logged and the store is not cleaned (the platform API refuses it at its own
+    /// start). This process must see the directory the writers use.
+    static PayloadExpirer payloadExpirer(String payloadStore) {
+        try {
+            return PayloadExpirer.forStore(payloadStore).orElse(null);
+        } catch (IllegalStateException e) {
+            LOG.atWarn().setMessage("partition manager: the payload store will not be cleaned")
+                    .setCause(e)
+                    .log();
+            return null;
         }
     }
 
