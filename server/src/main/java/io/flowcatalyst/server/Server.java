@@ -175,6 +175,7 @@ public record Server(Env env, Mode mode, Spa spa, PrometheusRegistry registry) {
         private final ScheduledJobScheduler scheduledJobScheduler;
         private final AutoCloseable scheduledJobLeaderResource;
         private final Purger purger;
+        private final AutoCloseable ingestionHousekeeping;
         private final McpServer.Running mcp;
         private final CountDownLatch stopped = new CountDownLatch(1);
 
@@ -184,7 +185,7 @@ public record Server(Env env, Mode mode, Spa spa, PrometheusRegistry registry) {
                          OutboxProcessor outboxProcessor, OutboxAdminApi.Running outboxAdminApi, AutoCloseable outboxLeaderResource,
                          StreamProcessor streamProcessor, AutoCloseable streamLeaderResource,
                          ScheduledJobScheduler scheduledJobScheduler, AutoCloseable scheduledJobLeaderResource,
-                         Purger purger, McpServer.Running mcp) {
+                         Purger purger, AutoCloseable ingestionHousekeeping, McpServer.Running mcp) {
             this.api = api;
             this.metrics = metrics;
             this.router = router;
@@ -201,7 +202,14 @@ public record Server(Env env, Mode mode, Spa spa, PrometheusRegistry registry) {
             this.scheduledJobScheduler = scheduledJobScheduler;
             this.scheduledJobLeaderResource = scheduledJobLeaderResource;
             this.purger = purger;
+            this.ingestionHousekeeping = ingestionHousekeeping;
             this.mcp = mcp;
+        }
+
+        /// Test-only visibility hook: whether the ingestion retention sweep and
+        /// unheld count were started (platform mode with `FC_INGESTION_ENABLED`).
+        boolean ingestionHousekeepingStarted() {
+            return ingestionHousekeeping != null;
         }
 
         /// `-1` when `FC_MCP_ENABLED` is off.
@@ -320,6 +328,14 @@ public record Server(Env env, Mode mode, Spa spa, PrometheusRegistry registry) {
                 }
                 if (purger != null) {
                     purger.close();
+                }
+                // The ingestion retention sweep and unheld count, as the purger: interrupt and join.
+                if (ingestionHousekeeping != null) {
+                    try {
+                        ingestionHousekeeping.close();
+                    } catch (Exception e) {
+                        LOG.warn("stopping the ingestion housekeeping failed", e);
+                    }
                 }
                 // MCP last: its own listener + session store, independent of every
                 // subsystem above (no database, no leader election).
@@ -532,6 +548,14 @@ public record Server(Env env, Mode mode, Spa spa, PrometheusRegistry registry) {
             Purger purger = platformTablesAvailable
                     ? Purger.start(dbPool, RateLimit.Policies.fromEnv(EnvReader.system()))
                     : null;
+            // Ingestion retention and the unheld count (docs/spec/ingestion.md §15.3): platform mode,
+            // FC_INGESTION_ENABLED on, as Go's run.go gates them; not leader-gated (bounded,
+            // idempotent deletes and a read).
+            AutoCloseable ingestionHousekeeping = mode instanceof Mode.Platform && env.ingestionEnabled() && dbPool != null
+                    ? io.flowcatalyst.platform.ingestion.IngestionHousekeeping.start(dbPool,
+                            io.flowcatalyst.platform.ingestion.IngestionRuntimeSettings.fromEnv(env.reader()).lease(),
+                            io.flowcatalyst.platform.ingestion.IngestionRetention.Settings.fromEnv(env.reader()))
+                    : null;
             // Mail (mail-outbox spec §2): Platform.register wired Notifications/Mfa/ResetLinks
             // to the OutboxMailService; this is the other half, the background sender that
             // delivers through the SMTP-or-logging transport. Platform mode only.
@@ -545,7 +569,8 @@ public record Server(Env env, Mode mode, Spa spa, PrometheusRegistry registry) {
             }
             if (scheduler != null) registry.register(scheduler.collector());
             registry.register(AuthAlarms.collector());
-            // fc_ingestion_secret_fetch_total{outcome} (docs/spec/ingestion.md §13.3): 0 until a runtime fetches.
+            // fc_ingestion_secret_fetch_total{outcome} (docs/spec/ingestion.md §13.3): 0 until a runtime fetches;
+            // fc_ingestion_unheld (§15.2): 0 until the first count.
             registry.register(io.flowcatalyst.platform.ingestion.IngestionMetrics.collector());
             registry.register(DispatchJobLifecycle.collector());
             if (router != null) registry.register(router.mediationHttpVersionCollector());
@@ -580,7 +605,8 @@ public record Server(Env env, Mode mode, Spa spa, PrometheusRegistry registry) {
             }
             return new Running(api, metrics, router, built.dispatchJobReaper(), mailSender, scheduler, schedulerLeaderResource,
                     schedulerPublisherResource, outboxProcessor, outboxAdminApi, outboxLeaderResource,
-                    streamProcessor, streamLeaderResource, scheduledJobScheduler, scheduledJobLeaderResource, purger, mcp);
+                    streamProcessor, streamLeaderResource, scheduledJobScheduler, scheduledJobLeaderResource, purger,
+                    ingestionHousekeeping, mcp);
         } catch (RuntimeException e) {
             // The internal listener is already bound at this point; nothing
             // else has been returned to a caller who could stop it, so this

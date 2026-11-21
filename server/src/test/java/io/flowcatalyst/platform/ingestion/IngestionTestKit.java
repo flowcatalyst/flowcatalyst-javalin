@@ -78,8 +78,45 @@ public final class IngestionTestKit {
 
     /// The services the operations run on, resolving and checking secret references with `references`.
     public static IngestionServices services(SecretReferences references) {
+        return services(references, Clock.systemUTC());
+    }
+
+    /// [#services(SecretReferences)] whose operations stamp their changes with `clock`.
+    public static IngestionServices services(SecretReferences references, Clock clock) {
         return new IngestionServices(REPO, FAILURES, RESOLVER, RUNTIME_KINDS, CONFIGS, new PlatformConfigRules(PLATFORM_CONFIGS,
-                CLIENTS, Optional.of(new AuditLogRepository(DS)), Clock.systemUTC(), references), Clock.systemUTC());
+                CLIENTS, Optional.of(new AuditLogRepository(DS)), Clock.systemUTC(), references), clock);
+    }
+
+    /// A clock a test sets.
+    public static final class SettableClock extends Clock {
+        private volatile Instant now;
+
+        public SettableClock(Instant now) {
+            this.now = now;
+        }
+
+        public void set(Instant now) {
+            this.now = now;
+        }
+
+        public void advance(java.time.Duration d) {
+            this.now = now.plus(d);
+        }
+
+        @Override
+        public java.time.ZoneId getZone() {
+            return java.time.ZoneOffset.UTC;
+        }
+
+        @Override
+        public Clock withZone(java.time.ZoneId zone) {
+            return this;
+        }
+
+        @Override
+        public Instant instant() {
+            return now;
+        }
     }
 
     /// Writes the config entry `key` of the application at the client, as the

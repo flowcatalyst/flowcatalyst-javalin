@@ -134,6 +134,8 @@ class ServerTest {
         for (String outcome : new String[]{"success", "refused", "error"}) {
             assertThat(body).contains("fc_ingestion_secret_fetch_total{outcome=\"" + outcome + "\"}");
         }
+        // fc_ingestion_unheld (§15.2) beside it, a gauge.
+        assertThat(body).contains("# TYPE fc_ingestion_unheld gauge").containsPattern("(?m)^fc_ingestion_unheld [0-9.]+$");
     }
 
     /// `docs/spec/jvm-memory.md`: the container fences the heap, so the

@@ -34,6 +34,7 @@ import java.util.List;
 import java.util.Map;
 
 import static io.flowcatalyst.platform.ingestion.IngestionTestKit.count;
+import static io.flowcatalyst.platform.ingestion.IngestionTestKit.sql;
 import static io.flowcatalyst.platform.ingestion.IngestionTestKit.unique;
 import static io.flowcatalyst.platform.ingestion.api.RuntimeApiHarness.P;
 import static io.flowcatalyst.platform.ingestion.api.RuntimeApiHarness.SFTP;
@@ -216,6 +217,13 @@ class IngestionRuntimeSecretsApiTest {
         assertThat(s.get(0).get("fetches").get(0).get("runtimeId").asString()).isEqualTo(holder);
         assertThat(s.get(0).get("fetches").get(0).get("fetchCount").asInt()).isEqualTo(2);
         noRowHolds(VALUE);
+
+        // The record goes with the runtime: pruned once it is unseen for 7 days (slice 7's retention).
+        sql("UPDATE ing_runtimes SET last_seen_at = now() - interval '8 days' WHERE runtime_id = ?", holder);
+        var pruned = new io.flowcatalyst.platform.ingestion.IngestionRetention(IngestionTestKit.REPO,
+                io.flowcatalyst.platform.ingestion.IngestionRetention.Settings.defaults()).prune(java.time.Instant.now());
+        assertThat(pruned.secretFetches()).isGreaterThanOrEqualTo(1);
+        assertThat(count("SELECT count(*) FROM ing_secret_fetches WHERE runtime_id = ?", holder)).isZero();
     }
 
     /// Only a name the live definition references is read; the platform config

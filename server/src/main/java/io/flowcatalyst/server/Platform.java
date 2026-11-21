@@ -461,7 +461,9 @@ public final class Platform {
             var ingestions = ingestionState(pool, uow, applicationRepo, clientRepo, dispatchPoolRepo,
                     connectionRepo, new ServiceAccountRepository(pool, Encryption.fromKeys(env.appKey(), env.appKeyPrevious())),
                     eventTypeRepo, platformConfigRules, ingestionRuntime);
-            IngestionApi.register(routes, ingestions);
+            // The trace routes (ingestion.md §14.4) with FC_INGESTION_TRACE_PICKUP_GRACE.
+            IngestionApi.register(routes, ingestions,
+                    io.flowcatalyst.platform.ingestion.IngestionTrace.Settings.fromEnv(env.reader()));
             // The runtime API (ingestion.md §12.7): poll, release, report, state, and (§13.1 to §13.3)
             // the jobs and events a runtime makes and the secrets it fetches. Its jobs and events go
             // through the payload table as the ingest routes' do (FC_PAYLOAD_TABLE_WRITES).

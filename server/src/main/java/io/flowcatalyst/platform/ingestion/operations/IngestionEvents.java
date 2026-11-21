@@ -28,6 +28,9 @@ public final class IngestionEvents {
     public static final String CONFIG_DELETED = "platform:ingestion:ingestion:config-deleted";
     public static final String SET_APPLIED = "platform:ingestion:set:applied";
     public static final String SET_RELEASED = "platform:ingestion:set:released";
+    /// Ingestion traces (Go `docs/ingestion-trace-design.md` decision 9).
+    public static final String TRACE_ENABLED = "platform:ingestion:trace:enabled";
+    public static final String TRACE_DISABLED = "platform:ingestion:trace:disabled";
 
     private IngestionEvents() {
     }
@@ -294,6 +297,44 @@ public final class IngestionEvents {
         }
 
         private record Data(String ingestionId, String code, String key, java.util.List<String> ingestions) {
+        }
+    }
+
+    // ── traces ─────────────────────────────────────────────────────────────
+
+    /// Tracing was switched on for the ingestion: a new window, its length, how
+    /// often a runtime starts a capture, and when no runtime captures any more.
+    public record TraceEnabled(EventMetadata metadata, String ingestionId, String code, String windowId, int windowSecs,
+                               int sampleEverySecs, java.time.Instant hardStop) implements DomainEvent {
+
+        public static TraceEnabled of(ExecutionContext ec, Ingestion i, io.flowcatalyst.platform.ingestion.IngestionTrace.Window w) {
+            return new TraceEnabled(metadataFor(ec, TRACE_ENABLED, i.id()), i.id(), i.code(), w.windowId(), w.windowSecs(),
+                    w.sampleEverySecs(), w.hardStop());
+        }
+
+        @Override
+        public Object data() {
+            return new Data(ingestionId, code, windowId, windowSecs, sampleEverySecs, hardStop);
+        }
+
+        private record Data(String ingestionId, String code, String windowId, int windowSecs, int sampleEverySecs,
+                            java.time.Instant hardStop) {
+        }
+    }
+
+    /// A trace window that was open was switched off.
+    public record TraceDisabled(EventMetadata metadata, String ingestionId, String code, String windowId) implements DomainEvent {
+
+        public static TraceDisabled of(ExecutionContext ec, Ingestion i, String windowId) {
+            return new TraceDisabled(metadataFor(ec, TRACE_DISABLED, i.id()), i.id(), i.code(), windowId);
+        }
+
+        @Override
+        public Object data() {
+            return new Data(ingestionId, code, windowId);
+        }
+
+        private record Data(String ingestionId, String code, String windowId) {
         }
     }
 }

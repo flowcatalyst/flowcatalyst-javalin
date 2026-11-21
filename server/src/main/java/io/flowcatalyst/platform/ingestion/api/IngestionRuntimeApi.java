@@ -3,7 +3,10 @@ package io.flowcatalyst.platform.ingestion.api;
 import io.flowcatalyst.http.Exchange;
 import io.flowcatalyst.http.Group;
 import io.flowcatalyst.http.Routes;
+import io.flowcatalyst.platform.ingestion.GoText;
 import io.flowcatalyst.platform.ingestion.Ingestion;
+import io.flowcatalyst.platform.ingestion.IngestionTrace;
+import io.flowcatalyst.platform.ingestion.IngestionTraceIngest;
 import io.flowcatalyst.platform.ingestion.IngestionFailure;
 import io.flowcatalyst.platform.ingestion.IngestionReach;
 import io.flowcatalyst.platform.ingestion.IngestionRepository;
@@ -71,6 +74,7 @@ import java.util.function.Supplier;
 /// | PUT | `/api/ingestion-runtime/v1/state/{ingestionId}/{key}` | 204; 409 `LEASE_NOT_HELD` |
 /// | POST | `/api/ingestion-runtime/v1/ingestions/{id}/jobs` | 200 (bodies up to `FC_INGESTION_JOBS_MAX_BYTES`); 404; 409 `INGESTION_NOT_LIVE`, `RUNTIME_KIND_NOT_CARRIED`, `LEASE_NOT_HELD`, `CLIENT_NOT_ACTIVE`, `INGESTION_CONFIG_NOT_READY`, `INGESTION_TARGET_INVALID` ([RuntimeJobs]) |
 /// | GET | `/api/ingestion-runtime/v1/ingestions/{id}/secrets/{name}` | 200; 404 `SECRET_NOT_FOUND`; 409 as the jobs call, or a reference's code; 503 `SECRET_REFERENCE_UNAVAILABLE` ([RuntimeSecrets]) |
+/// | POST | `/api/ingestion-runtime/v1/traces` | 202 (bodies up to 1 MiB); 400 `RUNTIME_ID_REQUIRED`, `TRACE_BATCH_TOO_LARGE` ([IngestionTraceIngest]) |
 ///
 /// Every route is for a runtime's service account alone: it holds
 /// `platform:ingestion:runtime:operate` (the seeded `platform:ingestion-runtime`
@@ -81,8 +85,9 @@ import java.util.function.Supplier;
 /// not by their credentials (`docs/spec/ingestion.md` §12.6).
 ///
 /// The poll also hands out the "test connection" requests a runtime takes, and
-/// the report records their answers ([IngestionTestRequest]). Slice 6 adds the
-/// traces.
+/// the report records their answers ([IngestionTestRequest]); the poll lists
+/// the open trace windows of what it lists, and the traces call stores what a
+/// runtime captured in one (`docs/spec/ingestion.md` §14.5).
 public final class IngestionRuntimeApi {
 
     private static final Logger LOG = LoggerFactory.getLogger(IngestionRuntimeApi.class);
@@ -101,9 +106,19 @@ public final class IngestionRuntimeApi {
     ///                    inserts through, so the stream fans the event out to its subscriptions
     /// @param connections finds the service account of the target's connection, which signs the jobs
     /// @param audit       records each refused secret fetch (`SECRET_FETCH_REFUSED`)
+    /// @param traceLimiter the trace call's per-ingestion rate cap, one per platform process
     public record State(IngestionRuntimeRepository runtime, IngestionServices services, IngestionRuntimeSettings settings,
                         UnitOfWork uow, Supplier<AsOf> asOf, DispatchJobLifecycle jobs, EventRepository events,
-                        ConnectionRepository connections, AuditLogRepository audit) {
+                        ConnectionRepository connections, AuditLogRepository audit,
+                        IngestionTraceIngest.RateLimiter traceLimiter) {
+
+        /// With a rate cap of its own.
+        public State(IngestionRuntimeRepository runtime, IngestionServices services, IngestionRuntimeSettings settings,
+                     UnitOfWork uow, Supplier<AsOf> asOf, DispatchJobLifecycle jobs, EventRepository events,
+                     ConnectionRepository connections, AuditLogRepository audit) {
+            this(runtime, services, settings, uow, asOf, jobs, events, connections, audit, new IngestionTraceIngest.RateLimiter());
+        }
+
         public State {
             Objects.requireNonNull(runtime, "runtime");
             Objects.requireNonNull(services, "services");
@@ -114,6 +129,7 @@ public final class IngestionRuntimeApi {
             Objects.requireNonNull(events, "events");
             Objects.requireNonNull(connections, "connections");
             Objects.requireNonNull(audit, "audit");
+            Objects.requireNonNull(traceLimiter, "traceLimiter");
         }
 
         /// Timed by the database's clock.
@@ -126,12 +142,23 @@ public final class IngestionRuntimeApi {
         IngestionRepository repo() {
             return services.repo();
         }
+
+        /// The platform's clock for trace decisions (Go `wall`): a test's own time,
+        /// else the platform's, never the database's (a runtime's `at` is compared
+        /// with the platform's own time, as the function trace log does).
+        Instant wall() {
+            return switch (asOf.get()) {
+                case AsOf.At at -> at.instant();
+                case AsOf.Database _ -> services.clock().instant();
+            };
+        }
     }
 
     public static void register(Routes routes, State s) {
         Routes write = routes.in(Group.API_WRITE);
         Routes reports = write.withBodyLimit(s.settings().reportMaxBytes());
         Routes jobs = write.withBodyLimit(s.settings().jobsMaxBytes());
+        Routes traces = write.withBodyLimit(IngestionTrace.MAX_BATCH_BYTES); // the design's 1 MiB batch cap
         write.post("/api/ingestion-runtime/v1/poll", Auth.scoped(ctx -> poll(ctx, s)));
         write.post("/api/ingestion-runtime/v1/leases/release", Auth.scoped(ctx -> release(ctx, s)));
         reports.post("/api/ingestion-runtime/v1/report", Auth.scoped(ctx -> report(ctx, s)));
@@ -139,6 +166,7 @@ public final class IngestionRuntimeApi {
         write.put("/api/ingestion-runtime/v1/state/{ingestionId}/{key}", Auth.scoped(ctx -> putState(ctx, s)));
         jobs.post("/api/ingestion-runtime/v1/ingestions/{id}/jobs", Auth.scoped(ctx -> createJobs(ctx, s)));
         routes.get("/api/ingestion-runtime/v1/ingestions/{id}/secrets/{name}", Auth.scoped(ctx -> RuntimeSecrets.getSecret(ctx, s)));
+        traces.post("/api/ingestion-runtime/v1/traces", Auth.scoped(ctx -> traces(ctx, s)));
     }
 
     // ── who may call ───────────────────────────────────────────────────────
@@ -204,8 +232,18 @@ public final class IngestionRuntimeApi {
         }
         List<RuntimeTest> tests = new ArrayList<>(res.tests().size());
         for (var t : res.tests()) tests.add(new RuntimeTest(t.id(), t.expiresAt(), RuntimeIngestion.of(t)));
-        // Slice 6 adds `traces`, the open trace windows of the listed ingestions.
-        ctx.json(new PollResponse(res.asOf(), IngestionRuntime.leaseFor(s.settings().lease()), listed, tests, null));
+        ctx.json(new PollResponse(res.asOf(), IngestionRuntime.leaseFor(s.settings().lease()), listed, tests, traceWindows(s, res)));
+    }
+
+    /// The open trace windows of the ingestions the answer lists (Go
+    /// `traceWindows`, design section 2): a polled one is in the answer only for
+    /// its lease holder, so this follows the answer, not the table. `null` (the
+    /// field left out) when none is open.
+    private static List<IngestionRuntimeDtos.RuntimeTrace> traceWindows(State s, IngestionRuntimeRepository.PollResult res) {
+        List<String> ids = res.ingestions().stream().map(item -> item.ingestion().id()).toList();
+        List<IngestionRuntimeDtos.RuntimeTrace> out = new ArrayList<>();
+        for (var w : s.repo().traces().liveWindows(ids, res.asOf())) out.add(IngestionRuntimeDtos.RuntimeTrace.of(w));
+        return out.isEmpty() ? null : out;
     }
 
     /// The reported kinds as `encoding/json` reads `[]RuntimeKind`: keys
@@ -319,6 +357,63 @@ public final class IngestionRuntimeApi {
             throw UseCaseException.internal("REPO", "create jobs failed", e);
         }
         ctx.json(RuntimeJobs.answer(b, refused(made))); // LEASE_NOT_HELD, CLIENT_NOT_ACTIVE
+    }
+
+    // ── traces ─────────────────────────────────────────────────────────────
+
+    /// A runtime ships a batch of trace records (Go `traces`, design section 4):
+    /// the platform applies the batch caps, the per-ingestion rate, the
+    /// truncations and the acceptance rule ([IngestionTraceIngest#accept]);
+    /// whatever it does not store is counted as dropped, never an error.
+    private static void traces(Exchange ctx, State s) {
+        requireRuntime(Auth.current());
+        JsonNode b = ctx.bodyAsClass(JsonNode.class);
+        String runtimeId = text(b, "runtimeId");
+        if (runtimeId == null || GoText.trimSpace(runtimeId).isEmpty()) {
+            throw UseCaseException.validation("RUNTIME_ID_REQUIRED", "runtimeId is required");
+        }
+        List<JsonNode> items = items(b.get("records"));
+        if (items.size() > IngestionTrace.MAX_BATCH_RECORDS) {
+            // The schema's maxItems says so too; this holds whatever the body check lets through.
+            throw UseCaseException.validation("TRACE_BATCH_TOO_LARGE", "a batch holds at most 500 records");
+        }
+        if (items.isEmpty()) {
+            ctx.status(202).json(new IngestionRuntimeDtos.IngestionTraceAck(0, 0));
+            return;
+        }
+        List<String> raw = IngestionTraceIngest.rawData(ctx.body());
+        List<IngestionTraceIngest.Sent> sent = new ArrayList<>(items.size());
+        java.util.Set<String> named = new java.util.LinkedHashSet<>();
+        for (int k = 0; k < items.size(); k++) {
+            JsonNode r = items.get(k);
+            String ingestionId = orEmpty(text(r, "ingestionId"));
+            named.add(ingestionId);
+            sent.add(new IngestionTraceIngest.Sent(orEmpty(text(r, "id")), ingestionId, integer(r, "version"),
+                    orEmpty(text(r, "windowId")), orEmpty(text(r, "captureId")), integer(r, "at"), orEmpty(text(r, "kind")),
+                    orEmpty(text(r, "level")), orEmpty(text(r, "message")), k < raw.size() ? raw.get(k) : null));
+        }
+        Map<String, IngestionTrace.Window> windows = new java.util.HashMap<>();
+        for (var w : s.repo().traces().windows(named)) windows.put(w.ingestionId(), w);
+        var outcome = IngestionTraceIngest.accept(runtimeId, sent, windows, s.wall(), s.traceLimiter());
+        try {
+            s.uow().inTransaction(t -> {
+                s.repo().traces().insert(t.dbTx(), outcome.keep());
+                return null;
+            });
+        } catch (UseCaseException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            throw UseCaseException.internal("REPO", "insert_trace_records failed", e);
+        }
+        if (outcome.dropped() > 0) {
+            LOG.atDebug().setMessage("ingestion trace records dropped").addKeyValue("runtimeId", runtimeId)
+                    .addKeyValue("accepted", outcome.keep().size()).addKeyValue("dropped", outcome.dropped()).log();
+        }
+        ctx.status(202).json(new IngestionRuntimeDtos.IngestionTraceAck(outcome.keep().size(), outcome.dropped()));
+    }
+
+    private static String orEmpty(String v) {
+        return v == null ? "" : v;
     }
 
     // ── state ──────────────────────────────────────────────────────────────

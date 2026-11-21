@@ -3,6 +3,8 @@ package io.flowcatalyst.platform.ingestion;
 import tools.jackson.databind.JsonNode;
 
 import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 
 /// Writes a JSON tree byte for byte as Go's `encoding/json` writes the same
@@ -143,6 +145,159 @@ final class GoJson {
         // padding of a negative one ("e-07" -> "e-7") but never of a positive one,
         // which here is always at least 21.
         b.append(exponent < 0 || e >= 10 ? Integer.toString(e) : "0" + e);
+        return b.toString();
+    }
+    /// Go's `json.Compact` with HTML escaping, what `encoding/json` does to a
+    /// `json.RawMessage` it writes: white space outside strings removed, and
+    /// inside them `<`, `>`, `&`, U+2028 and U+2029 written as Unicode escapes;
+    /// every other byte as it was. `raw` is valid JSON.
+    static String compact(String raw) {
+        StringBuilder b = new StringBuilder(raw.length());
+        boolean inString = false;
+        boolean escaped = false;
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if (inString) {
+                if (escaped) {
+                    escaped = false;
+                    b.append(c);
+                } else if (c == '\\') {
+                    escaped = true;
+                    b.append(c);
+                } else if (c == '"') {
+                    inString = false;
+                    b.append(c);
+                } else if (c == '<' || c == '>' || c == '&' || c == '\u2028' || c == '\u2029') {
+                    unicodeEscape(c, b);
+                } else {
+                    b.append(c);
+                }
+            } else if (c == '"') {
+                inString = true;
+                b.append(c);
+            } else if (c != ' ' && c != '\t' && c != '\n' && c != '\r') {
+                b.append(c);
+            }
+        }
+        return b.toString();
+    }
+
+    /// One member of an object as written: its key (unescaped) and its value's text.
+    record Member(String key, String raw) {
+    }
+
+    /// The members of the JSON object `text` in document order, as
+    /// `encoding/json` reads one into a `map[string]json.RawMessage`: each
+    /// value's text as written. `null` when `text` is not an object. `text` is
+    /// valid JSON (a `jsonb` column's text).
+    static List<Member> members(String text) {
+        int i = skipSpace(text, 0);
+        if (i >= text.length() || text.charAt(i) != '{') return null;
+        List<Member> out = new ArrayList<>();
+        i = skipSpace(text, i + 1);
+        if (i < text.length() && text.charAt(i) == '}') return out;
+        while (i < text.length()) {
+            int keyEnd = skipString(text, i);
+            String key = unquote(text.substring(i, keyEnd));
+            i = skipSpace(text, keyEnd);
+            i = skipSpace(text, i + 1); // the ':'
+            int valueEnd = skipValue(text, i);
+            out.add(new Member(key, text.substring(i, valueEnd)));
+            i = skipSpace(text, valueEnd);
+            if (i >= text.length() || text.charAt(i) == '}') break;
+            i = skipSpace(text, i + 1); // the ','
+        }
+        return out;
+    }
+
+    /// The items of the JSON array `text`, each as written; `null` when `text`
+    /// is not an array. `text` is valid JSON.
+    static List<String> elements(String text) {
+        int i = skipSpace(text, 0);
+        if (i >= text.length() || text.charAt(i) != '[') return null;
+        List<String> out = new ArrayList<>();
+        i = skipSpace(text, i + 1);
+        if (i < text.length() && text.charAt(i) == ']') return out;
+        while (i < text.length()) {
+            int end = skipValue(text, i);
+            out.add(text.substring(i, end));
+            i = skipSpace(text, end);
+            if (i >= text.length() || text.charAt(i) == ']') break;
+            i = skipSpace(text, i + 1); // the ','
+        }
+        return out;
+    }
+
+    private static int skipSpace(String t, int i) {
+        while (i < t.length() && (t.charAt(i) == ' ' || t.charAt(i) == '\t' || t.charAt(i) == '\n' || t.charAt(i) == '\r')) i++;
+        return i;
+    }
+
+    /// The index just past the string starting at `i`.
+    private static int skipString(String t, int i) {
+        for (int j = i + 1; j < t.length(); j++) {
+            char c = t.charAt(j);
+            if (c == '\\') j++;
+            else if (c == '"') return j + 1;
+        }
+        return t.length();
+    }
+
+    /// The index just past the value starting at `i`.
+    private static int skipValue(String t, int i) {
+        char c = t.charAt(i);
+        if (c == '"') return skipString(t, i);
+        if (c == '{' || c == '[') {
+            int depth = 0;
+            for (int j = i; j < t.length(); j++) {
+                char d = t.charAt(j);
+                if (d == '"') {
+                    j = skipString(t, j) - 1;
+                } else if (d == '{' || d == '[') {
+                    depth++;
+                } else if (d == '}' || d == ']') {
+                    if (--depth == 0) return j + 1;
+                }
+            }
+            return t.length();
+        }
+        int j = i;
+        while (j < t.length() && ",}] \t\n\r".indexOf(t.charAt(j)) < 0) j++;
+        return j;
+    }
+
+    /// A JSON string's text (with its quotes) as Go decodes it; a lone surrogate escape is U+FFFD.
+    private static String unquote(String q) {
+        StringBuilder b = new StringBuilder(q.length());
+        for (int i = 1; i < q.length() - 1; i++) {
+            char c = q.charAt(i);
+            if (c != '\\') {
+                b.append(c);
+                continue;
+            }
+            char e = q.charAt(++i);
+            switch (e) {
+                case 'b' -> b.append('\b');
+                case 'f' -> b.append('\f');
+                case 'n' -> b.append('\n');
+                case 'r' -> b.append('\r');
+                case 't' -> b.append('\t');
+                case 'u' -> {
+                    char u = (char) Integer.parseInt(q.substring(i + 1, i + 5), 16);
+                    i += 4;
+                    if (Character.isHighSurrogate(u) && i + 6 < q.length() && q.charAt(i + 1) == '\\' && q.charAt(i + 2) == 'u') {
+                        char low = (char) Integer.parseInt(q.substring(i + 3, i + 7), 16);
+                        if (Character.isLowSurrogate(low)) {
+                            b.append(u).append(low);
+                            i += 6;
+                            continue;
+                        }
+                    }
+                    b.append(Character.isSurrogate(u) ? '\ufffd' : u);
+                }
+                default -> b.append(e); // \" \\ \/
+            }
+        }
         return b.toString();
     }
 }

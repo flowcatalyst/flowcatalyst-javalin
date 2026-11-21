@@ -144,7 +144,15 @@ The pause still holds for everything in the sections below this one.
   hand-off's §9.7), `2026-11-21-ingestion.md` §"Slice 5b". Four routes copied from Go's lock
   (`LockfileTest` 217 paths, 290 operations); no migration; no new event type, role or permission; held
   to Go's own answers by a fifth vector file. Left: traces (slice 6); the prune of what 5b writes, the
-  unheld count and its gauge (slice 7). Nothing else on this page was resumed by it.
+  unheld count and its gauge (slice 7), since done (below). Nothing else on this page was resumed by it.
+- **Ingestion, slices 6 and 7: traces, retention, the unheld count and the metrics** (Go `trace.go`,
+  `repository_trace.go`, `operations/trace.go`, `api/trace.go`, `runtimeapi/traces.go`, `shared/httptrace`,
+  `retention.go`, `unheld.go`, the loops of `internal/server/run.go`), `2026-11-21-ingestion.md`
+  §"Slice 6", §"Slice 7". Five routes copied from Go's lock (`LockfileTest` 220 paths, 295 operations);
+  no migration; two event types (157); held to Go's own answers by a sixth vector file. **The ingestion
+  port is complete**: every Go file of the four packages is ported; what is not (the pages, `fcdev
+  ingest`, the SDK resources) is the ledger's §"What the port does not have". Nothing else on this page
+  was resumed by it.
 - Earlier, also outside the batches below: dispatch-job `connectionId` and idempotency keys (Go
   `c33249ee`, migrations 082 and 099 = Java V34, V35), `2026-11-06-dispatch-job-connection-idempotency.md`;
   Go's 2026-11-10 fixes (`FLOWCATALYST_APP_KEY_PREVIOUS` a list; the three statements of Go 114

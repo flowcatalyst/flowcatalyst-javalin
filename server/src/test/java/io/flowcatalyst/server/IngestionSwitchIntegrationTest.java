@@ -26,7 +26,7 @@ class IngestionSwitchIntegrationTest {
 
     private static final HttpClient HTTP = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build();
 
-    private record Answers(int ingestions, int ingestionsWithView, int sourceKinds, boolean feature) {
+    private record Answers(int ingestions, int ingestionsWithView, int sourceKinds, boolean feature, boolean housekeeping) {
     }
 
     private static Answers answersWith(Map<String, String> extra) throws Exception {
@@ -43,7 +43,7 @@ class IngestionSwitchIntegrationTest {
             int kinds = get(port, "/api/ingestion-source-kinds", "platform:ingestion:ingestion:view").statusCode();
             boolean feature = Json.MAPPER.readTree(get(port, "/api/config/platform", null).body())
                     .path("features").path("ingestion").asBoolean();
-            return new Answers(none, view, kinds, feature);
+            return new Answers(none, view, kinds, feature, running.ingestionHousekeepingStarted());
         } finally {
             running.stop();
         }
@@ -66,6 +66,7 @@ class IngestionSwitchIntegrationTest {
         assertThat(off.ingestionsWithView()).isEqualTo(404);
         assertThat(off.sourceKinds()).isEqualTo(404);
         assertThat(off.feature()).isFalse();
+        assertThat(off.housekeeping()).as("no retention sweep or unheld count while the switch is off").isFalse();
     }
 
     /// The runtime API is behind the same switch, and the composed server
@@ -130,5 +131,6 @@ class IngestionSwitchIntegrationTest {
         assertThat(on.ingestionsWithView()).isEqualTo(200);
         assertThat(on.sourceKinds()).isEqualTo(200);
         assertThat(on.feature()).isTrue();
+        assertThat(on.housekeeping()).as("the retention sweep and the unheld count run with the switch on").isTrue();
     }
 }

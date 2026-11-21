@@ -45,9 +45,9 @@ class LockfileTest {
         // +4 paths / +4 operations for slice 5b: the runtime API's jobs and secret calls and
         // /api/ingestion-tests (post) and /api/ingestion-tests/{id} (get), with their eight
         // schemas (IngestionDefinition among them), copied from Go's lock without x-sdk.
-        assertThat(lock.pathCount()).isEqualTo(217);
+        assertThat(lock.pathCount()).isEqualTo(220);
         var ops = lock.operations();
-        assertThat(ops).hasSize(290);
+        assertThat(ops).hasSize(295);
         assertThat(ops).anyMatch(o -> o.method().equals("GET") && o.path().equals("/api/event-types"));
         assertThat(ops).anyMatch(o -> o.path().contains("{id}"));
         assertThat(lock.json().path("openapi").asText()).startsWith("3.");

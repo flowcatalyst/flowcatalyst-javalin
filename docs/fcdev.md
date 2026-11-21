@@ -199,6 +199,9 @@ falls back to the built-in default), and an explicit flag wins. Booleans are
 | — | `FC_INGESTION_UNHEALTHY_COOLDOWN`, `FC_INGESTION_RECENT_WINDOW` | `10m` each (Go durations); the runtime poll's placement windows (§12.5, §12.8) |
 | — | `FC_INGESTION_REPORT_MAX_BYTES` | `4194304`; the largest runtime report body (§12.7) |
 | — | `FC_INGESTION_JOBS_MAX_BYTES` | `10485760`; the largest runtime jobs request body (§13.1) |
+| — | `FC_INGESTION_TRACE_PICKUP_GRACE` | `2m` (a Go duration); added to a trace window's hard stop for a runtime to learn of it (`docs/spec/ingestion.md` §14.1) |
+| — | `FC_INGESTION_TRACE_RETENTION_DAYS` | `7`; how long trace records, and an ended trace window, are kept (§14.1, §15.1) |
+| — | `FC_INGESTION_RETENTION_MAX_CHUNKS` | `500`; the 10,000-row chunks one hourly retention sweep deletes of each high-volume ingestion table at most (§15.1) |
 | `--pid-file` | `FC_DEV_PID_FILE` | `<userDataDir>/flowcatalyst/fcdev.pid` |
 
 What `start` does, in order (`StartCommand`):

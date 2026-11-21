@@ -6,12 +6,32 @@
 > fcdev, `x-sdk`, requeue-by-filter) and how to resume are in `docs/go-mirror/PENDING.md`.
 > Read it before assuming Java matches Go `main`. The payload table (below) was mirrored as the
 > owner's exception, and after it the stale-claim takeover, the payload edit, a function's
-> `dispatch.create`, the platform-config secrets, external secret references and slices 1 to 5b
-> of ingestion (below); the rest stays paused.
+> `dispatch.create`, the platform-config secrets, external secret references and the whole of
+> ingestion, slices 1 to 7 (below); the rest stays paused.
 
 Updated whenever a unit lands. A fresh session (human or agent) should be
 able to resume from this file + `CONVENTIONS.md` + `docs/backlog.md` +
 `docs/process/agent-prompts.md` without re-deriving anything.
+
+## Ingestion, slices 6 and 7: traces, retention, the unheld count, the metrics (2026-11-21)
+
+Spec `docs/spec/ingestion.md` §14, §15; ledger `docs/go-mirror/2026-11-21-ingestion.md` §"Slice 6",
+§"Slice 7", §"What the port does not have". Traces: an operator opens a window on one ingestion
+(`PUT /api/ingestions/{id}/trace`, trace:manage and trace:view-bodies; 60, 300 or 900 seconds plus
+`FC_INGESTION_TRACE_PICKUP_GRACE`), the poll lists the open windows of what it lists, the runtime ships
+records (`POST /api/ingestion-runtime/v1/traces`, 1 MiB, 500 records, 50 a second per ingestion, kept
+only under the window's id and no later than its hard stop plus 10 s), an operator reads them
+(`GET …/trace-log`, newest first, keyset-paged; without trace:view-bodies Go's withholding: no
+headers, query, host, bodies, payloads or error text), switches off (idempotent). Events
+`platform:ingestion:trace:{enabled,disabled}` (157 event types). Retention (`IngestionRetention`):
+Go's periods and chunked deletes, hourly, after `FC_INGESTION_RETENTION_MAX_CHUNKS` and
+`FC_INGESTION_TRACE_RETENTION_DAYS`; the unheld count (`IngestionUnheld`) every minute, the gauge
+`fc_ingestion_unheld`, its WARN line, and the second runtime notice ("not running: no runtime has held
+it since …"); both loops in platform mode with `FC_INGESTION_ENABLED`, not leader-gated (Go's posture).
+Lock: 220 paths, 295 operations; every ingestion entry of Go's lock is here. No migration. Open with the
+owner: what the withholding does not reach (an http record's path, client and failure, a poll record's
+message), the textual NUL replacement that fails a whole batch, records for a window the runtime does not
+hold, pruning `ing_kind_requirements`, leader-gating the sweep.
 
 ## Ingestion, slice 5b: jobs, events, the secret hand-out, test connection (2026-11-21)
 

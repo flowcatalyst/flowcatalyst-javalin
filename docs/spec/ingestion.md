@@ -12,8 +12,9 @@ Source of the behaviour: the Go platform, `internal/platform/ingestion` at `88b1
 covers slice 1 (the schema, the definition model with its validation, and the definition
 repository, §1–§6) and slice 2 (the permissions, roles and events, reach and authoring, the
 resolver, the operations, the routes and `FC_INGESTION_ENABLED`, §8), slice 3 (definition files
-and sets, §9, §10), slice 4 (config entries and bound secrets, §11) and slice 5a (the runtime API's
-register, poll, leases, reports and state, §12).** Later slices extend it (§7). Rulings that hold for the whole port: ingestion is
+and sets, §9, §10), slice 4 (config entries and bound secrets, §11), slice 5 (the runtime API, §12,
+§13), slice 6 (traces, §14) and slice 7 (retention, the unheld count and the metrics, §15).** What
+the port still does not have is §7. Rulings that hold for the whole port: ingestion is
 internal (operators and applications' service accounts, no client users); vendor sources are
 build-time extensions of the ingestor, not built-in kinds; Java loaded into the ingestor runtime is
 our own code; an ingestion's secrets are platform-config `SECRET` values and may be external
@@ -330,11 +331,11 @@ with Go's parse result, written JSON, problems, warnings and round trip; 131 hos
 and netip; 94 URLs; durations; floats. `IngestionGoVectorsTest` requires this port to answer each
 the same. Regenerate after a Go change to the model and see what moved.
 
-## 7. Not here (later slices)
+## 7. Not here
 
-The rest of the runtime API (jobs, events, secrets, tests: slice 5b, §12.10; the register, poll,
-leases, fair share, report and state are §12), retention, traces, metrics and the unheld count (the
-other half of a runtime notice), the pages, the SDKs and `fcdev ingest`. Each will extend this spec.
+Every Go file of the four ingestion packages is ported (the ledger's closing section). Outside them
+and not ported: the console's ingestion pages, the SDK resources and conformance cases, and
+`fcdev ingest`.
 
 ## 8. Slice 2: permissions, reach, authoring, the resolver, operations and routes
 
@@ -398,10 +399,9 @@ message group `platform:ingestion:<id>`; data field for field Go's:
 | `…:ingestion:failure-dismissed` | `ingestionId, code, failureId, category` | dismiss |
 
 Catalogued (event type and `1.0` schema) because they are emitted; slice 3 adds `managed` and the
-two set events (§10.7), slice 4 `:config-set` and `:config-deleted` (§11.8). Go also catalogues, and
-slice 6 will emit and catalogue: `platform:ingestion:trace:enabled`
-(`ingestionId, code, windowId, windowSecs, sampleEverySecs, hardStop?`), `:trace:disabled`
-(`ingestionId, code, windowId`).
+two set events (§10.7), slice 4 `:config-set` and `:config-deleted` (§11.8), slice 6
+`platform:ingestion:trace:enabled` and `:trace:disabled` (§14.6). Every ingestion event Go catalogues is
+catalogued and emitted here (157 event types in all).
 
 ### 8.4 Reach (`IngestionReach`)
 
@@ -552,16 +552,18 @@ keepFailedPayloads?, source, split, target, managedBy?, runtimeNotice?, save?, w
 {key?, status, problems?, updatedAt?}, notices, latestNotice?, latestNoticeAt?, createdAt,
 updatedAt`. `config` shows an entry's settings only to a holder of update (§8.7). `runtimeNotice` is
 `no runtime carries this kind` for a live ingestion (active, a live version) whose run kind no live
-runtime carries; Go's second notice (a polled ingestion no runtime has held since a time) needs the
-unheld count (slice 7) and is never set here. `notices`/`latestNotice*` are §8.9's.
+runtime carries, else, for a polled one no runtime has held for a lease and two minutes, `not
+running: no runtime has held it since <RFC 3339>` (§15.2, by the database's clock and the configured
+lease). `notices`/`latestNotice*` are §8.9's.
 
-Not here: `/trace`, `/trace-log` (slice 6), `/api/ingestion-tests` (slice 5). The set routes are
-§10.6, the config and secrets routes §11.7.
+The set routes are §10.6, the config and secrets routes §11.7, the test routes §13.4, the trace
+routes §14.4.
 
 ### 8.13 `FC_INGESTION_ENABLED`
 
 Default false for fc-server, true for fcdev (unless set), Go's defaults. On, the routes of §8.12,
-§10.6, §11.7 and §12.7 are mounted; off, none is, so each answers 404 as an unknown route. `GET /api/config/platform` and
+§10.6, §11.7, §12.7, §13 and §14.4 are mounted and, in platform mode, the retention sweep and the
+unheld count run (§15.3); off, none is, so each route answers 404 as an unknown route. `GET /api/config/platform` and
 `/api/public/platform` answer `features.ingestion` with the value (the console shows its ingestion
 pages only then). The permissions, roles, event types and tables exist either way.
 
@@ -1091,7 +1093,8 @@ The answer (`PollResponse`, field for field Go's): `asOf` (the time it was answe
 fractional digits), `leaseFor` (the lease as ISO 8601, `PT3M`), `ingestions` (`RuntimeIngestion`:
 `id, version, clientId, clientIdentifier, applicationCode, code, name, source, split, target,
 keepFailedPayloads`; the live version's effective definition in Go's JSON, never a config reference),
-`tests` (always `[]` until slice 5b), `traces` (left out until slice 6, Go's answer when none is open).
+`tests` (§13.4), `traces` (the open trace windows of the ingestions listed, §14.5; left out when none
+is open).
 
 ### 12.4 The instance guard
 
@@ -1411,7 +1414,215 @@ grammar's edges and the nesting bound against six content types with and without
 field at, below and past its limit in one- to four-byte characters, every white space Go trims.
 `IngestionRecordsTest` holds this port to every answer.
 
-### 13.6 Not here
+### 13.6 What later slices add
 
-Traces (slice 6); the prune of `ing_secret_fetches` with its runtime, of `ing_job_keys` after
-`JOB_KEYS_RETENTION` (7 days) and of test requests, the unheld gauge (slice 7).
+The prune of `ing_secret_fetches` with its runtime, of `ing_job_keys` after `JOB_KEYS_RETENTION` (7
+days) and of test requests, and the unheld gauge: §15.
+
+## 14. Slice 6: traces
+
+Source: Go `trace.go`, `repository_trace.go`, `operations/trace.go`, `api/trace.go`,
+`runtimeapi/traces.go`, the trace parts of `runtimeapi/{api,dto}.go` and `operations/events.go`,
+`shared/httptrace`, design `docs/ingestion-trace-design.md`. An operator switches tracing on for one
+ingestion for a short window; every runtime that runs the ingestion captures what it does (polls,
+exchanges, outbound HTTP calls, errors) and ships the records to the platform, where an operator reads
+them. Opt-in, time-boxed, never on by default.
+
+### 14.1 The window and the records (`IngestionTrace`)
+
+A window (`ing_trace_windows`, one row per ingestion ever switched on): `windowId` (`itw_…`, new every
+time), `windowSecs` (60, 300 or 900; the default 60, the cap 900), `sampleEverySecs` (1 to 60; default
+5), `hardStop`, `enabledBy`, `enabledAt`, `updatedAt`. It is **open** while `hardStop` is after now,
+compared when read (the hard stop itself is no longer open), so expiry needs no job. A record
+(`ing_trace_log`): `id`, `ingestionId`, `version`, `windowId`, `captureId`, `runtimeId`, `kind` (`poll`,
+`exchange`, `http`, `error`), `level` (`info`, `warn`, `error`), `message`, `data` (JSON or none),
+`at` (the runtime's time, bounded) and `createdAt` (the platform's). Kind and level are stored text: a
+row a newer version wrote may hold a kind this one does not name (§14.7 says what a reader sees of it).
+
+| Setting | Default | |
+|---|---|---|
+| `FC_INGESTION_TRACE_PICKUP_GRACE` | `2m` (a Go duration; unset, unparseable or not positive is the default) | added to a window's hard stop for a runtime to learn of it |
+| `FC_INGESTION_TRACE_RETENTION_DAYS` | `7` (unset, unparseable or not positive is the default) | how long records, and an ended window, are kept (§15.1) |
+
+Both are read once at startup (`IngestionTrace.Settings.fromEnv`); Go reads them at each use.
+
+### 14.2 States and transitions
+
+| State | Switch on (`PUT`) | Switch off (`DELETE`) | A record under its id |
+|---|---|---|---|
+| never on (no row) | opens a window: 200, `trace:enabled` | 204, nothing written, no event | dropped |
+| open | a new window replaces it (new id): 200, `trace:enabled` | hard stop = now: 204, `trace:disabled` | kept if dated no later than the hard stop + 10 s |
+| switched off | a new window: 200, `trace:enabled` | 204, nothing written, no event | kept if dated no later than the switch-off + 10 s |
+| ran out | a new window: 200, `trace:enabled` | 204, nothing written, no event | kept if dated no later than the hard stop + 10 s |
+
+A refused switch-on (400 `TRACE_WINDOW_INVALID` "windowSecs must be 60, 300 or 900", 400
+`TRACE_SAMPLE_INVALID` "sampleEverySecs must be between 1 and 60", 403 for a permission or reach, 404)
+changes nothing in any state. Each event is written with its audit row (`EnableTraceCommand`,
+`DisableTraceCommand`) in the use case's transaction. The hard stop of a new window is the enable time
+plus the window plus the pickup grace, to the microsecond. A paused ingestion, or one a set owns, may
+be traced: tracing changes no definition; a paused one is listed to no runtime, so none captures.
+
+### 14.3 Operations (`EnableTrace`, `DisableTrace`)
+
+`EnableTrace` (`TxOperation`): validate (the id, the window and the sample: a zero is the default; they
+are checked before the permission, as Go's), authorize (`platform:ingestion:trace:manage`, then
+`:trace:view-bodies`: capture records bodies, so whoever starts it must be allowed to read them), then
+load with the reach check and upsert the window. `DisableTrace`: `:trace:manage`, load, then lock the
+row and end it if open (`hard_stop` and `updated_at` = now); idempotent. Both stamp with the services'
+clock.
+
+### 14.4 Operator routes (`IngestionTraceApi`)
+
+| Method | Path | Permission | Status |
+|---|---|---|---|
+| GET | `/api/ingestions/{id}/trace` | trace:view | 200 `IngestionTraceStateResponse` |
+| PUT | `/api/ingestions/{id}/trace` | trace:manage and trace:view-bodies | 200; 400 as §14.2 |
+| DELETE | `/api/ingestions/{id}/trace` | trace:manage | 204 |
+| GET | `/api/ingestions/{id}/trace-log` | trace:view | 200 `IngestionTraceLogResponse`; 400 `TRACE_TIME_INVALID`, `TRACE_CURSOR_INVALID` |
+
+Every route follows the ingestion's reach both ways (404 `INGESTION_NOT_FOUND`, 403 `SCOPE_FORBIDDEN`
+for another client, another application's account refused). The state answer has `live`, `windowId`,
+`windowSecs`, `sampleEverySecs`, `enabledAt`, `hardStop`, `enabledBy` (each `null` when never switched
+on) and `maxWindowSecs` (900). The log is read newest first by (`at`, `id`), filtered by `kind` (the
+lockfile's enum), `runtimeId`, `captureId` (exact), `since`/`until` (inclusive; unix milliseconds or
+RFC 3339 as Go's `time.Parse` reads it: capital `T` and `Z`, seconds required, a fraction after `.` or
+`,` of any length, an offset of at most 24 hours and 60 minutes), `limit` (default 100, at most 500)
+and `cursor` (base64url, unpadded, of `<unix micros>:<id>`; `=` refused, line breaks ignored, as Go's
+`RawURLEncoding`). `nextCursor` is set when one more row than the page exists, `null` on the last page.
+A record's `data` is its stored JSON written as Go writes a `json.RawMessage` (compacted, `<`, `>`, `&`,
+U+2028, U+2029 escaped), or `null`; `redacted: true` (left out otherwise) when something was withheld.
+
+### 14.5 The runtime's side (`IngestionRuntimeApi#traces`, `IngestionTraceIngest`)
+
+The poll's `traces` lists, for the runtime, the open windows of the ingestions its answer lists (a
+polled one only to its lease holder, so this follows the answer, not the table), as of the poll's
+time, by ingestion id: `ingestionId, windowId, windowSecs, sampleEverySecs, hardStop`; left out when
+none is open. `POST /api/ingestion-runtime/v1/traces` (the runtime's service account, §12.2; bodies up
+to 1 MiB, Go's pinned batch cap): `{runtimeId, records}`, at most 500 records (the lockfile's
+`maxItems`; `TRACE_BATCH_TOO_LARGE` behind it), answered 202 `{accepted, dropped}`; an empty batch is
+`{0, 0}`. Dropping is never an error. A record is kept only when all hold, else dropped:
+
+- its ingestion has a window and the record names that window's id (an ingestion that does not exist,
+  was never switched on, or was switched on again since, keeps nothing);
+- `at` is positive, the kind is one of the four, the capture id is not blank (Go's white space);
+- `at`, bounded by the platform's clock (not the database's): more than a minute ahead is clamped to
+  the arrival, more than an hour behind is dropped;
+- the bounded `at` is no later than the window's hard stop plus 10 seconds.
+
+Nothing checks that the runtime holds the ingestion's lease, carries its kind, or that the window is
+open now (Go's rule): a record captured before the hard stop may arrive up to an hour later. Then the
+per-ingestion rate cap (a token bucket in each platform process: 50 a second, a burst of one second's
+worth; the later records of a batch are the ones dropped; never forgotten, never shared between
+instances). A kept record is stored with: the id `itr_<id>` when the runtime's id matches
+`[0-9A-Za-z_-]{16,64}` (so a retried batch is stored once: the insert skips an id it holds; one id
+twice in one batch is counted accepted twice and stored once, as Go's), else a fresh `itr_` TSID; the
+version clamped to 0..2^30; the capture and runtime ids and the message without NUL and with a lone
+surrogate as U+FFFD, cut to 100, 100 and 1000 characters; the level `info` unless `warn` or `error`;
+the data as sent (`null` and absent are none), the stub `{"truncated":true,"bytes":N}` when its JSON as
+sent is over 80 KiB, else with every six-character `\u0000` escape replaced by U+FFFD (textually, as
+Go's: inside an escaped backslash this leaves an invalid escape and the batch's insert fails 500);
+`createdAt` the platform's clock. The records of a batch go in one statement, `ON CONFLICT (id) DO
+NOTHING`, in a transaction (the route is `API_WRITE`).
+
+### 14.6 Events
+
+| Type | Data | Emitted by |
+|---|---|---|
+| `platform:ingestion:trace:enabled` | `ingestionId, code, windowId, windowSecs, sampleEverySecs, hardStop` | switching on |
+| `platform:ingestion:trace:disabled` | `ingestionId, code, windowId` | switching off an open window |
+
+Go's schema has `hardStop` optional; this port always writes it.
+
+### 14.7 What a reader without view-bodies sees (`IngestionTrace#withhold`) — security control
+
+The runtime is trusted to redact what it captures (the platform stores what it is sent, a bound
+secret's value included). A reader holding `platform:ingestion:trace:view` but not `:view-bodies` sees,
+of each record, Go's `WithholdTraceDetail`:
+
+| Kind | Kept | Message |
+|---|---|---|
+| `http` | `client`, `request.{method, url (the path only: no scheme, host, login or query), bodyBytes, bodyTruncated}`, `response.{status, bodyBytes, bodyTruncated}` or `null`, `durationMs`, `attempt`, `failure` | rebuilt `METHOD /path -> status` |
+| `exchange` | `payloadBytes`, `records`, `jobs`, `outcome` | rebuilt `exchange` or `exchange: <outcome>` |
+| `poll` | everything but `error` (keys sorted, values as stored) | kept |
+| `error`, or a kind this version does not name | nothing (`data` `null`) | `""` |
+
+The data is read as `encoding/json` reads it into Go's structs (a key matched exactly, else by Go's
+case folding; a value of the wrong type anywhere drops the whole of it; `null` keeps a value field and
+clears a pointer). `redacted` is true for every http, exchange, error and unknown record, and for a poll
+record that had an `error`. **Not withheld (Go's rule, mirrored):** an http record's URL path, client
+and failure text; a poll record's message and every field of its data but `error`. A secret a runtime
+puts there is shown to every holder of `:trace:view`.
+
+### 14.8 Verification against Go
+
+`tools/ingestion-go-vectors/gen-traces.sh` copies Go's `trace.go`, `httptrace.go`, `envutil.go` whole
+and, of `runtimeapi/traces.go`, `runtimeapi/dto.go` and `api/trace.go`, the named declarations word
+for word, and writes `server/src/test/resources/ingestion/go-trace-vectors.jsonl.gz` (1,781 cases):
+seven kinds (the four, an unknown one, empty, `HTTP`) over 102 data documents (35 URLs, the type and
+case-folding edges, HTML characters, duplicates and nesting), stored data at six bounds, cleaned and
+cut texts, the version clamp and level default, the clamp at each edge, the record-id pattern, four
+rate-cap runs, 52 times, 4 encoded and 28 decoded cursors. `IngestionTraceGoVectorsTest` holds this
+port to every answer, byte for byte.
+
+## 15. Slice 7: retention, the unheld count, the metrics
+
+Source: Go `retention.go`, `unheld.go`, the server wiring of `internal/server/run.go`, the unheld half
+of `api/tests.go`'s `runtimeNotices`.
+
+### 15.1 Retention (`IngestionRetention`)
+
+| Table | Kept for | Judged by |
+|---|---|---|
+| `ing_exchange_metrics` | 30 days | `created_at` |
+| `ing_failures` | 30 days | `created_at` |
+| `ing_test_requests` | a day | `created_at` |
+| `ing_job_keys` | 7 days (`JOB_KEYS_RETENTION`) | `created_at` |
+| `ing_trace_log` | `FC_INGESTION_TRACE_RETENTION_DAYS` (7) | `created_at`, never the runtime's `at` |
+| `ing_trace_windows` | while its hard stop is within the trace retention | `hard_stop` |
+| `ing_leases` | an expired lease of an ingestion not running (paused, draft, gone) goes; a running one's stays (its end is when it was last held, §15.2) | `expires_at` |
+| `ing_route_states`, `ing_secret_fetches` | while their runtime was seen within 7 days and their ingestion exists | the runtime's `last_seen_at` |
+| `ing_runtimes` | 7 days unseen | `last_seen_at` |
+
+A row is deleted when its time is strictly before `now` less the period (the edge itself stays).
+The high-volume tables (metrics, failures, test requests, job keys, trace log) go in chunks of 10,000,
+at most `FC_INGESTION_RETENTION_MAX_CHUNKS` (500; unset, unparseable or not positive is the default)
+chunks a table a sweep; a backlog drains across sweeps. The statements are Go's, in plain SQL (by
+`ctid` for the two tables without an id). Nothing prunes `ing_kind_requirements` or `ing_state` (Go's).
+The set archive's applies beyond the newest ten go with an apply (§10.2), not here.
+
+### 15.2 The unheld count (`IngestionUnheld`)
+
+A live polled (single-owner) ingestion is **unheld** when no runtime has held an unexpired lease of it
+for longer than one lease and two minutes; its time is the later of the end of its last lease and its
+`updated_at` (a resume or promote is an update), or `updated_at` alone with no lease row. Not unheld:
+a held one, a shared one, a paused or draft one, one of a client that is not active, one whose config
+entry is missing or invalid (it runs nowhere by design). Read in one read-only transaction as of the
+database's clock (a test's own otherwise), over every live ingestion or the given ids. It feeds:
+
+- the second runtime notice (§8.12), `not running: no runtime has held it since <RFC 3339, whole seconds>`;
+- `fc_ingestion_unheld`, the gauge (§15.4), and one WARN line `ingestions unheld` with `count` (a
+  number), `ids` (sorted, at most 20) and `more`; nothing logged when none.
+
+### 15.3 The loops (`IngestionHousekeeping`)
+
+Started by `Server.start` in platform mode with `FC_INGESTION_ENABLED` on (Go's gate), one virtual
+thread each, stopped before the pool closes: the retention sweep two minutes after start and then
+hourly (an INFO line `ingestion retention sweep` with the counts when anything went, a WARN line when a
+sweep fails); the unheld count at once and then every minute (a failed count keeps the gauge and logs a
+WARN). Neither is leader-gated: the deletes are bounded and idempotent, so several instances are safe
+(Go's posture), and the count is a read every instance makes alike.
+
+### 15.4 Metrics (`IngestionMetrics`, on the shared registry)
+
+| Series | Type | |
+|---|---|---|
+| `fc_ingestion_secret_fetch_total{outcome}` | counter | runtime fetches of bound secrets: `success`, `refused`, `error` (§13.3) |
+| `fc_ingestion_unheld` | gauge | live polled ingestions no runtime has held for a lease and two minutes |
+
+These are every ingestion series Go exposes.
+
+### 15.5 End to end
+
+`IngestionEndToEndTest` runs one ingestion's life through the composed server over HTTP: created live,
+its secret bound, polled, the secret fetched, a job made, a report, a trace opened, told to the runtime,
+a line posted and read, paused and no longer listed.

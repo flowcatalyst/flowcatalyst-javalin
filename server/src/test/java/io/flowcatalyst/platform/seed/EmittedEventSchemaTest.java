@@ -82,6 +82,8 @@ class EmittedEventSchemaTest {
             Map.entry("platform:ingestion:ingestion:managed", Set.of("managedBy")),
             // a new apply, not a going back to an earlier one
             Map.entry("platform:ingestion:set:applied", Set.of("goingBackTo")),
+            // Go's schema has hardStop optional; this port's event always carries it.
+            Map.entry("platform:ingestion:trace:enabled", Set.of("hardStop")),
             // the platform-catalogue sync: no application, no code list
             Map.entry("platform:admin:roles:synced", Set.of("applicationCode", "syncedCodes")),
             // optional FIFO key; a platform-scoped job has no client
@@ -272,12 +274,15 @@ class EmittedEventSchemaTest {
         m.put(IngestionEvents.CONFIG_DELETED, IngestionEvents.IngestionConfigDeleted.class);
         m.put(IngestionEvents.SET_APPLIED, IngestionEvents.IngestionSetApplied.class);
         m.put(IngestionEvents.SET_RELEASED, IngestionEvents.IngestionSetReleased.class);
+        // Slice 6: the trace window switched on and off.
+        m.put(IngestionEvents.TRACE_ENABLED, IngestionEvents.TraceEnabled.class);
+        m.put(IngestionEvents.TRACE_DISABLED, IngestionEvents.TraceDisabled.class);
         return m;
     }
 
     @Test
     void everyCataloguedCodeIsSampled() {
-        assertThat(EMITTERS).hasSize(155);
+        assertThat(EMITTERS).hasSize(157);
         Set<String> catalogued = PlatformEventTypes.all().stream()
                 .map(PlatformEventTypes.Definition::code).collect(Collectors.toCollection(TreeSet::new));
         assertThat(new TreeSet<>(EMITTERS.keySet())).isEqualTo(catalogued);

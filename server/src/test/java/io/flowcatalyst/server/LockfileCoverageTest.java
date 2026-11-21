@@ -119,7 +119,7 @@ class LockfileCoverageTest {
                 .forEach(op -> contract.add(op.method() + " " + op.path()));
         // 25 operator routes, since slice 5a the runtime API's 5, and since slice 5b its jobs and
         // secret calls and the two test-connection routes.
-        assertThat(mounted).hasSize(34).isEqualTo(contract);
+        assertThat(mounted).hasSize(39).isEqualTo(contract);
     }
 
     @Test

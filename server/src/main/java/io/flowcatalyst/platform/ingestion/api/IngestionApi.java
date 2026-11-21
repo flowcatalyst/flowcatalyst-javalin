@@ -91,8 +91,9 @@ import java.util.function.Predicate;
 /// | POST | `/api/ingestions/{id}/failures/{failureId}/dismiss` | update | 200 |
 /// | GET | `/api/ingestion-source-kinds` | view | 200 |
 ///
-/// The config entry's and secrets' routes are [IngestionConfigApi]'s, and the
-/// "test connection" routes [IngestionTestApi]'s, mounted with these.
+/// The config entry's and secrets' routes are [IngestionConfigApi]'s, the
+/// "test connection" routes [IngestionTestApi]'s and the trace routes
+/// [IngestionTraceApi]'s, mounted with these.
 public final class IngestionApi {
 
     /// The notice of a running ingestion whose kind no live runtime carries.
@@ -118,7 +119,13 @@ public final class IngestionApi {
         }
     }
 
+    /// The routes with the trace settings' defaults (tests).
     public static void register(Routes routes, State s) {
+        register(routes, s, io.flowcatalyst.platform.ingestion.IngestionTrace.Settings.defaults());
+    }
+
+    /// The routes, the trace routes with `trace`'s pickup grace.
+    public static void register(Routes routes, State s, io.flowcatalyst.platform.ingestion.IngestionTrace.Settings trace) {
         Routes write = routes.in(Group.API_WRITE);
         routes.get("/api/ingestions", Auth.scoped(ctx -> list(ctx, s)));
         write.post("/api/ingestions", Auth.scoped(ctx -> create(ctx, s)));
@@ -137,6 +144,7 @@ public final class IngestionApi {
         routes.get("/api/ingestion-source-kinds", Auth.scoped(ctx -> sourceKinds(ctx, s)));
         IngestionConfigApi.register(routes, s);
         IngestionTestApi.register(routes, s);
+        IngestionTraceApi.register(routes, s, trace);
     }
 
     // ── Handlers ───────────────────────────────────────────────────────────
@@ -155,7 +163,7 @@ public final class IngestionApi {
                 optional(ctx.queryParam("kind")), reach.clients(), reach.applications(),
                 optional(ctx.queryParam("after")), limit));
         List<String> shown = page.items().stream().map(item -> item.ingestion().id()).toList();
-        Function<Ingestion, String> notice = runtimeNotices(s);
+        Function<Ingestion, String> notice = runtimeNotices(s, shown);
         Map<String, IngestionFailureRepository.Notices> notices = s.services().failures().noticesOf(shown);
         List<IngestionResponse> out = new ArrayList<>();
         for (var item : page.items()) {
@@ -367,7 +375,7 @@ public final class IngestionApi {
                 UseCaseException.internal("REPO", "client lookup failed", null));
         var notices = s.services().failures().noticesOf(List.of(i.id()));
         return IngestionResponse.of(i, app.code(), c.identifier(), shown(Auth.current(), s, app.code(), i),
-                runtimeNotices(s).apply(i), notices.getOrDefault(i.id(), IngestionFailureRepository.Notices.NONE));
+                runtimeNotices(s, List.of(i.id())).apply(i), notices.getOrDefault(i.id(), IngestionFailureRepository.Notices.NONE));
     }
 
     /// Where the settings stand, as the caller may see it: the settings of the
@@ -379,15 +387,21 @@ public final class IngestionApi {
         return IngestionConfigApi.canSeeEntries(ac) ? res : res.redacted(i.definition());
     }
 
-    /// The notice of a running ingestion that runs nowhere: no live runtime
-    /// carries its kind. (Go also says, for a polled one, that no runtime has
-    /// held it since a time: the unheld count, a later slice; until then that
-    /// half answers nothing.)
-    private static Function<Ingestion, String> runtimeNotices(State s) {
+    /// The notice of a running ingestion that runs nowhere (Go
+    /// `runtimeNotices`), for the ingestions of an answer (`ids`): that no live
+    /// runtime carries its kind (nothing has failed, nobody is there to run it
+    /// yet), or, when one does, that no runtime has held a running polled one
+    /// for longer than a lease and two minutes ([IngestionUnheld], by the
+    /// database's clock and the configured lease). `null` for everything else.
+    private static Function<Ingestion, String> runtimeNotices(State s, List<String> ids) {
         Predicate<String> carries = s.runtimeKinds().anyLiveRuntimeCarries();
+        Map<String, java.time.Instant> unheld = new io.flowcatalyst.platform.ingestion.IngestionUnheld(s.repo(), s.services().configs())
+                .unheld(ids, io.flowcatalyst.platform.ingestion.IngestionRuntimeRepository.AsOf.database(), s.runtimeKinds().lease());
         return i -> {
             if (!i.isLive()) return null;
             if (!carries.test(SourceKinds.runKind(i.definition().source()))) return NO_RUNTIME_NOTICE;
+            java.time.Instant since = unheld.get(i.id());
+            if (since != null) return io.flowcatalyst.platform.ingestion.IngestionUnheld.notice(since);
             return null;
         };
     }

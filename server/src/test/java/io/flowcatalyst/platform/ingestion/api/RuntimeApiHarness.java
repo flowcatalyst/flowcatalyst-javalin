@@ -14,6 +14,7 @@ import io.flowcatalyst.platform.ingestion.IngestionRuntimeRepository;
 import io.flowcatalyst.platform.ingestion.IngestionRuntimeRepository.AsOf;
 import io.flowcatalyst.platform.ingestion.IngestionRuntimeSettings;
 import io.flowcatalyst.platform.ingestion.IngestionTestKit;
+import io.flowcatalyst.platform.ingestion.IngestionTrace;
 import io.flowcatalyst.platform.ingestion.operations.IngestionServices;
 import io.flowcatalyst.platform.serviceaccount.ServiceAccount;
 import io.flowcatalyst.platform.shared.TestHttp;
@@ -65,10 +66,16 @@ final class RuntimeApiHarness implements AutoCloseable {
     final TestHttp http;
 
     RuntimeApiHarness(PayloadService payloads, IngestionRuntimeSettings settings, SecretReferences references) {
+        this(payloads, settings, references, java.time.Clock.systemUTC(), IngestionTrace.Settings.defaults());
+    }
+
+    /// With the operations' clock `clock` and the trace settings `trace`.
+    RuntimeApiHarness(PayloadService payloads, IngestionRuntimeSettings settings, SecretReferences references, java.time.Clock clock,
+                      IngestionTrace.Settings trace) {
         var keys = SigningKeys.generateEphemeral();
         var verifier = new JwtVerifier(new JwtVerifier.Config("http://localhost:8080", new JwtVerifier.RsaKeys(keys.publicKey())));
         var auth = new Authenticator(verifier, ClaimsResolver.none(), Authenticator.Config.of(true));
-        this.services = IngestionTestKit.services(references);
+        this.services = IngestionTestKit.services(references, clock);
         var state = new IngestionApi.State(services, IngestionTestKit.RUNTIME_KINDS, IngestionTestKit.APPS,
                 IngestionTestKit.CLIENTS, new AuditLogRepository(IngestionTestKit.DS), IngestionTestKit.UOW);
         var runtime = new IngestionRuntimeApi.State(
@@ -80,7 +87,7 @@ final class RuntimeApiHarness implements AutoCloseable {
             HttpError.install(routes);
             routes.before("/api/*", auth);
             routes.before(SchemaValidation.build(LOCK));
-            IngestionApi.register(routes, state);
+            IngestionApi.register(routes, state, trace);
             IngestionRuntimeApi.register(routes, runtime);
         });
     }
@@ -98,7 +105,7 @@ final class RuntimeApiHarness implements AutoCloseable {
     /// polls (which reach every client) see only their own.
     void forget() {
         for (String table : List.of("ing_runtimes", "ing_leases", "ing_route_states", "ing_kind_requirements", "ing_state",
-                "ing_exchange_metrics", "ing_failures", "ing_test_requests")) {
+                "ing_exchange_metrics", "ing_failures", "ing_test_requests", "ing_trace_windows", "ing_trace_log")) {
             sql("DELETE FROM " + table);
         }
         sql("UPDATE ing_ingestions SET active = false");

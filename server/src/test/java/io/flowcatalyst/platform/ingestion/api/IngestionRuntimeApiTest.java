@@ -280,7 +280,8 @@ class IngestionRuntimeApiTest {
                 new Route("GET", statePath("ing_1", "watermark", "rt-1"), null),
                 new Route("PUT", statePath("ing_1", "watermark", "rt-1"), value("x")),
                 new Route("POST", BASE + "/ingestions/ing_1/jobs?runtimeId=rt-1", obj("{\"records\":[{\"payload\":\"x\"}]}")),
-                new Route("GET", BASE + "/ingestions/ing_1/secrets/sftp-password?runtimeId=rt-1", null));
+                new Route("GET", BASE + "/ingestions/ing_1/secrets/sftp-password?runtimeId=rt-1", null),
+                new Route("POST", BASE + "/traces", obj("{\"runtimeId\":\"rt-1\",\"records\":[]}")));
     }
 
     /// Holding the runtime permission is not enough (owner ruling R1): the caller
@@ -394,6 +395,12 @@ class IngestionRuntimeApiTest {
         var poll = send("POST", BASE + "/poll", pollBody("rt-1", 2).put("url", "https://" + "x".repeat(2 << 20)), who);
         assertThat(poll.statusCode()).as("poll over the default").isEqualTo(413);
         assertThat(json(poll).get("message").asString()).isEqualTo("request body is too large limit=1000000 bytes");
+        // The traces call keeps the design's 1 MiB batch cap (Go MaxTraceBatchBytes), not the listener's default.
+        var traces = send("POST", BASE + "/traces", obj("{\"runtimeId\":\"rt-1\",\"records\":[],\"pad\":\"" + "x".repeat(1_040_000) + "\"}"), who);
+        assertThat(traces.statusCode()).as("traces at 1,040,000 bytes reaches the handler: %.200s", traces.body()).isEqualTo(403);
+        var tracesOver = send("POST", BASE + "/traces", obj("{\"runtimeId\":\"rt-1\",\"records\":[],\"pad\":\"" + "x".repeat(1 << 20) + "\"}"), who);
+        assertThat(tracesOver.statusCode()).isEqualTo(413);
+        assertThat(json(tracesOver).get("message").asString()).isEqualTo("request body is too large limit=" + (1 << 20) + " bytes");
     }
 
     /// `FC_INGESTION_REPORT_MAX_BYTES` moves the report's limit.

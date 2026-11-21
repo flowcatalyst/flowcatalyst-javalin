@@ -67,9 +67,21 @@ public final class IngestionRepository implements Persist<Ingestion> {
     private static final String CODE_CONSTRAINT = "uq_ing_ingestions_code";
 
     private final DSLContext dsl;
+    private final IngestionTraceRepository traces;
 
     public IngestionRepository(DataSource dataSource) {
         this.dsl = DSL.using(Objects.requireNonNull(dataSource, "dataSource"), SQLDialect.POSTGRES);
+        this.traces = new IngestionTraceRepository(dsl);
+    }
+
+    /// The ingestions' trace windows and records, over the same pool.
+    public IngestionTraceRepository traces() {
+        return traces;
+    }
+
+    /// The pool this repository reads through (the unheld count and the retention sweep read it too).
+    DSLContext dsl() {
+        return dsl;
     }
 
     // ── Reads ──────────────────────────────────────────────────────────────
@@ -272,7 +284,14 @@ public final class IngestionRepository implements Persist<Ingestion> {
     /// is left out (logged by the reader): one bad row must not stop every
     /// runtime.
     public List<ListItem> liveIngestions(DSLContext t, Visibility clients, Applications applications) {
+        return liveIngestions(t, clients, applications, null);
+    }
+
+    /// [#liveIngestions(DSLContext, Visibility, Applications)] of these ids only
+    /// (`null`: every one; Go's `ids` argument, which the unheld count passes).
+    public List<ListItem> liveIngestions(DSLContext t, Visibility clients, Applications applications, java.util.Collection<String> ids) {
         List<Condition> where = new ArrayList<>();
+        if (ids != null) where.add(I.ID.in(ids));
         where.add(I.ACTIVE.isTrue().and(I.VERSION.gt(0)));
         where.add(TNT_CLIENTS.STATUS.eq("ACTIVE"));
         where.add(VisibilitySql.toCondition(clients, I.CLIENT_ID));

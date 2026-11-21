@@ -12,7 +12,7 @@ import java.util.List;
 /// The wire shapes of the runtime API (`docs/spec/ingestion.md` §12.7), field
 /// for field and in the order of Go's `runtimeapi/dto.go` (the lockfile's
 /// `PollResponse`, `RuntimeIngestion`, `RuntimeTest`, `ReleaseResponse`, `StateValue`,
-/// `CreateJobsResponse`, `JobResult`, `SecretValue`).
+/// `CreateJobsResponse`, `JobResult`, `SecretValue`, `RuntimeTrace`, `IngestionTraceAck`).
 /// The requests are read field by field in [IngestionRuntimeApi], after the
 /// lockfile's request validation.
 public final class IngestionRuntimeDtos {
@@ -25,9 +25,10 @@ public final class IngestionRuntimeDtos {
     /// @param leaseFor   how long, from when the runtime sent the poll, it may run the polled ingestions
     ///                   listed without another answer (ISO 8601)
     /// @param tests      the pending test requests for kinds the runtime carries that this poll took
-    /// @param traces     the open trace windows of the listed ingestions: `null` (left out) until slice 6
+    /// @param traces     the open trace windows of the ingestions listed, for this runtime; `null` (left out)
+    ///                   when none is open, so an older runtime is none the wiser
     public record PollResponse(Instant asOf, String leaseFor, List<RuntimeIngestion> ingestions, List<RuntimeTest> tests,
-                               List<JsonNode> traces) {
+                               List<RuntimeTrace> traces) {
         public PollResponse {
             ingestions = List.copyOf(ingestions);
             tests = List.copyOf(tests);
@@ -105,5 +106,27 @@ public final class IngestionRuntimeDtos {
 
     /// A value a polled source keeps with the platform.
     public record StateValue(String value) {
+    }
+
+    /// The trace window of one ingestion a runtime should capture under (Go
+    /// `RuntimeTrace`, design section 2). A list of its own beside the
+    /// ingestions, so that switching tracing does not change an ingestion and
+    /// restart its route.
+    ///
+    /// @param windowSecs      how long the runtime captures, counted from when it first sees this window id
+    /// @param sampleEverySecs the runtime starts a capture of this ingestion at most this often
+    /// @param hardStop        the runtime never captures past this, and the platform refuses records dated
+    ///                        after it (plus a short grace)
+    public record RuntimeTrace(String ingestionId, String windowId, int windowSecs, int sampleEverySecs, Instant hardStop) {
+
+        static RuntimeTrace of(io.flowcatalyst.platform.ingestion.IngestionTrace.Window w) {
+            return new RuntimeTrace(w.ingestionId(), w.windowId(), w.windowSecs(), w.sampleEverySecs(), w.hardStop());
+        }
+    }
+
+    /// The answer to a trace batch (202): how many records were stored and how
+    /// many dropped (outside the ingestion's window, too old, over the rate cap
+    /// or malformed). Dropping is never an error.
+    public record IngestionTraceAck(int accepted, int dropped) {
     }
 }
