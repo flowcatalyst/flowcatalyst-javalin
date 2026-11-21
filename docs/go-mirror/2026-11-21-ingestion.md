@@ -1103,7 +1103,7 @@ The six survivors, each equivalent:
 
 ## Slice 5b: jobs, events, the secret hand-out, test connection
 
-The Java commit is `INGESTION_SLICE_5B_COMMIT_HASH`.
+The Java commit is `3a447350`.
 
 The second half of slice 5, on top of 5a: what a runtime makes (dispatch jobs, or events for an
 EVENT target, through the payload table), the hand-out of the secrets an ingestion binds, and test
