@@ -35,7 +35,7 @@ this repository: `docs/spec/platformconfig.md` (rewritten), `docs/spec/config-pe
 
 ## Changes
 
-The Java commit is `CONFIG_SECRETS_COMMIT_HASH`.
+The Java commit is `f4df0c30`.
 
 - `shared/encryption/Encryption.java`: `encryptBound`, `decryptBound` (the v2 envelope, Go
   `EncryptBound` / `DecryptBound`), `seal` and `openWith` take an AAD; `BoundDecryption.java`
