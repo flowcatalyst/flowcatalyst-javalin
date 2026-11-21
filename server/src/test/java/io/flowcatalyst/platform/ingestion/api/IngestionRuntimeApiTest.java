@@ -80,7 +80,7 @@ class IngestionRuntimeApiTest {
         IngestionTestKit.pool("orders", null);
         http = server(IngestionRuntimeSettings.defaults());
         var d = IngestionRuntimeSettings.defaults();
-        smallReports = server(new IngestionRuntimeSettings(d.lease(), d.unhealthyCooldown(), d.recentWindow(), 1L << 20));
+        smallReports = server(d.withReportMaxBytes(1L << 20));
     }
 
     private static TestHttp server(IngestionRuntimeSettings settings) {
@@ -92,8 +92,12 @@ class IngestionRuntimeApiTest {
                 IngestionTestKit.CLIENTS, new AuditLogRepository(IngestionTestKit.DS), IngestionTestKit.UOW);
         var runtime = new IngestionRuntimeApi.State(
                 new IngestionRuntimeRepository(IngestionTestKit.DS, IngestionTestKit.REPO, IngestionTestKit.CONFIGS),
-                IngestionTestKit.REPO, settings, IngestionTestKit.UOW,
-                () -> NOW.get() == null ? AsOf.database() : AsOf.at(NOW.get()));
+                services, settings, IngestionTestKit.UOW,
+                () -> NOW.get() == null ? AsOf.database() : AsOf.at(NOW.get()),
+                new io.flowcatalyst.platform.dispatchjob.DispatchJobLifecycle(IngestionTestKit.DS,
+                        io.flowcatalyst.platform.shared.payloadstore.PayloadService.none()),
+                new io.flowcatalyst.platform.event.EventRepository(IngestionTestKit.DS), IngestionTestKit.CONNECTIONS,
+                new AuditLogRepository(IngestionTestKit.DS));
         return TestHttp.routes(routes -> {
             HttpError.install(routes);
             routes.before("/api/*", auth);
@@ -274,7 +278,9 @@ class IngestionRuntimeApiTest {
                 new Route("POST", BASE + "/leases/release", obj("{\"runtimeId\":\"rt-1\",\"ingestionIds\":[],\"goodbye\":false}")),
                 new Route("POST", BASE + "/report", obj("{\"runtimeId\":\"rt-1\"}")),
                 new Route("GET", statePath("ing_1", "watermark", "rt-1"), null),
-                new Route("PUT", statePath("ing_1", "watermark", "rt-1"), value("x")));
+                new Route("PUT", statePath("ing_1", "watermark", "rt-1"), value("x")),
+                new Route("POST", BASE + "/ingestions/ing_1/jobs?runtimeId=rt-1", obj("{\"records\":[{\"payload\":\"x\"}]}")),
+                new Route("GET", BASE + "/ingestions/ing_1/secrets/sftp-password?runtimeId=rt-1", null));
     }
 
     /// Holding the runtime permission is not enough (owner ruling R1): the caller

@@ -23,6 +23,14 @@ import io.flowcatalyst.platform.ingestion.Source;
 import io.flowcatalyst.platform.ingestion.api.IngestionRuntimeDtos.PollResponse;
 import io.flowcatalyst.platform.ingestion.api.IngestionRuntimeDtos.ReleaseResponse;
 import io.flowcatalyst.platform.ingestion.api.IngestionRuntimeDtos.RuntimeIngestion;
+import io.flowcatalyst.platform.ingestion.api.IngestionRuntimeDtos.RuntimeTest;
+import io.flowcatalyst.platform.ingestion.IngestionTestRequest;
+import io.flowcatalyst.platform.ingestion.IngestionTestRequest.TestAnswer;
+import io.flowcatalyst.platform.ingestion.operations.IngestionServices;
+import io.flowcatalyst.platform.audit.AuditLogRepository;
+import io.flowcatalyst.platform.connection.ConnectionRepository;
+import io.flowcatalyst.platform.dispatchjob.DispatchJobLifecycle;
+import io.flowcatalyst.platform.event.EventRepository;
 import io.flowcatalyst.platform.ingestion.operations.Access;
 import io.flowcatalyst.platform.shared.auth.Auth;
 import io.flowcatalyst.platform.shared.auth.AuthContext;
@@ -61,6 +69,8 @@ import java.util.function.Supplier;
 /// | POST | `/api/ingestion-runtime/v1/report` | 204 (bodies up to `FC_INGESTION_REPORT_MAX_BYTES`) |
 /// | GET | `/api/ingestion-runtime/v1/state/{ingestionId}/{key}` | 200; 404 `STATE_NOT_FOUND`; 409 `LEASE_NOT_HELD` |
 /// | PUT | `/api/ingestion-runtime/v1/state/{ingestionId}/{key}` | 204; 409 `LEASE_NOT_HELD` |
+/// | POST | `/api/ingestion-runtime/v1/ingestions/{id}/jobs` | 200 (bodies up to `FC_INGESTION_JOBS_MAX_BYTES`); 404; 409 `INGESTION_NOT_LIVE`, `RUNTIME_KIND_NOT_CARRIED`, `LEASE_NOT_HELD`, `CLIENT_NOT_ACTIVE`, `INGESTION_CONFIG_NOT_READY`, `INGESTION_TARGET_INVALID` ([RuntimeJobs]) |
+/// | GET | `/api/ingestion-runtime/v1/ingestions/{id}/secrets/{name}` | 200; 404 `SECRET_NOT_FOUND`; 409 as the jobs call, or a reference's code; 503 `SECRET_REFERENCE_UNAVAILABLE` ([RuntimeSecrets]) |
 ///
 /// Every route is for a runtime's service account alone: it holds
 /// `platform:ingestion:runtime:operate` (the seeded `platform:ingestion-runtime`
@@ -70,8 +80,9 @@ import java.util.function.Supplier;
 /// word: two runtimes are kept apart by the leases and the instance guard,
 /// not by their credentials (`docs/spec/ingestion.md` §12.6).
 ///
-/// Slice 5b adds the jobs, events, secrets and test-connection calls; slice 6
-/// the traces.
+/// The poll also hands out the "test connection" requests a runtime takes, and
+/// the report records their answers ([IngestionTestRequest]). Slice 6 adds the
+/// traces.
 public final class IngestionRuntimeApi {
 
     private static final Logger LOG = LoggerFactory.getLogger(IngestionRuntimeApi.class);
@@ -81,33 +92,53 @@ public final class IngestionRuntimeApi {
 
     /// The handlers' dependencies.
     ///
-    /// @param asOf the time each call decides as of: the database's clock in production
-    ///             ([AsOf.Database]), a test's own otherwise
-    public record State(IngestionRuntimeRepository runtime, IngestionRepository repo, IngestionRuntimeSettings settings,
-                        UnitOfWork uow, Supplier<AsOf> asOf) {
+    /// @param services    the ingestions, the resolver of a target, the config entries and the platform
+    ///                    config through which a bound secret is read
+    /// @param asOf        the time each call decides as of: the database's clock in production
+    ///                    ([AsOf.Database]), a test's own otherwise
+    /// @param jobs        where a record's dispatch job is created (its payload follows the writers' switch)
+    /// @param events      where a record of an EVENT target is stored: the repository `POST /api/events/batch`
+    ///                    inserts through, so the stream fans the event out to its subscriptions
+    /// @param connections finds the service account of the target's connection, which signs the jobs
+    /// @param audit       records each refused secret fetch (`SECRET_FETCH_REFUSED`)
+    public record State(IngestionRuntimeRepository runtime, IngestionServices services, IngestionRuntimeSettings settings,
+                        UnitOfWork uow, Supplier<AsOf> asOf, DispatchJobLifecycle jobs, EventRepository events,
+                        ConnectionRepository connections, AuditLogRepository audit) {
         public State {
             Objects.requireNonNull(runtime, "runtime");
-            Objects.requireNonNull(repo, "repo");
+            Objects.requireNonNull(services, "services");
             Objects.requireNonNull(settings, "settings");
             Objects.requireNonNull(uow, "uow");
             Objects.requireNonNull(asOf, "asOf");
+            Objects.requireNonNull(jobs, "jobs");
+            Objects.requireNonNull(events, "events");
+            Objects.requireNonNull(connections, "connections");
+            Objects.requireNonNull(audit, "audit");
         }
 
         /// Timed by the database's clock.
-        public static State of(IngestionRuntimeRepository runtime, IngestionRepository repo, IngestionRuntimeSettings settings,
-                               UnitOfWork uow) {
-            return new State(runtime, repo, settings, uow, AsOf::database);
+        public static State of(IngestionRuntimeRepository runtime, IngestionServices services, IngestionRuntimeSettings settings,
+                               UnitOfWork uow, DispatchJobLifecycle jobs, EventRepository events,
+                               ConnectionRepository connections, AuditLogRepository audit) {
+            return new State(runtime, services, settings, uow, AsOf::database, jobs, events, connections, audit);
+        }
+
+        IngestionRepository repo() {
+            return services.repo();
         }
     }
 
     public static void register(Routes routes, State s) {
         Routes write = routes.in(Group.API_WRITE);
         Routes reports = write.withBodyLimit(s.settings().reportMaxBytes());
+        Routes jobs = write.withBodyLimit(s.settings().jobsMaxBytes());
         write.post("/api/ingestion-runtime/v1/poll", Auth.scoped(ctx -> poll(ctx, s)));
         write.post("/api/ingestion-runtime/v1/leases/release", Auth.scoped(ctx -> release(ctx, s)));
         reports.post("/api/ingestion-runtime/v1/report", Auth.scoped(ctx -> report(ctx, s)));
         routes.get("/api/ingestion-runtime/v1/state/{ingestionId}/{key}", Auth.scoped(ctx -> getState(ctx, s)));
         write.put("/api/ingestion-runtime/v1/state/{ingestionId}/{key}", Auth.scoped(ctx -> putState(ctx, s)));
+        jobs.post("/api/ingestion-runtime/v1/ingestions/{id}/jobs", Auth.scoped(ctx -> createJobs(ctx, s)));
+        routes.get("/api/ingestion-runtime/v1/ingestions/{id}/secrets/{name}", Auth.scoped(ctx -> RuntimeSecrets.getSecret(ctx, s)));
     }
 
     // ── who may call ───────────────────────────────────────────────────────
@@ -171,9 +202,10 @@ public final class IngestionRuntimeApi {
             }
             listed.add(RuntimeIngestion.of(item));
         }
-        // INGESTION-5B: `tests` carries the test requests the poll claimed (Go `fromTest`);
-        // slice 6 adds `traces`, the open trace windows of the listed ingestions.
-        ctx.json(new PollResponse(res.asOf(), IngestionRuntime.leaseFor(s.settings().lease()), listed, List.of(), null));
+        List<RuntimeTest> tests = new ArrayList<>(res.tests().size());
+        for (var t : res.tests()) tests.add(new RuntimeTest(t.id(), t.expiresAt(), RuntimeIngestion.of(t)));
+        // Slice 6 adds `traces`, the open trace windows of the listed ingestions.
+        ctx.json(new PollResponse(res.asOf(), IngestionRuntime.leaseFor(s.settings().lease()), listed, tests, null));
     }
 
     /// The reported kinds as `encoding/json` reads `[]RuntimeKind`: keys
@@ -243,31 +275,88 @@ public final class IngestionRuntimeApi {
                     f.get("message").asString(), f.hasNonNull("afterRecords") ? integer(f, "afterRecords") : null,
                     text(f, "excerpt")));
         }
+        List<TestAnswer> tests = new ArrayList<>();
         for (JsonNode t : items(b.get("tests"))) {
+            List<String> steps = new ArrayList<>();
             for (JsonNode step : items(t.get("steps"))) {
                 if (step.asString().codePointCount(0, step.asString().length()) > IngestionRuntime.MAX_STEP_LENGTH) {
                     throw UseCaseException.validation("REPORT_STEP_TOO_LONG", "a step of test " + t.get("id").asString()
                             + " is longer than " + IngestionRuntime.MAX_STEP_LENGTH + " characters");
                 }
+                steps.add(step.asString());
             }
-            // INGESTION-5B: the answer is recorded with the report (Go `TestAnswer`, `answerTest`);
-            // until slice 5b no test request exists, and an answer to none is dropped, as Go drops it.
+            // The schema's enum says so too; this holds whatever the body check lets through.
+            IngestionTestRequest.Outcome outcome = IngestionTestRequest.Outcome.fromWire(text(t, "outcome")).orElseThrow(() ->
+                    UseCaseException.validation("REPORT_TEST_OUTCOME_INVALID", "a test's outcome is RESULTS, NO_RESULTS, REFUSED, "
+                            + "FAILED or NOT_SUPPORTED: " + t.get("id").asString()));
+            tests.add(new TestAnswer(t.get("id").asString(), new IngestionTestRequest.TestResult(outcome, steps,
+                    t.hasNonNull("records") ? integer(t, "records") : null, text(t, "excerpt"))));
         }
-        var rep = new IngestionRuntimeRepository.Report(b.get("runtimeId").asString(), routes, metrics, failures,
+        var rep = new IngestionRuntimeRepository.Report(b.get("runtimeId").asString(), routes, metrics, failures, tests,
                 runtimeReach(ac), s.asOf().get());
         s.uow().inTransaction(t -> s.runtime().record(t.dbTx(), rep));
         ctx.status(204);
+    }
+
+    // ── jobs ───────────────────────────────────────────────────────────────
+
+    /// Makes a dispatch job (or, for an EVENT target, an event) of each record,
+    /// from the ingestion's own target ([RuntimeJobs]). The lease (a polled
+    /// source) and the client's status are checked in the transaction that
+    /// makes the jobs, with the lease row held until it commits; the records'
+    /// keys are claimed there too.
+    private static void createJobs(Exchange ctx, State s) {
+        RuntimeJobs.Batch b = RuntimeJobs.prepare(ctx, s);
+        if (b == null) return; // an EVENT target's, answered
+        AsOf asOf = s.asOf().get();
+        Result<Integer, Refusal> made;
+        try {
+            made = s.uow().inTransaction(t -> s.runtime().withJobKeys(t.dbTx(), b.ingestion(), b.runtimeId(), b.keys(), asOf,
+                    (tx, existing) -> RuntimeJobs.create(s, b, tx, existing)));
+        } catch (UseCaseException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            throw UseCaseException.internal("REPO", "create jobs failed", e);
+        }
+        ctx.json(RuntimeJobs.answer(b, refused(made))); // LEASE_NOT_HELD, CLIENT_NOT_ACTIVE
     }
 
     // ── state ──────────────────────────────────────────────────────────────
 
     /// The ingestion a state call names, for a runtime: 404 `INGESTION_NOT_FOUND`
     /// when there is none.
-    private static Ingestion requireIngestion(State s, String id) {
+    static Ingestion requireIngestion(State s, String id) {
         AuthContext ac = Auth.current();
         requireRuntime(ac);
         Ingestion i = s.repo().findById(id).orElseThrow(() -> Access.notFound(id));
         IngestionReach.checkReach(runtimeReach(ac), i);
+        return i;
+    }
+
+    /// What the jobs and secret calls need beyond the runtime permission (Go
+    /// `requireRuntimeIngestion`): the ingestion is the caller's to reach
+    /// (`INGESTION_NOT_FOUND`), is live (409 `INGESTION_NOT_LIVE`), and the
+    /// runtime carries its kind (409 `RUNTIME_KIND_NOT_CARRIED`). `withLease`
+    /// also checks, for a polled source, that the runtime holds the lease (409
+    /// `LEASE_NOT_HELD`) and that the client is active (409 `CLIENT_NOT_ACTIVE`):
+    /// the secret call and the events of an EVENT target; the jobs call checks
+    /// both again inside the transaction that makes the jobs. `found` is given
+    /// the ingestion as soon as it is read, so a refusal after that still knows
+    /// whose it was (the secret call audits it on the ingestion).
+    static Ingestion requireRuntimeIngestion(State s, String id, String runtimeId, boolean withLease,
+                                             java.util.function.Consumer<Ingestion> found) {
+        requireRuntime(Auth.current());
+        Ingestion i = s.repo().findById(id).orElseThrow(() -> Access.notFound(id));
+        found.accept(i);
+        IngestionReach.checkReach(runtimeReach(Auth.current()), i);
+        if (!i.isLive()) throw UseCaseException.conflict("INGESTION_NOT_LIVE", "ingestion " + id + " is paused or has no live version");
+        var refused = withLease ? s.runtime().checkRuntime(i, runtimeId, s.asOf().get()) : s.runtime().checkRuntimeKind(i, runtimeId);
+        if (refused.isPresent()) throw refused.get().toException();
+        if (withLease) {
+            var c = s.services().resolver().client(i.clientId());
+            var inactive = IngestionRuntimeRepository.clientActive(c.status().name(), c.id());
+            if (inactive.isPresent()) throw inactive.get().toException();
+        }
         return i;
     }
 
@@ -301,7 +390,7 @@ public final class IngestionRuntimeApi {
         return r.orElseThrow(Refusal::toException);
     }
 
-    private static List<JsonNode> items(JsonNode v) {
+    static List<JsonNode> items(JsonNode v) {
         List<JsonNode> out = new ArrayList<>();
         if (v != null && v.isArray()) v.forEach(out::add);
         return out;
@@ -314,14 +403,14 @@ public final class IngestionRuntimeApi {
         return out;
     }
 
-    private static String text(JsonNode b, String field) {
+    static String text(JsonNode b, String field) {
         JsonNode v = b.get(field);
         return v == null || v.isNull() ? null : v.asString();
     }
 
     /// An integer field (`encoding/json` reading an `int`/`int64`): one that
     /// does not fit a 64-bit integer is refused.
-    private static long integer(JsonNode b, String field) {
+    static long integer(JsonNode b, String field) {
         JsonNode v = b.get(field);
         if (v == null || v.isNull()) return 0;
         if (!v.isIntegralNumber() || !v.canConvertToLong()) {

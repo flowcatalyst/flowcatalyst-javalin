@@ -451,9 +451,46 @@ public final class PlatformConfigRules {
         return new Revealed(c, plaintext);
     }
 
+    /// The plaintext of a `SECRET` for the ingestion runtime, which fetches the
+    /// secrets its ingestion's live definition binds (Go
+    /// `FetchBoundSecretForIngestionRuntime`, owner ruling 2026-10-25). It is
+    /// **not** a reveal: no reveal permission is asked and no `aud_logs` row is
+    /// written. A runtime re-reads each bound secret about once a minute per
+    /// route; that read is security telemetry instead (a log line, a counter and
+    /// a last-fetched record, written by the caller).
+    ///
+    /// One caller, by convention: the runtime API's secret call, which has
+    /// already decided the caller's right to this value (the runtime's identity,
+    /// the lease, the live definition naming the secret, the client being
+    /// active). Nothing else may call it; a person or an application reads a
+    /// secret's value only through [#reveal], which is audited. The lookup is at
+    /// `clientId`'s scope only (no global fallback). A reference is resolved for
+    /// the row's own application and client ([#handedOut]).
+    ///
+    /// @return empty when nothing is set at that coordinate
+    /// @throws UseCaseException validation `NOT_A_SECRET` for a `PLAIN` value; internal `REVEAL` when it cannot be
+    ///                          decrypted (no key: this port's rule is that without an app key no secret is handed
+    ///                          out); [SecretReferenceError#toUseCase] when a reference does not resolve
+    public Optional<Revealed> fetchBoundSecretForIngestionRuntime(String app, String section, String property, String clientId) {
+        var coordinate = ConfigCoordinate.of(app, section, property, clientId);
+        Optional<PlatformConfig> found = configs.findByCoordinate(coordinate);
+        if (found.isEmpty()) return Optional.empty();
+        PlatformConfig c = found.get();
+        if (!c.isSecret()) throw UseCaseException.validation("NOT_A_SECRET", "this property is not a SECRET");
+        String plaintext = switch (configs.reveal(c)) {
+            case PlatformConfigRepository.SecretRead.Plaintext(var value, _) -> handedOut(c, value);
+            case PlatformConfigRepository.SecretRead.NoKey() ->
+                    throw UseCaseException.internal("REVEAL", "secret could not be decrypted: no encryption key is configured", null);
+            case PlatformConfigRepository.SecretRead.Unreadable(var reason) ->
+                    throw UseCaseException.internal("REVEAL", "secret could not be decrypted (" + reason + ")", null);
+        };
+        return Optional.of(new Revealed(c, plaintext));
+    }
+
     /// The value a caller is handed for the `SECRET` `c` whose stored
     /// plaintext is `plaintext`. **The one place a decrypted secret leaves
-    /// this package**: the plaintext itself, or, for an external secret
+    /// this package** (through [#reveal], audited, and
+    /// [#fetchBoundSecretForIngestionRuntime], the runtime's telemetry-only fetch): the plaintext itself, or, for an external secret
     /// reference (`aws-sm://`, `aws-ps://`), the secret it points at, resolved
     /// for `c`'s own application and client (resolution after decryption: a
     /// config secret is sealed at rest whatever its value).

@@ -28,7 +28,8 @@ The pause still holds for everything in the sections below this one.
   explicit exception to the pause (Go `feat/payload-table`, `76a528ec` to `88b1914e`; Go 122 =
   Java V37; Go 123 came with the payload edit, below):
   `2026-11-21-payload-table.md`. Not mirrored with it: the payload edit (K1, K5, since mirrored,
-  below), a function's `dispatch.create` (C, since mirrored, below), the ingestion runtime. Its open risk for the owner (request bodies of up
+  below), a function's `dispatch.create` (C, since mirrored, below), the ingestion runtime (its jobs and
+  events go through the payload table since ingestion slice 5b, below). Its open risk for the owner (request bodies of up
   to 16 MiB buffered before authentication on five ingest routes) is in that ledger. Nothing
   else on this page was resumed by it.
 - **The stale-claim takeover in dispatch delivery**, mirrored 2026-11-21 as a second explicit
@@ -69,7 +70,8 @@ The pause still holds for everything in the sections below this one.
   permissions (Java names the write `:manage`, Go `:update`). Not mirrored with it: external
   secret references (`aws-sm://`, `aws-ps://`, the next slice), the application delete cascading
   its config and Go 091's orphan removal (kept out: `application.md` says nothing else is
-  cascaded), the reserved `ingest` section (since mirrored with ingestion slice 4) and the ingestion runtime's fetch, the reveal's
+  cascaded), the reserved `ingest` section (since mirrored with ingestion slice 4) and the ingestion runtime's fetch (since
+  mirrored with ingestion slice 5b), the reveal's
   same-origin rule (security-scan L13, item M), the SPA and the SDKs. Nothing else on this page
   was resumed by it.
 - **External secret references (`aws-sm://`, `aws-ps://`)**, mirrored 2026-11-21 as a sixth
@@ -80,7 +82,7 @@ The pause still holds for everything in the sections below this one.
   scoped entries, the cache, the codes, the write checks on function secrets and platform-config
   `SECRET`s, the two read points that exist here (the desired document, the config reveal), the
   409/503 mapping, the display and the metrics; dependency `software.amazon.awssdk:ssm`. No
-  migration. Not mirrored with it: the ingestion runtime's fetch (the runtime is not ported), the
+  migration. Not mirrored with it: the ingestion runtime's fetch (since mirrored with ingestion slice 5b), the
   refusal of a stored ciphertext as secret input (`SECRET_VALUE_INVALID`, the other half of
   `56c43d68`, security-scan M18, item M), Go's console administrator reveal that answers the
   reference, fcdev's help text and `ingest config set --secrets-file`, the SPA and the SDKs.
@@ -135,6 +137,14 @@ The pause still holds for everything in the sections below this one.
   answers by a fourth vector file. Left for slice 5b: jobs, events, the secret fetch and test
   connection (the code marks each place `INGESTION-5B`); traces stay slice 6, the unheld count slice
   7. Nothing else on this page was resumed by it.
+- **Ingestion, slice 5b: jobs, events, the secret hand-out and test connection** (Go `jobs.go`,
+  `testrequest.go`, `secretfetch.go`'s write and metrics, `runtimeapi/jobs.go`, `events.go`,
+  `secrets.go`, the test rendering and recording of `runtimeapi/api.go` and `report.go`, `api/tests.go`,
+  `platformconfig` `FetchBoundSecretForIngestionRuntime`, `FC_INGESTION_JOBS_MAX_BYTES`, the payload
+  hand-off's §9.7), `2026-11-21-ingestion.md` §"Slice 5b". Four routes copied from Go's lock
+  (`LockfileTest` 217 paths, 290 operations); no migration; no new event type, role or permission; held
+  to Go's own answers by a fifth vector file. Left: traces (slice 6); the prune of what 5b writes, the
+  unheld count and its gauge (slice 7). Nothing else on this page was resumed by it.
 - Earlier, also outside the batches below: dispatch-job `connectionId` and idempotency keys (Go
   `c33249ee`, migrations 082 and 099 = Java V34, V35), `2026-11-06-dispatch-job-connection-idempotency.md`;
   Go's 2026-11-10 fixes (`FLOWCATALYST_APP_KEY_PREVIOUS` a list; the three statements of Go 114

@@ -182,4 +182,27 @@ public final class IngestionDtos {
     private static List<String> orNull(List<String> l) {
         return l == null || l.isEmpty() ? null : List.copyOf(l);
     }
+
+    /// A queued test and, once a runtime has answered, its result (Go
+    /// `IngestionTestResponse`). A runtime tries the source once from its own
+    /// network with its own secrets and dispatches nothing; no secret is in it.
+    ///
+    /// @param kind      the source kind a runtime must carry to take the test
+    /// @param status    `PENDING`, `RUNNING`, `DONE` or `EXPIRED`, as it reads now
+    /// @param runtimeId the runtime that took it
+    /// @param steps     what the runtime did; left out when there are none (Go `omitempty`)
+    /// @param notice    set while no live runtime carries the kind: the test waits, nothing has failed
+    public record IngestionTestResponse(String id, String ingestionId, String kind, String status, String runtimeId,
+                                        java.time.Instant createdAt, java.time.Instant expiresAt, java.time.Instant completedAt,
+                                        String outcome, List<String> steps, Long records, String excerpt, String notice) {
+
+        static IngestionTestResponse of(io.flowcatalyst.platform.ingestion.IngestionTestRequest t,
+                                        io.flowcatalyst.platform.ingestion.IngestionTestRequest.Status status, String notice) {
+            var r = t.result();
+            return new IngestionTestResponse(t.id(), t.ingestionId(), t.kind(), status.name(), t.claimedBy(), t.createdAt(),
+                    t.expiresAt(), t.completedAt(), r == null ? null : r.outcome().name(),
+                    r == null || r.steps().isEmpty() ? null : r.steps(), r == null ? null : r.records(),
+                    r == null ? null : r.excerpt(), notice);
+        }
+    }
 }

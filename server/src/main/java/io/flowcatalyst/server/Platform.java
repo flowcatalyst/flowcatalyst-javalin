@@ -462,12 +462,15 @@ public final class Platform {
                     connectionRepo, new ServiceAccountRepository(pool, Encryption.fromKeys(env.appKey(), env.appKeyPrevious())),
                     eventTypeRepo, platformConfigRules, ingestionRuntime);
             IngestionApi.register(routes, ingestions);
-            // The runtime API (ingestion.md §12.7): poll, release, report, state.
+            // The runtime API (ingestion.md §12.7): poll, release, report, state, and (§13.1 to §13.3)
+            // the jobs and events a runtime makes and the secrets it fetches. Its jobs and events go
+            // through the payload table as the ingest routes' do (FC_PAYLOAD_TABLE_WRITES).
             io.flowcatalyst.platform.ingestion.api.IngestionRuntimeApi.register(routes,
                     io.flowcatalyst.platform.ingestion.api.IngestionRuntimeApi.State.of(
                             new io.flowcatalyst.platform.ingestion.IngestionRuntimeRepository(pool, ingestions.services().repo(),
                                     ingestions.services().configs()),
-                            ingestions.services().repo(), ingestionRuntime, uow));
+                            ingestions.services(), ingestionRuntime, uow, new DispatchJobLifecycle(pool, payloads),
+                            new EventRepository(pool, payloads), connectionRepo, new AuditLogRepository(pool)));
             // A set keeps what each apply was given in the artifact store (FC_FN_ARTIFACT_STORE,
             // beside the function artifacts; spec ingestion.md §10.4). Without one, an apply that
             // would record itself and every read of an archive answer 500

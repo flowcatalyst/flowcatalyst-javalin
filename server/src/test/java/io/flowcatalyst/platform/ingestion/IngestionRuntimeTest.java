@@ -94,22 +94,26 @@ class IngestionRuntimeTest {
         assertThat(d.unhealthyCooldown()).isEqualTo(Duration.ofMinutes(10));
         assertThat(d.recentWindow()).isEqualTo(Duration.ofMinutes(10));
         assertThat(d.reportMaxBytes()).isEqualTo(4L << 20);
+        assertThat(d.jobsMaxBytes()).isEqualTo(10L << 20);
 
         Map<String, String> env = new HashMap<>();
         env.put("FC_INGESTION_UNHEALTHY_COOLDOWN", "2m30s");
         env.put("FC_INGESTION_RECENT_WINDOW", "1h");
         env.put("FC_INGESTION_REPORT_MAX_BYTES", "99999999");
+        env.put("FC_INGESTION_JOBS_MAX_BYTES", "1048576");
         var set = IngestionRuntimeSettings.fromEnv(new EnvReader(env));
         assertThat(set.unhealthyCooldown()).isEqualTo(Duration.ofSeconds(150));
         assertThat(set.recentWindow()).isEqualTo(Duration.ofHours(1));
         assertThat(set.reportMaxBytes()).isEqualTo(99_999_999L);
+        assertThat(set.jobsMaxBytes()).isEqualTo(1_048_576L);
 
         for (String bad : new String[]{"10", "-1m", "0s", "ten minutes"}) {
             var s = IngestionRuntimeSettings.fromEnv(new EnvReader(Map.of("FC_INGESTION_UNHEALTHY_COOLDOWN", bad,
-                    "FC_INGESTION_RECENT_WINDOW", bad, "FC_INGESTION_REPORT_MAX_BYTES", "-3")));
+                    "FC_INGESTION_RECENT_WINDOW", bad, "FC_INGESTION_REPORT_MAX_BYTES", "-3", "FC_INGESTION_JOBS_MAX_BYTES", "0")));
             assertThat(s.unhealthyCooldown()).as(bad).isEqualTo(Duration.ofMinutes(10));
             assertThat(s.recentWindow()).as(bad).isEqualTo(Duration.ofMinutes(10));
             assertThat(s.reportMaxBytes()).isEqualTo(4L << 20);
+            assertThat(s.jobsMaxBytes()).isEqualTo(10L << 20);
         }
     }
 }

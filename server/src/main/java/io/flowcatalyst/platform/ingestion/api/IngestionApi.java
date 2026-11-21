@@ -91,7 +91,8 @@ import java.util.function.Predicate;
 /// | POST | `/api/ingestions/{id}/failures/{failureId}/dismiss` | update | 200 |
 /// | GET | `/api/ingestion-source-kinds` | view | 200 |
 ///
-/// The config entry's and secrets' routes are [IngestionConfigApi]'s, mounted with these.
+/// The config entry's and secrets' routes are [IngestionConfigApi]'s, and the
+/// "test connection" routes [IngestionTestApi]'s, mounted with these.
 public final class IngestionApi {
 
     /// The notice of a running ingestion whose kind no live runtime carries.
@@ -135,6 +136,7 @@ public final class IngestionApi {
         write.post("/api/ingestions/{id}/failures/{failureId}/dismiss", Auth.scoped(ctx -> dismissFailure(ctx, s)));
         routes.get("/api/ingestion-source-kinds", Auth.scoped(ctx -> sourceKinds(ctx, s)));
         IngestionConfigApi.register(routes, s);
+        IngestionTestApi.register(routes, s);
     }
 
     // ── Handlers ───────────────────────────────────────────────────────────

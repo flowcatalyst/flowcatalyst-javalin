@@ -36,10 +36,12 @@ import java.util.Set;
 
 import static io.flowcatalyst.db.generated.Tables.ING_EXCHANGE_METRICS;
 import static io.flowcatalyst.db.generated.Tables.ING_FAILURES;
+import static io.flowcatalyst.db.generated.Tables.ING_JOB_KEYS;
 import static io.flowcatalyst.db.generated.Tables.ING_LEASES;
 import static io.flowcatalyst.db.generated.Tables.ING_ROUTE_STATES;
 import static io.flowcatalyst.db.generated.Tables.ING_RUNTIMES;
 import static io.flowcatalyst.db.generated.Tables.ING_STATE;
+import static io.flowcatalyst.db.generated.Tables.TNT_CLIENTS;
 
 /// The runtime side of ingestion (`docs/spec/ingestion.md` §12; Go
 /// `runtime.go`, `lease.go`, `release.go`, `report.go`, `activity.go` and the
@@ -99,7 +101,7 @@ public final class IngestionRuntimeRepository {
 
     /// The time `asOf` names, read through `t` (in its transaction, so every
     /// statement of it agrees), to the microsecond Postgres keeps.
-    private static Instant clock(DSLContext t, AsOf asOf) {
+    static Instant clock(DSLContext t, AsOf asOf) {
         Instant now = switch (asOf) {
             case AsOf.At at -> at.instant();
             case AsOf.Database _ -> t.select(DSL.currentOffsetDateTime()).fetchOne(0, OffsetDateTime.class).toInstant();
@@ -139,6 +141,34 @@ public final class IngestionRuntimeRepository {
             @Override
             public String message() {
                 return "runtime " + runtimeId + " does not hold the lease of ingestion " + ingestionId;
+            }
+        }
+
+        /// The runtime has not reported that it carries the ingestion's kind: it
+        /// never polled, or polled without it (Go `CheckRuntimeKind`).
+        record RuntimeKindNotCarried(String runtimeId, String kind) implements Refusal {
+            @Override
+            public String code() {
+                return "RUNTIME_KIND_NOT_CARRIED";
+            }
+
+            @Override
+            public String message() {
+                return "runtime " + runtimeId + " has not reported that it carries kind " + kind + "; it must poll first";
+            }
+        }
+
+        /// The ingestion's client is suspended or deactivated: its ingestions take
+        /// no jobs and are listed to no runtime (Go `ClientActive`).
+        record ClientNotActive(String clientId, String status) implements Refusal {
+            @Override
+            public String code() {
+                return "CLIENT_NOT_ACTIVE";
+            }
+
+            @Override
+            public String message() {
+                return "client " + clientId + " is " + status + ": its ingestions take no jobs";
             }
         }
 
@@ -225,12 +255,15 @@ public final class IngestionRuntimeRepository {
     }
 
     /// What a runtime should run: every shared live ingestion of a kind it
-    /// carries, and the polled ones whose lease it now holds, in id order.
+    /// carries, and the polled ones whose lease it now holds, in id order; and
+    /// the test requests it took.
     ///
-    /// @param asOf the time the poll was answered as of
-    public record PollResult(List<IngestionRepository.ListItem> ingestions, Instant asOf) {
+    /// @param asOf  the time the poll was answered as of
+    /// @param tests the pending test requests of the kinds it carries that this poll took, oldest first
+    public record PollResult(List<IngestionRepository.ListItem> ingestions, Instant asOf, List<IngestionTestRequest> tests) {
         public PollResult {
             ingestions = List.copyOf(ingestions);
+            tests = List.copyOf(tests);
         }
     }
 
@@ -332,10 +365,10 @@ public final class IngestionRuntimeRepository {
                 .where(ING_LEASES.RUNTIME_ID.eq(req.runtimeId()).and(ING_LEASES.RELEASED.isFalse())
                         .and(ING_LEASES.INGESTION_ID.notIn(claims.held())))
                 .execute();
-        // INGESTION-5B: the poll also claims the pending test requests of the kinds the
-        // runtime carries, here, in this transaction (Go `claimTests`, testrequest.go).
-        // Until slice 5b nothing queues one, and the answer's `tests` is empty.
-        return Result.ok(new PollResult(out, now));
+        // The pending test requests of the kinds the runtime carries, within its reach, in
+        // this transaction (Go `claimTests`).
+        List<IngestionTestRequest> tests = IngestionTestRequest.claim(t, req.runtimeId(), now, carried, req.reach());
+        return Result.ok(new PollResult(out, now, tests));
     }
 
     /// The renew-and-claim bookkeeping of one poll.
@@ -656,6 +689,119 @@ public final class IngestionRuntimeRepository {
         return Result.ok(new StateValue.Stored(value));
     }
 
+    // ── what a runtime may make: jobs, events, secrets ─────────────────────
+
+    /// Refuses a runtime that has not polled (so the platform does not know
+    /// what it carries) or does not carry the ingestion's kind (Go
+    /// `CheckRuntimeKind`). A runtime that said goodbye still carries what it
+    /// last reported, as in Go.
+    ///
+    /// @throws UseCaseException internal `REPO` when the runtime's reported kinds do not read
+    public Optional<Refusal> checkRuntimeKind(Ingestion i, String runtimeId) {
+        var R = ING_RUNTIMES;
+        List<String> carried = dsl.select(R.KINDS, R.BUILTIN_KINDS).from(R).where(R.RUNTIME_ID.eq(runtimeId)).fetchOptional()
+                .map(r -> {
+                    try {
+                        return IngestionRuntimeKinds.decodeCarried(r.value1(), r.value2());
+                    } catch (IngestionRuntimeKinds.Unreadable e) {
+                        throw UseCaseException.internal("REPO", "runtime check failed", e);
+                    }
+                })
+                .orElse(List.of());
+        String kind = SourceKinds.runKind(i.definition().source());
+        return carried.contains(kind) ? Optional.empty() : Optional.of(new Refusal.RuntimeKindNotCarried(runtimeId, kind));
+    }
+
+    /// Refuses a runtime that may not act for the ingestion (Go `CheckRuntime`):
+    /// it must carry the ingestion's kind ([#checkRuntimeKind]) and, for a polled
+    /// source, hold its lease at `asOf` (a released lease counts until it
+    /// expires). The secret fetch is authorised by this on top of the runtime
+    /// permission; the jobs call checks the lease again inside the transaction
+    /// that makes the jobs ([#withJobKeys]).
+    public Optional<Refusal> checkRuntime(Ingestion i, String runtimeId, AsOf asOf) {
+        Optional<Refusal> kind = checkRuntimeKind(i, runtimeId);
+        if (kind.isPresent() || !i.definition().source().singleOwner()) return kind;
+        Instant now = clock(dsl, asOf);
+        return leaseHeld(dsl, i.id(), runtimeId, now) ? Optional.empty() : Optional.of(new Refusal.LeaseNotHeld(runtimeId, i.id()));
+    }
+
+    /// Refuses an ingestion whose client is not `ACTIVE` (Go `ClientActive`).
+    public static Optional<Refusal> clientActive(String status, String clientId) {
+        return "ACTIVE".equals(status) ? Optional.empty() : Optional.of(new Refusal.ClientNotActive(clientId, status));
+    }
+
+    /// The job a record is about to become, under the external id the runtime
+    /// gave the record.
+    public record JobKey(String externalId, String jobId) {
+        public JobKey {
+            Objects.requireNonNull(externalId, "externalId");
+            Objects.requireNonNull(jobId, "jobId");
+        }
+    }
+
+    /// Makes the jobs, in the transaction of [#withJobKeys].
+    @FunctionalInterface
+    public interface CreateJobs<R> {
+        /// @param existing each job whose key another request (or an earlier record of this
+        ///                 one) already holds, mapped to the job that holds it
+        R create(DbTx tx, Map<String, String> existing);
+    }
+
+    /// Checks, claims and creates in one transaction, `tx` (Go `WithJobKeys`). It
+    /// holds the ingestion's lease row (a polled source, `FOR SHARE`) so the
+    /// lease cannot pass to another runtime while the jobs are made, refuses a
+    /// client that is not active, claims the keys, and calls `create` with the
+    /// jobs whose key another request (or an earlier record of this one)
+    /// already holds. The keys are claimed in external id order (code point
+    /// order, Go's byte order of UTF-8), so two requests sharing keys take them
+    /// in the same order and wait on each other rather than deadlock; the sort
+    /// is stable, so of two records with the same key the earlier one claims it
+    /// every time. If `create` throws, the transaction rolls back and no key is
+    /// kept, so a retry is never told a job exists that was never made. A
+    /// refusal is answered before anything is written.
+    public <R> Result<R, Refusal> withJobKeys(DbTx tx, Ingestion i, String runtimeId, List<JobKey> keys, AsOf asOf,
+                                              CreateJobs<R> create) {
+        DSLContext t = DSL.using(tx.connection(), SQLDialect.POSTGRES);
+        List<JobKey> ordered = new ArrayList<>(keys);
+        ordered.sort((a, b) -> IngestionRuntime.compareCodePoints(a.externalId(), b.externalId()));
+        Instant now = clock(t, asOf);
+        if (i.definition().source().singleOwner()) {
+            var L = ING_LEASES;
+            boolean held = t.select(L.INGESTION_ID).from(L)
+                    .where(L.INGESTION_ID.eq(i.id()).and(L.RUNTIME_ID.eq(runtimeId)).and(L.EXPIRES_AT.gt(utc(now))))
+                    .forShare()
+                    .fetchOptional()
+                    .isPresent();
+            if (!held) return Result.err(new Refusal.LeaseNotHeld(runtimeId, i.id()));
+        }
+        String status = t.select(TNT_CLIENTS.STATUS).from(TNT_CLIENTS).where(TNT_CLIENTS.ID.eq(i.clientId())).fetchOptional(TNT_CLIENTS.STATUS)
+                .orElseThrow(() -> UseCaseException.internal("REPO", "create jobs failed: the ingestion's client " + i.clientId()
+                        + " does not exist", null));
+        Optional<Refusal> inactive = clientActive(status, i.clientId());
+        if (inactive.isPresent()) return Result.err(inactive.get());
+        Map<String, String> held = new HashMap<>();
+        if (!ordered.isEmpty()) {
+            var K = ING_JOB_KEYS;
+            OffsetDateTime at = utc(now);
+            List<org.jooq.Query> claims = new ArrayList<>(ordered.size());
+            for (JobKey k : ordered) {
+                claims.add(t.insertInto(K).set(K.INGESTION_ID, i.id()).set(K.EXTERNAL_ID, k.externalId())
+                        .set(K.JOB_ID, k.jobId()).set(K.CREATED_AT, at).onConflictDoNothing());
+            }
+            // One statement after another, in order, as Go's claims are.
+            t.batch(claims).execute();
+            List<String> names = ordered.stream().map(JobKey::externalId).distinct().toList();
+            t.select(K.EXTERNAL_ID, K.JOB_ID).from(K).where(K.INGESTION_ID.eq(i.id()).and(K.EXTERNAL_ID.in(names)))
+                    .fetch().forEach(r -> held.put(r.value1(), r.value2()));
+        }
+        Map<String, String> existing = new HashMap<>();
+        for (JobKey k : keys) {
+            String holder = held.get(k.externalId());
+            if (!k.jobId().equals(holder)) existing.put(k.jobId(), holder);
+        }
+        return Result.ok(create.create(tx, existing));
+    }
+
     // ── reports ────────────────────────────────────────────────────────────
 
     /// The state of one ingestion's route on the runtime.
@@ -701,15 +847,23 @@ public final class IngestionRuntimeRepository {
     /// What a runtime sends back in one batch.
     ///
     /// @param caller bounds the report to the ingestions the runtime's account reaches
+    /// @param tests  its answers to the test requests it took
     public record Report(String runtimeId, List<RouteReport> routes, List<WindowReport> metrics, List<FailureReport> failures,
-                         AuthContext caller, AsOf asOf) {
+                         List<IngestionTestRequest.TestAnswer> tests, AuthContext caller, AsOf asOf) {
         public Report {
             Objects.requireNonNull(runtimeId, "runtimeId");
             routes = List.copyOf(routes);
             metrics = List.copyOf(metrics);
             failures = List.copyOf(failures);
+            tests = List.copyOf(tests);
             Objects.requireNonNull(caller, "caller");
             Objects.requireNonNull(asOf, "asOf");
+        }
+
+        /// A report with no test answers.
+        public Report(String runtimeId, List<RouteReport> routes, List<WindowReport> metrics, List<FailureReport> failures,
+                      AuthContext caller, AsOf asOf) {
+            this(runtimeId, routes, metrics, failures, List.of(), caller, asOf);
         }
     }
 
@@ -779,9 +933,9 @@ public final class IngestionRuntimeRepository {
                     .set(F.OCCURRED_AT, utc(IngestionRuntime.clampFuture(f.at(), now))).set(F.CREATED_AT, at)
                     .execute();
         }
-        // INGESTION-5B: a report's test answers are recorded here, in this transaction
-        // (Go `answerTest`, testrequest.go's `completeTest`). Until slice 5b no test
-        // request exists, and an answer to one that does not exist is dropped.
+        // The answers to test requests, in this transaction (Go `answerTest`): each is
+        // recorded only by the runtime that took the request, while it is open.
+        for (IngestionTestRequest.TestAnswer a : rep.tests()) IngestionTestRequest.answer(t, rep.runtimeId(), now, a);
         return new ReportSummary(counts[0], counts[1]);
     }
 

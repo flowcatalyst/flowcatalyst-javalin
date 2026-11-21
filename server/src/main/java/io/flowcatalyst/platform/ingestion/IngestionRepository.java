@@ -84,6 +84,42 @@ public final class IngestionRepository implements Persist<Ingestion> {
                         r.getPrincipalId(), r.getLastFetchedAt().toInstant(), r.getFetchCount()));
     }
 
+    /// Notes a successful fetch of the secret `name` of the ingestion by the
+    /// runtime, by the database's clock (Go `RecordSecretFetch`): the row of
+    /// (ingestion, name, runtime) is created, or its time, version and principal
+    /// replaced and its count raised. Never the value.
+    ///
+    /// @param principalId the runtime's service account; `null` or `""` when unknown
+    public void recordSecretFetch(String ingestionId, String name, String runtimeId, int version, String principalId) {
+        var F = ING_SECRET_FETCHES;
+        String principal = principalId == null || principalId.isEmpty() ? null : principalId;
+        dsl.insertInto(F)
+                .set(F.INGESTION_ID, ingestionId).set(F.SECRET_NAME, name).set(F.RUNTIME_ID, runtimeId).set(F.VERSION, version)
+                .set(F.PRINCIPAL_ID, principal).set(F.LAST_FETCHED_AT, DSL.currentOffsetDateTime()).set(F.FETCH_COUNT, 1L)
+                .onConflict(F.INGESTION_ID, F.SECRET_NAME, F.RUNTIME_ID).doUpdate()
+                .set(F.VERSION, DSL.excluded(F.VERSION)).set(F.PRINCIPAL_ID, DSL.excluded(F.PRINCIPAL_ID))
+                .set(F.LAST_FETCHED_AT, DSL.excluded(F.LAST_FETCHED_AT)).set(F.FETCH_COUNT, F.FETCH_COUNT.plus(1L))
+                .execute();
+    }
+
+    /// Queues a "test connection" request (Go `QueueTest`): see [IngestionTestRequest].
+    ///
+    /// @param ingestionId the saved ingestion tested; `null` for a definition not saved yet
+    /// @param def         the effective definition to try
+    /// @param requestedBy the principal who asked; `null` for none
+    public IngestionTestRequest queueTest(io.flowcatalyst.sdk.usecase.jdbc.DbTx tx, String ingestionId, String applicationId,
+                                          String clientId, Definition def, String requestedBy, Instant now) {
+        return IngestionTestRequest.queue(DSL.using(tx.connection(), SQLDialect.POSTGRES), ingestionId, applicationId, clientId,
+                def, requestedBy, now);
+    }
+
+    /// A test request by id (Go `FindTest`); empty when there is none.
+    ///
+    /// @throws io.flowcatalyst.platform.shared.CorruptRowException a row that does not read
+    public Optional<IngestionTestRequest> findTest(String id) {
+        return IngestionTestRequest.find(dsl, id);
+    }
+
     public Optional<Ingestion> findById(String id) {
         return findOne(I.ID.eq(id));
     }

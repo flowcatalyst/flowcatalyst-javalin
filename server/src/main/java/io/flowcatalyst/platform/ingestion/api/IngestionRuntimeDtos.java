@@ -2,6 +2,7 @@ package io.flowcatalyst.platform.ingestion.api;
 
 import io.flowcatalyst.platform.ingestion.Ingestion;
 import io.flowcatalyst.platform.ingestion.IngestionRepository;
+import io.flowcatalyst.platform.ingestion.IngestionTestRequest;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ObjectNode;
 
@@ -10,7 +11,8 @@ import java.util.List;
 
 /// The wire shapes of the runtime API (`docs/spec/ingestion.md` §12.7), field
 /// for field and in the order of Go's `runtimeapi/dto.go` (the lockfile's
-/// `PollResponse`, `RuntimeIngestion`, `ReleaseResponse`, `StateValue`).
+/// `PollResponse`, `RuntimeIngestion`, `RuntimeTest`, `ReleaseResponse`, `StateValue`,
+/// `CreateJobsResponse`, `JobResult`, `SecretValue`).
 /// The requests are read field by field in [IngestionRuntimeApi], after the
 /// lockfile's request validation.
 public final class IngestionRuntimeDtos {
@@ -22,9 +24,9 @@ public final class IngestionRuntimeDtos {
     ///
     /// @param leaseFor   how long, from when the runtime sent the poll, it may run the polled ingestions
     ///                   listed without another answer (ISO 8601)
-    /// @param tests      pending test requests for kinds the runtime carries: always empty until slice 5b
+    /// @param tests      the pending test requests for kinds the runtime carries that this poll took
     /// @param traces     the open trace windows of the listed ingestions: `null` (left out) until slice 6
-    public record PollResponse(Instant asOf, String leaseFor, List<RuntimeIngestion> ingestions, List<JsonNode> tests,
+    public record PollResponse(Instant asOf, String leaseFor, List<RuntimeIngestion> ingestions, List<RuntimeTest> tests,
                                List<JsonNode> traces) {
         public PollResponse {
             ingestions = List.copyOf(ingestions);
@@ -45,6 +47,53 @@ public final class IngestionRuntimeDtos {
             return new RuntimeIngestion(i.id(), i.version(), i.clientId(), item.clientIdentifier(), item.applicationCode(),
                     i.code(), i.definition().name(), d.get("source"), d.get("split"), d.get("target"),
                     i.definition().keepFailedPayloads());
+        }
+
+        /// The source a test request tries (Go `fromTest`): the saved ingestion's id
+        /// and code, or [#TEST_INGESTION_ID] and `test` for a definition not saved
+        /// yet; version 0 either way.
+        static RuntimeIngestion of(IngestionTestRequest t) {
+            ObjectNode d = t.definition().toJson();
+            boolean saved = t.ingestionId() != null;
+            return new RuntimeIngestion(saved ? t.ingestionId() : TEST_INGESTION_ID, 0, t.clientId(), t.clientIdentifier(),
+                    t.applicationCode(), saved ? t.ingestionCode() : "test", t.definition().name(), d.get("source"),
+                    d.get("split"), d.get("target"), t.definition().keepFailedPayloads());
+        }
+    }
+
+    /// The id of the ingestion in a test of a definition that is not saved (Go `testIngestionID`).
+    static final String TEST_INGESTION_ID = "ing_test";
+
+    /// A "test connection" request for a runtime to try once; answer it in the
+    /// next report under `tests`.
+    public record RuntimeTest(String id, Instant expiresAt, RuntimeIngestion ingestion) {
+    }
+
+    /// The outcome of the record at `index`: the job (or, for an EVENT target, the
+    /// event) it is, new or the one an earlier request made under the same
+    /// externalId, or why it was not made.
+    ///
+    /// @param id       `null` (left out) when the record made nothing
+    /// @param error    `null` (left out) when it did
+    /// @param existing `true` when the externalId had already made this job or event; `null` (left out) otherwise
+    public record JobResult(int index, String id, String error, Boolean existing) {
+    }
+
+    /// The answer to a jobs request, one result per record in order.
+    ///
+    /// @param kind    `DISPATCH_JOB` or `EVENT`: what the ingestion's target makes of a record
+    /// @param created jobs or events made by this request; records answered with an existing one are not counted
+    public record CreateJobsResponse(String kind, int created, List<JobResult> results) {
+        public CreateJobsResponse {
+            results = List.copyOf(results);
+        }
+    }
+
+    /// A bound secret handed to a runtime. `toString` masks the value.
+    public record SecretValue(String value, Instant updatedAt) {
+        @Override
+        public String toString() {
+            return "SecretValue[***, updatedAt=" + updatedAt + "]";
         }
     }
 

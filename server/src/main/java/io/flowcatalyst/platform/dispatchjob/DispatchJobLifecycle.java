@@ -1031,6 +1031,21 @@ public final class DispatchJobLifecycle implements ProcessingTransitions {
         }
     }
 
+    /// Inserts jobs whose payloads [#prepare] prepared on the caller's transaction
+    /// `tx` (Go `Lifecycle.In(tx).CreateBatch`): the ingestion runtime's jobs call
+    /// makes its jobs in the transaction that holds the ingestion's lease and its
+    /// job keys, so a rollback leaves neither a job nor a payload row. A job of
+    /// the new shape is inserted with its payload row in one statement. Empty
+    /// input is a no-op.
+    public void insertPrepared(io.flowcatalyst.sdk.usecase.jdbc.DbTx tx, List<NewJob> jobs) {
+        if (jobs.isEmpty()) return;
+        try {
+            insertJobs(tx.connection(), jobs);
+        } catch (SQLException e) {
+            throw new DataAccessException("dispatch job insert failed", e);
+        }
+    }
+
     /// Why [#insertNew] wrote nothing.
     public sealed interface InsertRefusal {
         /// These caller-supplied ids already name a job.

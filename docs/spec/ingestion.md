@@ -1203,8 +1203,9 @@ lease and are recorded. Recorded:
   on the ingestion until dismissed (§8.9).
 
 NUL characters in an error, a message, an excerpt or a kind are dropped (Postgres refuses them, and
-one would fail the whole report). Test answers are slice 5b's: until then no test request exists and
-an answer to one that does not exist is dropped, as Go drops it.
+one would fail the whole report). A report's test answers are recorded in the same transaction
+(§13.4); an answer's outcome outside the five is 400 `REPORT_TEST_OUTCOME_INVALID` (behind the
+schema's enum).
 
 What a runtime may send is bounded as Go bounds it, by the lockfile and the handlers: the counts
 above; `kinds` ≤ 100 (a kind `^[a-z0-9][a-z0-9-]*$` ≤ 50, description ≤ 500, permission ≤ 200),
@@ -1225,6 +1226,7 @@ Read once at startup, whether or not the routes are mounted:
 | `FC_INGESTION_UNHEALTHY_COOLDOWN` | `10m` (unset, unparseable or not positive) | a Go duration: how long a failing route keeps an ingestion away from the runtime that reported it |
 | `FC_INGESTION_RECENT_WINDOW` | `10m` | a Go duration: the fleet a returning runtime's claims are capped by |
 | `FC_INGESTION_REPORT_MAX_BYTES` | 4,194,304 (unset, unparseable or ≤ 0) | the largest report body; larger is 413 `BODY_TOO_LARGE` |
+| `FC_INGESTION_JOBS_MAX_BYTES` | 10,485,760 (unset, unparseable or ≤ 0) | the largest jobs request body (§13.1; up to 1,000 records, about 10 KB each at the most); larger is 413 `BODY_TOO_LARGE` |
 
 ### 12.9 What the pages read, and verification
 
@@ -1242,10 +1244,174 @@ runtimes, liveness over three leases and last-seen and goodbye times around thei
 clock-skew clamp, `StripNUL`, `knownBuiltins`, `CarriedKinds` over reported and declared kinds, and
 `leaseFor`. `IngestionRuntimeGoVectorsTest` holds this port to every answer.
 
-### 12.10 Not here (slice 5b)
+## 13. Slice 5b: jobs, events, the secret hand-out, test connection
 
-The jobs call (`POST …/ingestions/{id}/jobs`, `ing_job_keys`), events a runtime makes (through the
-payload table), the fetch of a bound secret (`GET …/ingestions/{id}/secrets/{name}`,
-`ing_secret_fetches` writes, the refused-fetch audit), test connection (`/api/ingestion-tests`, the
-poll's `tests`, a report's `tests`), and `FC_INGESTION_JOBS_MAX_BYTES`. The code marks each place
-5b fills with `INGESTION-5B`.
+Go `jobs.go`, `secretfetch.go` (the write and the metrics), `testrequest.go`, `runtimeapi/jobs.go`,
+`events.go`, `secrets.go`, the test rendering of `runtimeapi/api.go`, `api/tests.go`. Ledger:
+`docs/go-mirror/2026-11-21-ingestion.md`, "Slice 5b".
+
+### 13.1 The jobs call (`IngestionRuntimeApi#createJobs`, `RuntimeJobs`, `IngestionRecords`)
+
+`POST /api/ingestion-runtime/v1/ingestions/{id}/jobs?runtimeId=` (API_WRITE, body ≤
+`FC_INGESTION_JOBS_MAX_BYTES`), `{records: [{payload, payloadContentType?, messageGroup?, externalId?,
+correlationId?, subject?}]}` (≤ 1,000 records; a record has only these fields: any other, such as
+`targetUrl` or `clientId`, is 400 `VALIDATION`; a field beside `records` is ignored). Answer 200
+`{kind: DISPATCH_JOB | EVENT, created, results: [{index, id?, error?, existing?}]}`, one result per
+record in order. In this order, each refusal answering the whole request:
+
+1. the caller is a runtime (§12.2); the ingestion exists (404 `INGESTION_NOT_FOUND`) and is live (409
+   `INGESTION_NOT_LIVE` "ingestion <id> is paused or has no live version"); the runtime id has polled
+   reporting the ingestion's kind (409 `RUNTIME_KIND_NOT_CARRIED` "runtime <r> has not reported that it
+   carries kind <k>; it must poll first");
+2. the target resolves as at save, from the effective definition (§11.2): an entry that is missing or
+   invalid is 409 `INGESTION_CONFIG_NOT_READY` "the ingestion's config entry <key> is <status>; it runs
+   once the entry is valid"; a target that no longer resolves (a pool suspended, an event type
+   archived) is the resolver's code and words as 409 (`INGESTION_TARGET_INVALID`); a connection gone
+   since is 409 `INGESTION_TARGET_INVALID` "target.connection: the connection no longer exists";
+3. each record is checked on its own (`IngestionRecords.problem`, Go's words, first problem in this
+   order): `payload is required`; `payloadContentType` ≤ 100, `messageGroup` ≤ 200 characters; an
+   `externalId` that Go's `TrimSpace` empties is `externalId may not be blank`; `externalId`,
+   `correlationId` ≤ 100, `subject` ≤ 500 (characters are code points; "<field> is longer than <n>
+   characters"). A refused record answers `error` and makes nothing; the others go on;
+4. the payloads are prepared (`DispatchJobLifecycle#prepare`, with `FC_PAYLOAD_TABLE_WRITES` on: held
+   in the database, or offloaded to the payload store above `FC_PAYLOAD_OFFLOAD_MIN_BYTES`, **before**
+   any transaction opens). A refused payload answers `PAYLOAD_TOO_LARGE: …`, `PAYLOAD_NOT_TEXT: …` or
+   `PAYLOAD_STORE_UNAVAILABLE: … send it again later` in the record's `error`. With the switch off
+   nothing is refused for its size beyond the request's own cap (Go's §9.7 note);
+5. one transaction (`IngestionRuntimeRepository#withJobKeys`): for a polled source the runtime's
+   unexpired lease row is read `FOR SHARE` (409 `LEASE_NOT_HELD`), so a takeover waits for the jobs to
+   commit; the client is `ACTIVE` (409 `CLIENT_NOT_ACTIVE` "client <id> is <STATUS>: its ingestions take
+   no jobs"); each record's `externalId` is claimed in `ing_job_keys` (`ON CONFLICT DO NOTHING`, one
+   statement after another in code point order, so two requests sharing keys wait on each other; the
+   order is stable, so of two records of one request with the same key the earlier makes the job); a
+   record whose key another request or an earlier record holds answers that job with `existing: true`
+   and makes nothing; the others are inserted, each with its payload row in the same statement. A
+   refusal is answered before anything is written; a failure rolls back every key and job.
+
+A job is the ingestion's own: kind `EVENT` (the ingest default), the target's code, URL (the entry's
+when the definition leaves it out), mode, `dataOnly`, the resolved pool, the connection (so pausing it
+holds the job) with the connection's service account signing, else the target's service account, else
+unsigned; the ingestion's client; source `ingestion:<application>:<code>`; metadata `ingestionId` and
+`runtimeId`; the record's payload (content type `application/json` by default), message group,
+external id, correlation id and subject. The delivery URL is not guarded beyond `http(s)://` (the
+Java ruling, §8.8); Go's `NewJobFromItem` refuses a private or loopback address per record.
+
+**What a refused request leaves.** No job, key or payload row. A payload offloaded in step 4 before a
+refusal in step 5 stays in the payload store, referenced by nothing, and expires with the store (Go
+leaves the same).
+
+### 13.2 An EVENT target's records (`RuntimeJobs#createEvents`)
+
+The same call, for an ingestion whose target is an EVENT. Steps 1 to 3 as above; then the lease and
+the client are checked as for the secret call (§13.3), before the insert and not in one transaction
+with it (Go's design: the events go through the event repository's own connection). A record's data
+(`IngestionRecords.eventData`): the record itself when its content type is JSON (`application/json`,
+`…+json`, none; parameters and case ignored) and it is valid JSON (`encoding/json`'s `Valid`, nesting
+to 10,000); else, with the target's `wrapNonJson`, `{"contentType": <type or text/plain>, "body":
+<record>}` as Go's `json.Marshal` writes it; else the record's error "the record is not JSON and the
+target's wrapNonJson is off". The event: a new id, spec version 1.0, the target's code as type, source
+`ingestion:<application>:<code>`, the record's subject (`""` when none), now, the ingestion's client,
+the record's message group and correlation id, deduplication id `ing:<ingestionId>:<externalId>`
+(else `<type>-<tsid>`). Events whose deduplication id is already stored, or repeats an earlier record
+of the request, are not inserted (Go's `dropDuplicates`; the event ingest routes make no such lookup,
+§ "payload-store"); the rest go through `EventRepository#ingest`, the path `POST /api/events/batch`
+takes (the payload table as there; a refusal is the record's error), and the stream fans them out to
+the subscriptions of the type. A keyed record is then answered the earliest stored event of its key,
+`existing: true` when that is not its own. Concurrent resends can both pass the lookup and both store,
+each answering its own (Go accepts the window: a runtime's retries are sequential); a later resend
+answers the earliest.
+
+### 13.3 The secret hand-out (`RuntimeSecrets`, `PlatformConfigRules#fetchBoundSecretForIngestionRuntime`) — security control
+
+`GET /api/ingestion-runtime/v1/ingestions/{id}/secrets/{name}?runtimeId=` (API_READ; `name`
+`^[A-Za-z0-9._:-]{1,201}$`). Answer 200 `{value, updatedAt}` with `Cache-Control: no-store` (set on
+every answer here). Checks, in order: the caller is a runtime (§12.2); the ingestion exists, is live,
+the runtime carries its kind, and for a polled source holds an unexpired lease (a released one counts
+until it expires); the client is `ACTIVE`; the ingestion's application is read; the effective live
+source (§11.2; 409 `INGESTION_CONFIG_NOT_READY` while its entry is not usable) names `name` among
+its secrets, counted cautiously (`SecretSlots.secretNames`: every text setting of an extension's
+source, which can only count too many; Go's `SecretNames`) — else 404 `SECRET_NOT_FOUND` "the
+ingestion's live definition binds no secret <name>"; a `SECRET` is set at the ingestion's application,
+section `secrets`, **at the ingestion's client** (no global fallback) — else 404 `SECRET_NOT_FOUND`
+"the secret <name> has no value at the ingestion's client"; a `PLAIN` value there is 400
+`NOT_A_SECRET`. The value is decrypted (no app key: 500 `REVEAL`, this port's rule that without a key
+no secret is handed out) and, if it is an external reference, resolved for the ingestion's own
+application and client (`docs/spec/secret-references.md`): 409 with the reference's code, or 503
+`SECRET_REFERENCE_UNAVAILABLE` when the store cannot be reached and the resolver's cache holds no value
+fetched within `FC_SECRET_REFERENCE_MAX_STALE`.
+
+It is not a reveal (owner ruling 2026-10-25): no reveal permission, no `aud_logs` row on success.
+Each fetch is telemetry instead:
+
+- **success**: an INFO log line `security.ingestion_secret_fetch` (`event`, `outcome=success`,
+  `ingestionId`, `applicationCode`, `secretName`, `runtimeId`, `principalId`, `clientId`, `version`);
+  `fc_ingestion_secret_fetch_total{outcome="success"}`; the row of (ingestion, name, runtime id) in
+  `ing_secret_fetches` created or updated (live version, principal, the database's now, count + 1),
+  shown by `GET /api/ingestions/{id}/secrets`. A row that cannot be written is logged and the answer
+  stands.
+- **refused** (any 4xx, a caller that is not a runtime included): a WARN line with `reason` (the
+  code) and `message`; `outcome="refused"`; an `aud_logs` row (`Ingestion`, the ingestion id named,
+  `SECRET_FETCH_REFUSED`, `{secretName, runtimeId, reason, message, applicationCode?}`, the
+  principal, and the ingestion's client and application once it was read), read in the ingestion's
+  history. `applicationCode` is there only when the refusal came after the application was read.
+- **error** (any 5xx, the unreachable store included): an ERROR line; `outcome="error"`; no audit row.
+
+The value is in no log line, audit row, fetch row, event or error body. The counter is registered on
+the platform's registry (all three outcomes from the start).
+
+**What a runtime account can fetch.** Every runtime account reaches every client and application, and
+the routes trust the `runtimeId` a request names (§12.2, Go's design): an account that names the id of
+the runtime holding a polled ingestion's lease is handed that ingestion's secrets, and any id that has
+polled reporting a kind is handed a shared source's. So any holder of
+`platform:ingestion:runtime:operate` (anchor tier, bound to no application) can read every secret that
+a live ingestion's effective source binds, of every application and client, by naming a live runtime's
+id for a polled source; never a secret no live definition binds, never a value of another application
+or client than the ingestion's, never one while the ingestion is paused, a draft or of an inactive
+client. Each such read is recorded under the account's principal.
+
+### 13.4 Test connection (`IngestionTestRequest`, `IngestionTestApi`)
+
+| Method, path | Permission | Answer |
+|---|---|---|
+| `POST /api/ingestion-tests` | `…:test` | 202 `IngestionTestResponse`; 400 `INGESTION_TEST_INVALID`, `INGESTION_INVALID`, `INGESTION_CONFIG_MISSING`, `INGESTION_CONFIG_KEY_UNKNOWN`, the entry's problems; 403; 404 |
+| `GET /api/ingestion-tests/{id}` | `…:test` | 200; 403 (scope, application); 404 `INGESTION_TEST_NOT_FOUND` "Ingestion test not found: <id>" |
+
+A request names a saved ingestion (`ingestionId` alone: its definition, reach checked) or a definition
+not saved (`application`, `client`, `definition`, and `code` for `config: true`: validated, the client
+resolved after the permission check, the scope and application reach checked, and judged by the
+authoring rules of a create, §8.5); anything else is 400 `INGESTION_TEST_INVALID` "name either
+ingestionId, or application, client and definition". Either way the runtime is given the effective
+definition, the entry read when queued: an entry that is not set is 400 `INGESTION_CONFIG_MISSING`
+"the config entry <key> is not set for this client; set it (PUT /api/ingestions/{id}/config) before
+testing", an invalid one its problems ("(config entry <key>) …"), `config: true` without a code 400
+`INGESTION_CONFIG_KEY_UNKNOWN`. A saved definition is held to the source address guard (§4.3) when
+tested.
+
+`ing_test_requests` (`itr_` ids): `PENDING` when queued (with the asker), expiring **2 minutes** later.
+A poll takes, in its transaction, at most **10** pending, unexpired requests of the kinds the runtime
+carries within its reach, oldest first, `FOR UPDATE SKIP LOCKED` (runtimes polling together take
+different ones), marks them `RUNNING` with the runtime id and hands them out as `tests: [{id,
+expiresAt, ingestion}]`, the ingestion in the contract's form with version 0 and, for a definition not
+saved, id `ing_test` and code `test`. One that does not read, or (never queued so) names a config
+entry, is taken and not handed out; it expires. A report's answer `{id, outcome, steps, records?,
+excerpt?}` is recorded only by the runtime that took the request while it is `RUNNING` and unexpired
+(`DONE`, the result, the completion time); any other answer is dropped. The excerpt is kept only for a
+definition that keeps failed payloads; NUL is dropped from it and every step. `EXPIRED` is never
+stored: an open request at or past its expiry reads as it; an answer does not expire. The response
+carries `notice` "no runtime carries this kind" while it is `PENDING` and no live runtime carries the
+kind, and leaves out empty steps.
+
+### 13.5 Verification against Go
+
+`tools/ingestion-go-vectors/gen-records.sh` copies Go's `JobRecord`, the field limits, `tooLong`,
+`tooLongPtr`, `item`'s switch of refusals, `eventDedupID`, `eventData` and `isJSONContentType` word for
+word and writes `server/src/test/resources/ingestion/go-records-vectors.jsonl.gz` (1,072 cases):
+content types where `mime.ParseMediaType` and its fallback could differ, 85 payloads over the JSON
+grammar's edges and the nesting bound against six content types with and without wrapping, every
+field at, below and past its limit in one- to four-byte characters, every white space Go trims.
+`IngestionRecordsTest` holds this port to every answer.
+
+### 13.6 Not here
+
+Traces (slice 6); the prune of `ing_secret_fetches` with its runtime, of `ing_job_keys` after
+`JOB_KEYS_RETENTION` (7 days) and of test requests, the unheld gauge (slice 7).

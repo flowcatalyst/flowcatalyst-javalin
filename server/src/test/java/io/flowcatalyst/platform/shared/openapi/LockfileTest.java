@@ -42,9 +42,12 @@ class LockfileTest {
         // /api/ingestions/{id}/secrets, with their eight schemas, copied from Go's lock without x-sdk.
         // +4 paths / +5 operations for slice 5a, the runtime API's poll, lease release, report and
         // state (get, put), with their fourteen schemas, copied from Go's lock.
-        assertThat(lock.pathCount()).isEqualTo(213);
+        // +4 paths / +4 operations for slice 5b: the runtime API's jobs and secret calls and
+        // /api/ingestion-tests (post) and /api/ingestion-tests/{id} (get), with their eight
+        // schemas (IngestionDefinition among them), copied from Go's lock without x-sdk.
+        assertThat(lock.pathCount()).isEqualTo(217);
         var ops = lock.operations();
-        assertThat(ops).hasSize(286);
+        assertThat(ops).hasSize(290);
         assertThat(ops).anyMatch(o -> o.method().equals("GET") && o.path().equals("/api/event-types"));
         assertThat(ops).anyMatch(o -> o.path().contains("{id}"));
         assertThat(lock.json().path("openapi").asText()).startsWith("3.");

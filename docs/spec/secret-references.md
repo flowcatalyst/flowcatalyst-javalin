@@ -79,7 +79,7 @@ known. A platform-config `PLAIN` value is never checked.
 |---|---|---|
 | Function secrets → the host's desired document (`FunctionSettingsRepository.resolveSecrets`, called by `DesiredState`) | the stored `value_ref` is tested with `isReference` **before** decryption (a reference is stored verbatim) | left out of `secrets` (so it is in `missingSettings`); the function stays; ERROR once per (function, key, code) per TTL: `address`, `key`, `reference`, `code` |
 | Platform-config secret reveal (`PlatformConfigRules.reveal` → `handedOut`) | after decryption, on the plaintext (config secrets are sealed whatever their value), before the audit row | 409 with the code, or 503 `SECRET_REFERENCE_UNAVAILABLE`; no `SECRET_REVEALED` row |
-| The ingestion runtime's secret fetch | **not in this port yet** | (Go: the same mapping as the reveal; audited and logged as any refused fetch) |
+| The ingestion runtime's secret fetch (`PlatformConfigRules.fetchBoundSecretForIngestionRuntime` → `handedOut`; `docs/spec/ingestion.md` §13.3) | after decryption, for the ingestion's own application and client | 409 with the code (audited as `SECRET_FETCH_REFUSED`, WARN), or 503 `SECRET_REFERENCE_UNAVAILABLE` (counted as an error, ERROR, not audited, as Go does) |
 
 How a later read point calls it: `SecretReferences.isReference(plaintext)`; if
 so `resolve(plaintext, new SecretOwner(applicationCode, clientId))` and switch
@@ -169,5 +169,4 @@ scoped to the allowed prefixes.
 
 Other schemes; references in other secret holders (IdP client secrets,
 service-account credentials); a per-key `referenceError` on the function
-settings read model (Go defers it too); the ingestion runtime and its fetch;
-the console; the SDKs; fcdev's help text and `--secrets-file`.
+settings read model (Go defers it too); the console; the SDKs; fcdev's help text and `--secrets-file`.

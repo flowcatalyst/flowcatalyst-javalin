@@ -106,4 +106,20 @@ public final class IngestionRuntime {
     public static String leaseFor(Duration lease) {
         return new IsoDuration(lease.toNanos()).toString();
     }
+
+    /// Go's order of strings (`cmp.Compare`, the byte order of UTF-8): code point
+    /// order, which differs from [String#compareTo] where a surrogate pair meets
+    /// a character from U+E000 to U+FFFF.
+    public static int compareCodePoints(String a, String b) {
+        int i = 0;
+        int j = 0;
+        while (i < a.length() && j < b.length()) {
+            int x = a.codePointAt(i);
+            int y = b.codePointAt(j);
+            if (x != y) return Integer.compare(x, y);
+            i += Character.charCount(x);
+            j += Character.charCount(y);
+        }
+        return Boolean.compare(i < a.length(), j < b.length());
+    }
 }

@@ -6,17 +6,35 @@
 > fcdev, `x-sdk`, requeue-by-filter) and how to resume are in `docs/go-mirror/PENDING.md`.
 > Read it before assuming Java matches Go `main`. The payload table (below) was mirrored as the
 > owner's exception, and after it the stale-claim takeover, the payload edit, a function's
-> `dispatch.create`, the platform-config secrets, external secret references and slices 1 to 5a
+> `dispatch.create`, the platform-config secrets, external secret references and slices 1 to 5b
 > of ingestion (below); the rest stays paused.
 
 Updated whenever a unit lands. A fresh session (human or agent) should be
 able to resume from this file + `CONVENTIONS.md` + `docs/backlog.md` +
 `docs/process/agent-prompts.md` without re-deriving anything.
 
+## Ingestion, slice 5b: jobs, events, the secret hand-out, test connection (2026-11-21)
+
+Spec `docs/spec/ingestion.md` §13; ledger `docs/go-mirror/2026-11-21-ingestion.md` §"Slice 5b". The
+runtime's jobs call (`POST /api/ingestion-runtime/v1/ingestions/{id}/jobs`, bodies up to
+`FC_INGESTION_JOBS_MAX_BYTES`, 10 MiB): each record a dispatch job under the ingestion's own target
+(resolved as at save, the connection's account signing), payloads prepared through the payload table
+before one transaction that holds the lease row `FOR SHARE`, checks the client and claims the records'
+external ids in `ing_job_keys` (idempotent, the first record of a key wins); for an EVENT target an
+event each, through the event ingest path with Go's deduplication by `ing:<ingestion>:<externalId>`. The
+secret hand-out (`GET …/ingestions/{id}/secrets/{name}`): a name the effective live source binds, at the
+ingestion's application and client, references resolved for that owner (503 when the store is down);
+`PlatformConfigRules#fetchBoundSecretForIngestionRuntime` beside the private `handedOut`; no audit row on
+success but a security log line, `fc_ingestion_secret_fetch_total{outcome}` and an `ing_secret_fetches`
+row; a refusal audited `SECRET_FETCH_REFUSED`. Test connection (`/api/ingestion-tests`): queued with the
+effective definition, taken by a poll (ten at most, `SKIP LOCKED`), answered by the taker's report,
+expiring after two minutes. Lock: 217 paths, 290 operations. No migration. Open with the owner: what a
+runtime account can fetch (any live ingestion's bound secrets, by naming a live runtime's id), the
+window in which concurrent event resends store twice, the event lease check outside the insert.
+
 ## Ingestion, slice 5a: the runtime API's registration, poll, leases, reports and state (2026-11-21)
 
-Spec `docs/spec/ingestion.md` §12; ledger `docs/go-mirror/2026-11-21-ingestion.md` §"Slice 5a" (with
-§"Slice 5b: the plan"). `IngestionRuntimeRepository`: the poll (the runtime row locked and upserted,
+Spec `docs/spec/ingestion.md` §12; ledger `docs/go-mirror/2026-11-21-ingestion.md` §"Slice 5a". `IngestionRuntimeRepository`: the poll (the runtime row locked and upserted,
 the kinds' permissions remembered, the live ingestions with their config entries applied, then under
 Go's advisory lock the per-kind fair share, the cap on a runtime returning after a gap, health-aware
 placement, renew-and-claim and the release of the rest), the instance guard, the lease release and
@@ -28,8 +46,8 @@ runtime permission, a service account, anchor tier, no application). `FC_INGESTI
 (180; below 120 the server does not start), `FC_INGESTION_UNHEALTHY_COOLDOWN`,
 `FC_INGESTION_RECENT_WINDOW`, `FC_INGESTION_REPORT_MAX_BYTES`. Held to Go's own answers by a fourth
 vector file for the pure rules and by Go's tests, ported test for test, for the rest. Lock: 213 paths,
-286 operations. No migration. Left for 5b: jobs, events, the secret fetch, test connection (marked
-`INGESTION-5B` in the code). Open with the owner: how a runtime is identified (a self-named id), the
+286 operations. No migration. (Slice 5b, above, took the jobs, events, the secret fetch and test
+connection.) Open with the owner: how a runtime is identified (a self-named id), the
 new-id race, pruning kind requirements.
 
 ## Ingestion, slice 4: config entries and the secrets an ingestion binds (2026-11-21)

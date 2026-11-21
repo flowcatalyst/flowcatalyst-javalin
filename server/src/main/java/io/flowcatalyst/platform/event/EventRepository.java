@@ -399,6 +399,31 @@ public final class EventRepository {
         return out;
     }
 
+    /// The deduplication ids of `deduplicationIds` that a stored `msg_events` row
+    /// already carries (Go `dropDuplicates`' lookup). [#ingest] makes no such
+    /// lookup (its bare `ON CONFLICT` catches only a repeat with the same
+    /// `created_at`); a writer that must store an event once per id whatever
+    /// its `created_at` (the ingestion runtime's events) drops these first.
+    public java.util.Set<String> storedDeduplicationIds(java.util.Collection<String> deduplicationIds) {
+        if (deduplicationIds.isEmpty()) return java.util.Set.of();
+        return java.util.Set.copyOf(dsl.selectDistinct(W.DEDUPLICATION_ID).from(W)
+                .where(W.DEDUPLICATION_ID.in(deduplicationIds)).fetch(W.DEDUPLICATION_ID));
+    }
+
+    /// Each of `deduplicationIds` that a stored `msg_events` row carries, mapped to
+    /// the id of the earliest such row (Go `IDsByDeduplicationID`): a caller that
+    /// must answer, after [#ingest], which event each of a batch's items is (its
+    /// own, or one an earlier request stored). One query; an id with no row is absent.
+    public java.util.Map<String, String> idsByDeduplicationId(java.util.Collection<String> deduplicationIds) {
+        if (deduplicationIds.isEmpty()) return java.util.Map.of();
+        var out = new java.util.HashMap<String, String>();
+        dsl.select(W.DEDUPLICATION_ID, W.ID).distinctOn(W.DEDUPLICATION_ID).from(W)
+                .where(W.DEDUPLICATION_ID.in(deduplicationIds))
+                .orderBy(W.DEDUPLICATION_ID, W.CREATED_AT.asc())
+                .fetch().forEach(r -> out.put(r.value1(), r.value2()));
+        return out;
+    }
+
     /// [#ingest] for events built in memory ([Incoming#of]), by a caller that answers no
     /// item on its own. A refusal of the payload service (switch on) is an
     /// [IllegalStateException] after the other events were written.

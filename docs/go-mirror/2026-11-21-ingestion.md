@@ -64,14 +64,14 @@ events, the secret fetch and test connection;
 | `set_repository.go` | 162 | **ported, slice 3** (`IngestionSetRepository`; `IngestionRepository#listManagedBy`) |
 | `config.go` | 395 | **ported**: slice 2 `ConfigStatus`, `Resolved` with `Runnable`, `Redacted`, `Warnings`; **slice 4** the entries, `ApplyConfig` and the effective definition, `Resolve`/`ResolveOf`, `ConfigEntry`, `MissingSecrets`, `NamingConfig`, `ConfigNamed`, `resolveListed`, `DescribeProblems` (`ConfigEntry`, `ConfigEntries`; `resolveListed` waits for slice 5's poll to call it) |
 | `activity.go` | 86 | **ported, slice 5a** (`IngestionRuntimeRepository#routeStates`, `#activityOf`; no Go route reads them: Go's pages do) |
-| `runtime.go` | 520 | **ported, slice 5a** (`IngestionRuntime`, `IngestionRuntimeRepository#poll`, `IngestionRuntimeSettings`) but `claimTests` and `maxTestsPerPoll` → 5b (the place is marked `INGESTION-5B` in `#poll`) |
+| `runtime.go` | 520 | **ported**: slice 5a (`IngestionRuntime`, `IngestionRuntimeRepository#poll`, `IngestionRuntimeSettings`); **slice 5b** the poll's `claimTests`, `maxTestsPerPoll` (`IngestionTestRequest#claim`, `MAX_PER_POLL`) |
 | `lease.go` | 72 | **ported, slice 5a** (`#getState`, `#putState`, `MAX_STATE_VALUE`) |
-| `jobs.go` | 152 | slice 5b (`ing_job_keys`, idempotency) |
+| `jobs.go` | 152 | **ported, slice 5b** (`IngestionRuntimeRepository#checkRuntimeKind`, `#checkRuntime`, `#clientActive`, `JobKey`, `#withJobKeys`; `JobKeysRetention` is slice 7's prune) |
 | `release.go` | 82 | **ported, slice 5a** (`#release`) |
-| `report.go` | 273 | **ported, slice 5a** (`#record`, `CLOCK_SKEW`, `clampFuture`) but `TestAnswer` and `answerTest` → 5b (marked `INGESTION-5B` in `#record` and `IngestionRuntimeApi#report`) |
+| `report.go` | 273 | **ported**: slice 5a (`#record`, `CLOCK_SKEW`, `clampFuture`); **slice 5b** `TestAnswer`, `answerTest` (`IngestionTestRequest.TestAnswer`, `#answer`) |
 | `failures.go` | 214 | **ported**: slice 2 `Failure`, the categories, `ListFailuresFiltered`, `FindFailure`, `NoticesOf`, the dismissal's `FailureStore` (`IngestionFailure`, `IngestionFailureRepository`); **slice 5a** `StripNUL`/`StripNULPtr` (`IngestionRuntime#stripNul`) and the runtime's writes (`IngestionRuntimeRepository#record`) |
-| `secretfetch.go` | 131 | partly, **slice 4**: the read, `SecretFetch`, `ListSecretFetches`, `BoundSecret`/`BoundSecrets` (`SecretFetch`, `IngestionRepository#listSecretFetches`), for the secrets route. `RecordSecretFetch` and the metrics → slice 5b |
-| `testrequest.go` | 196 | slice 5b (pull-based test connection) |
+| `secretfetch.go` | 131 | **ported**: slice 4 the read, `SecretFetch`, `ListSecretFetches`, `BoundSecret`/`BoundSecrets` (`SecretFetch`, `IngestionRepository#listSecretFetches`); **slice 5b** `RecordSecretFetch` (`IngestionRepository#recordSecretFetch`), the counter and `CountSecretFetch` (`IngestionMetrics`, on the shared registry; the unheld gauge of the same registry is slice 7's) |
+| `testrequest.go` | 196 | **ported, slice 5b** (`IngestionTestRequest`; `IngestionRepository#queueTest`, `#findTest`) |
 | `unheld.go` | 168 | slice 7 (the unheld count, its gauge and WARN line; also the second half of an answer's `runtimeNotice`, which slice 2 leaves unset) |
 | `retention.go` | 195 | slice 7 |
 | `trace.go` | 243 | slice 6 |
@@ -88,7 +88,7 @@ Tests of package `ingestion`:
 | `event_target_test.go` | **ported**: slice 1 every validation test (`DefinitionValidationTest`); **slice 3** `TestFileRoundTripOfTheNewFields`, `TestFileRefusesAnUnknownTargetField` (`IngestionFileTest#theNewFieldsRoundTrip`); **slice 4** `TestEventTargetIgnoresTheEntrysTargetURL` (`ConfigEntriesTest#eventTargetIgnoresTheEntrysTargetUrl`) |
 | `config_test.go` | partly, slice 1: the reference tests (`TestReference*` but the file-form ones, `TestDeliveryUrlMayBeLeftOutOnlyByAReference`). **Slice 3:** `TestReferenceInTheFlatFileForm`, `TestReferenceInTheFileFormForBuiltInKindsAndOwnCode`, `TestFlatFileRefusesSettingsBesideConfig` (`IngestionFileTest#aReferenceInTheFlatForm`); **slice 4** the effective-definition tests (`TestInlineDefinitionIsItsOwnEffectiveDefinition` onward: `ConfigEntriesTest`, test for test) |
 | `hardening_test.go` | **ported**: slice 1: `TestCheckSourceHost`, `TestValidate_SourceAddresses` (`SourceAddressGuardTest`), `TestSteersSecrets_ExtensionSettings`, `TestSteersSecretsExcept_ExtensionSettings`, `TestUsesRuntimeIdentity`, the validation half of `TestSftpHostKey` (`SecretSteeringTest`), `TestCarriedKinds` (`SourceKindsTest`). **Slice 2:** `TestCheckAuthor`, `TestCheckAuthor_SuppliedSecrets`, `TestRequireKindPermission_*`, the authoring half of `TestSftpHostKey` (`IngestionAuthoringTest`). **Slice 5a:** `TestStripNUL` (`IngestionRuntimeTest#stripNul`) |
-| `runtime_test.go` | partly, slice 1: `TestCarries`, `TestRunKind` (`SourceKindsTest`). **Slice 5a:** `TestSupportedContract` (`IngestionRuntimeTest#supportedContract`). `TestTestRequest_EffectiveStatus` → slice 5b |
+| `runtime_test.go` | **ported**: slice 1 `TestCarries`, `TestRunKind` (`SourceKindsTest`); slice 5a `TestSupportedContract` (`IngestionRuntimeTest#supportedContract`); **slice 5b** `TestTestRequest_EffectiveStatus` (`IngestionTestRequestTest#effectiveStatus`) |
 | `repository_pg_test.go` | **ported**: slice 1 every `TestRepository_*` (`IngestionRepositoryTest`); slice 2 every `TestResolver_*` (`IngestionResolverTest`) |
 | `foreign_key_cleanup_pg_test.go` | partly, slice 1: `TestRepository_DeleteRemovesTheRuntimeRows` (in `IngestionRepositoryTest.deleteTakesTheVersionsStateAndRuntimeRowsWithIt`). `TestPrune_RemovesRowsOfIngestionsThatNoLongerExist` → slice 7 |
 | `application_type_pg_test.go` | **ported, slice 2** (`ApplicationTypeGuardTest`; with Go `d061e387`'s type on update, which Java did not have) |
@@ -97,7 +97,7 @@ Tests of package `ingestion`:
 | `file_test.go`, `set_test.go` | **ported, slice 3** (`IngestionFileTest`, test for test; `IngestionFileGoVectorsTest` holds the reader and writer to Go's answers) |
 | `config_pg_test.go` | partly, **slice 4**: `TestSectionNameIsTheOneThePlatformConfigReserves`, `TestResolveReadsTheEntryOfTheIngestionsClient`, `TestNamingConfig_*`, `TestConfigNamed_*` (`ConfigEntriesRepositoryTest`), and the resolution `TestPoll_ListsAnIngestionOnlyWhileItsEntryIsUsable` and `TestPoll_AnEntryIsPerClient` rely on (`#resolveListedGivesTheEffectiveDefinitionAndLeavesOutTheUnusable`). **Slice 5a:** the poll and fair-share tests (`TestPoll_*`, `TestFairShare_DoesNotCountAnIngestionWhoseEntryIsNotUsable`: `IngestionRuntimeRepositoryTest`): **ported** |
 | `fairshare_test.go`, `fairshare_pg_test.go`, `hardening_pg_test.go` | **ported, slice 5a** (`IngestionRuntimeTest`, `IngestionRuntimeRepositoryTest`, test for test) |
-| `runtime_pg_test.go` | partly, **slice 5a**: every test but `TestTestRequest_Lifecycle`, `TestTestRequest_ExpiresWhenTakenButUnanswered` (5b) and `TestPrune`, `TestPrune_BudgetIsBounded`, `TestRetentionMaxChunks` (7) (`IngestionRuntimeRepositoryTest`) |
+| `runtime_pg_test.go` | partly: **slice 5a** every test but the five below (`IngestionRuntimeRepositoryTest`); **slice 5b** `TestTestRequest_Lifecycle`, `_ExpiresWhenTakenButUnanswered` (`IngestionTestRequestTest`). `TestPrune`, `TestPrune_BudgetIsBounded`, `TestRetentionMaxChunks` → 7 |
 | `robustness_pg_test.go` | partly, **slice 5a**: the instance guard, release, placement and return-cap tests (`IngestionRuntimeRepositoryTest`). `TestUnheld`, `TestUnheldGauge`, `TestCountUnheld_LogsOneLine` → slice 7 |
 | `trace_test.go`, `trace_pg_test.go` | slice 6 |
 
@@ -118,11 +118,11 @@ Tests of package `ingestion`:
 | File | Lines | Slice |
 |---|---|---|
 | `api.go`, `dto.go` | 641, 441 | **partly, slice 2**: every route but `getIngestionDefinition`; `dto.go` but the set and test (5) shapes. **Slice 3:** `getIngestionDefinition`, the set shapes (`IngestionSetApi`) |
-| `tests.go` | 220 | 5b (test connection needs the runtime's pull) |
+| `tests.go` | 220 | **ported, slice 5b** (`IngestionTestApi`, `IngestionDtos.IngestionTestResponse`) |
 | `sets.go` | 264 | **ported, slice 3** (`IngestionSetApi`) |
 | `config.go`, `secrets.go` | 211, 95 | **ported, slice 4** (`IngestionConfigApi`) |
 | `trace.go` | 231 | 6 |
-| tests: `api_pg_test.go`, `hardening_pg_test.go`, `client_ref_test.go` | | **ported, slice 2** (`IngestionApiTest`), the definition file's checks **slice 3**; `TestSourceAddressGuard`'s test-connection half (5b) |
+| tests: `api_pg_test.go`, `hardening_pg_test.go`, `client_ref_test.go` | | **ported, slice 2** (`IngestionApiTest`), the definition file's checks **slice 3**; `TestSourceAddressGuard`'s test-connection half **slice 5b** (`IngestionTestConnectionApiTest#sourceAddressGuard`) |
 | tests: `sets_pg_test.go` | | **ported, slice 3** (`IngestionSetApiTest`, test for test) |
 | tests: `config_pg_test.go`, `config_secrets_pg_test.go`, `ready_pg_test.go` | | **ported, slice 4** (`IngestionConfigApiTest`, test for test but `ready_pg_test.go`'s `TestSetApplyActiveIsTriState`, whose set behaviour slice 3 ported as `IngestionSetApiTest#activeIsEnforcedOnlyWhenTheFileSaysIt`; see "Slice 4") |
 | tests: `trace_pg_test.go` | | 6 |
@@ -131,12 +131,12 @@ Tests of package `ingestion`:
 
 | File | Lines | Slice |
 |---|---|---|
-| `api.go`, `dto.go` | 522, 234 | partly, **slice 5a**: poll, release, report, state, `RequireIngestionRuntime`, `runtimeReach`, `knownBuiltins`, the 426, the report's body limit (`IngestionRuntimeApi`, `IngestionRuntimeDtos`). `createJobs`, `getSecret`, `fromTest`, `RuntimeTest`/`TestAnswer`'s recording, `JobRecord`…`CreateJobsResponse`, `SecretValue`, `FC_INGESTION_JOBS_MAX_BYTES` → 5b; `traces`, `traceWindows`, `RuntimeTrace`, the trace DTOs → 6 |
-| `jobs.go`, `events.go`, `secrets.go` | 266, 155, 192 | 5b (`secrets.go` is also where the secret reference resolver meets the runtime: `shared.secretref` is ready) |
+| `api.go`, `dto.go` | 522, 234 | partly: **slice 5a** poll, release, report, state, `RequireIngestionRuntime`, `runtimeReach`, `knownBuiltins`, the 426, the report's body limit (`IngestionRuntimeApi`, `IngestionRuntimeDtos`); **slice 5b** the jobs and secret routes, `fromTest`, `RuntimeTest`, `TestAnswer`'s recording, `JobRecord`…`CreateJobsResponse`, `SecretValue`, `FC_INGESTION_JOBS_MAX_BYTES`. `traces`, `traceWindows`, `RuntimeTrace`, the trace DTOs → 6 |
+| `jobs.go`, `events.go`, `secrets.go` | 266, 155, 192 | **ported, slice 5b** (`IngestionRuntimeApi#createJobs`, `RuntimeJobs`, `IngestionRecords`, `RuntimeSecrets`, `PlatformConfigRules#fetchBoundSecretForIngestionRuntime`) |
 | `traces.go` | 254 | 6 |
-| tests: `api_test.go`, `api_pg_test.go`, `hardening_pg_test.go`, `robustness_pg_test.go` | | partly, **slice 5a** (`IngestionRuntimeApiTest`): every test of poll, release, report and state; the jobs and secret routes of `TestRuntimeRoutes_*`, `TestJobs_*`, the jobs half of `TestRuntime_DatabaseClock`, `TestIngestionTest_*` → 5b; `TestIngestion_UnheldNotice` → 7 |
-| tests: `jobs_pg_test.go`, `jobs_test.go`, `events_pg_test.go`, `payload_pg_test.go`, `secrets_ref_pg_test.go` | | 5b |
-| tests: `config_pg_test.go` | | slice 4 ported the ten tests that make no runtime call (`IngestionConfigApiTest`); **slice 5a** `TestConfig_PollGivesTheRuntimeTheEffectiveSource` (`IngestionRuntimeApiTest#configPollGivesTheRuntimeTheEffectiveSource`); `_SecretsCallAllowsOnlyNamesOfTheEffectiveLiveSource`, `_JobsUseTheValuesTargetUrl`, `_TestsAreQueuedWithTheEffectiveDefinition` → 5b, and the polls inside two of slice 4's tests were left out |
+| tests: `api_test.go`, `api_pg_test.go`, `hardening_pg_test.go`, `robustness_pg_test.go` | | **ported** but `TestIngestion_UnheldNotice` (→ 7): slice 5a every test of poll, release, report and state (`IngestionRuntimeApiTest`); **slice 5b** the jobs and secret routes of `TestRuntimeRoutes_*` (`IngestionRuntimeApiTest#routes`), their body limits (`IngestionRuntimeJobsApiTest#theJobsCallHasItsOwnBodyLimit`), `TestJobs_*` and the jobs half of `TestRuntime_DatabaseClock` (`IngestionRuntimeJobsApiTest`), `TestIngestionTest_*` (`IngestionTestConnectionApiTest`) |
+| tests: `jobs_pg_test.go`, `jobs_test.go`, `events_pg_test.go`, `payload_pg_test.go`, `secrets_ref_pg_test.go` | | **ported, slice 5b** (`IngestionRuntimeJobsApiTest`, `IngestionRuntimeSecretsApiTest`, `IngestionRecordsTest`) but the prune half of `TestSecrets_FetchIsSecurityTelemetryNotAnAuditRow` (→ 7) |
+| tests: `config_pg_test.go` | | **ported**: slice 4 the ten tests that make no runtime call (`IngestionConfigApiTest`); slice 5a `TestConfig_PollGivesTheRuntimeTheEffectiveSource`; **slice 5b** `_SecretsCallAllowsOnlyNamesOfTheEffectiveLiveSource` (`IngestionRuntimeSecretsApiTest`), `_JobsUseTheValuesTargetUrl` (`IngestionRuntimeJobsApiTest`), `_TestsAreQueuedWithTheEffectiveDefinition` (`IngestionTestConnectionApiTest`). The polls inside two of slice 4's tests stay left out |
 | tests: `traces_pg_test.go`, `traces_test.go` | | 6 |
 
 Outside the four packages and not in any slice above: the pages (`internal/ui/pages/ingestion*`,
@@ -1101,48 +1101,233 @@ The six survivors, each equivalent:
   against a Go process.
 - The SDKs, the console and fcdev were not regenerated or run against the routes.
 
-## Slice 5b: the plan
+## Slice 5b: jobs, events, the secret hand-out, test connection
 
-The rest of slice 5, on top of 5a. Each item names the Go file, the Java place 5a left for it and the
-tests that come with it.
+The Java commit is `INGESTION_SLICE_5B_COMMIT_HASH`.
 
-- **Jobs** (`jobs.go`, `runtimeapi/jobs.go`; `ing_job_keys`): `POST
-  /api/ingestion-runtime/v1/ingestions/{id}/jobs?runtimeId=` (`ingestionRuntimeCreateJobs`; its path,
-  `CreateJobsRequest`, `JobRecord`, `CreateJobsResponse`, `JobResult` from Go's lock), under its own
-  body limit `FC_INGESTION_JOBS_MAX_BYTES` (10 MiB; add it to `IngestionRuntimeSettings`), the
-  dispatch jobs made under the ingestion's own target (resolved as the save did, the connection's
-  service account signing), the lease checked in the transaction that makes them (Go's
-  `IngestionLeaseShareHeld`, `FOR SHARE`), `CLIENT_NOT_ACTIVE`, the keys claimed in a stable order (the
-  first record of a key wins). Register it in `IngestionRuntimeApi.register` through `requireRuntime`.
-  Tests: `runtimeapi/jobs_pg_test.go`, `jobs_test.go`, `hardening_pg_test.go` `TestJobs_*` and the
-  jobs half of `TestRuntime_DatabaseClock`, the jobs and secrets requests of `api_test.go`'s route
-  table and body limits (add them to `IngestionRuntimeApiTest#routes`), `config_pg_test.go`
-  `TestConfig_JobsUseTheValuesTargetUrl`.
-- **Events** (`runtimeapi/events.go`): an EVENT target's records become events through the payload
-  table, as `POST /api/events/batch` inserts them. Tests: `events_pg_test.go`, `payload_pg_test.go`.
-- **The secret fetch** (`secretfetch.go`'s `RecordSecretFetch` and metrics, `runtimeapi/secrets.go`):
-  `GET /api/ingestion-runtime/v1/ingestions/{id}/secrets/{name}?runtimeId=`
-  (`ingestionRuntimeGetSecret`, `SecretValue`), Go's `FetchBoundSecretForIngestionRuntime` beside
-  `PlatformConfigRules#handedOut` (slice 4's note: no audit row for a fetch, an `ing_secret_fetches`
-  row and a log line; a refused fetch audited, `SECRET_FETCH_REFUSED`), the names checked with the
-  cautious `SecretSlots.secretNames` of the effective live source. Tests: `secrets_ref_pg_test.go`,
-  `config_pg_test.go` `TestConfig_SecretsCallAllowsOnlyNamesOfTheEffectiveLiveSource`, the secret half of
-  `hardening_pg_test.go` `TestJobs_InactiveClientIsRefused`.
-- **Test connection** (`testrequest.go`, `api/tests.go`): `POST /api/ingestion-tests`, `GET
-  /api/ingestion-tests/{id}` (Go's lock), `QueueTest`, `FindTest`, `EffectiveStatus`, and the two places
-  5a marked `INGESTION-5B`: in `IngestionRuntimeRepository#poll`, before the answer, Go's `claimTests`
-  (at most 10 a poll, `FOR UPDATE SKIP LOCKED`, the kinds the runtime carries, the caller's reach) and
-  in `IngestionRuntimeApi#poll` their rendering (`fromTest`: id `ing_test` and code `test` for an
-  unsaved definition, version 0) into `PollResponse.tests` (today `List.of()`); in
-  `IngestionRuntimeRepository#record` and `IngestionRuntimeApi#report`, Go's `answerTest`
-  (`completeTest` by the claiming runtime while open, the excerpt kept only if the tested definition
-  keeps failed payloads, NUL dropped from the excerpt and every step). The step length check is 5a's.
-  Tests: `runtime_test.go` `TestTestRequest_EffectiveStatus`, `runtime_pg_test.go`
-  `TestTestRequest_Lifecycle`, `_ExpiresWhenTakenButUnanswered`, `api_pg_test.go`
-  `TestIngestionTest_Lifecycle`, `_PermissionAndReach`, `api/hardening_pg_test.go`
-  `TestSourceAddressGuard`'s test half, `config_pg_test.go` `TestConfig_TestsAreQueuedWithTheEffectiveDefinition`.
-- Lock: the jobs and secret paths of the runtime API and the two `/api/ingestion-tests` paths
-  (`LockfileTest`, `LockfileCoverageTest` counts move again).
+The second half of slice 5, on top of 5a: what a runtime makes (dispatch jobs, or events for an
+EVENT target, through the payload table), the hand-out of the secrets an ingestion binds, and test
+connection (queued by an operator, taken by a poll, answered by a report). The four places 5a marked
+`INGESTION-5B` are filled and the markers gone.
+
+### What Go this mirrors
+
+| Go | Part | State in this port |
+|---|---|---|
+| `jobs.go` | `CheckRuntimeKind`, `CheckRuntime`, `ClientActive`, `JobKey`, `WithJobKeys` (`FOR SHARE`, keys in a stable order) | mirrored (`IngestionRuntimeRepository`); `JobKeysRetention` is slice 7's prune |
+| `runtimeapi/jobs.go` | `createJobs`, `requireRuntimeIngestion`, `resolveTarget`, `item`, `effective`, `FC_INGESTION_JOBS_MAX_BYTES` | mirrored (`IngestionRuntimeApi#createJobs`, `RuntimeJobs`, `IngestionRecords`, `IngestionRuntimeSettings`) |
+| `runtimeapi/events.go` | `createEvents`, `eventData`, `isJSONContentType`, `eventDedupID`; `event.Repository.Ingest`'s `dropDuplicates`, `IDsByDeduplicationID` | mirrored (`RuntimeJobs#createEvents`, `IngestionRecords`; `EventRepository#storedDeduplicationIds`, `#idsByDeduplicationId`) |
+| payload-table hand-off §9.7 | jobs prepared as §9.5 before the transaction, events as §9.1, refusals per record | mirrored (`DispatchJobLifecycle#prepare`, `#insertPrepared` on the jobs' transaction; `EventRepository#ingest`; `PayloadRefusals#itemError`) |
+| `runtimeapi/secrets.go`, `secretfetch.go`'s write and metrics, `platformconfig` `FetchBoundSecretForIngestionRuntime` | the hand-out, its telemetry, the refusal's audit row | mirrored (`RuntimeSecrets`, `PlatformConfigRules#fetchBoundSecretForIngestionRuntime` beside `#handedOut`, `IngestionRepository#recordSecretFetch`, `IngestionMetrics`) |
+| `testrequest.go`, `runtime.go`'s `claimTests`, `report.go`'s `answerTest`, `runtimeapi/api.go`'s `fromTest` | test requests, claimed by the poll, answered by the report | mirrored (`IngestionTestRequest`, `IngestionRepository#queueTest`, `#findTest`; the poll and the report) |
+| `api/tests.go` | `POST /api/ingestion-tests`, `GET /api/ingestion-tests/{id}` | mirrored (`IngestionTestApi`, `IngestionDtos.IngestionTestResponse`) |
+
+### Changes
+
+- `platform/ingestion/` (new): `IngestionRecords` (a record's refusals, the event's data, Go's
+  `json.Valid`, the deduplication id), `IngestionTestRequest` (statuses, outcomes, result, queue,
+  find, claim, answer), `IngestionMetrics` (`fc_ingestion_secret_fetch_total{outcome}`). `api/` (new):
+  `RuntimeJobs`, `RuntimeSecrets`, `IngestionTestApi`.
+- Changed: `IngestionRuntimeRepository` (refusals `RuntimeKindNotCarried`, `ClientNotActive`;
+  `checkRuntimeKind`, `checkRuntime`, `clientActive`, `JobKey`, `withJobKeys`; the poll claims tests,
+  `PollResult.tests`; `Report.tests` recorded); `IngestionRepository` (`recordSecretFetch`,
+  `queueTest`, `findTest`); `IngestionRuntime#compareCodePoints` (Go's string order);
+  `IngestionRuntimeSettings` (`jobsMaxBytes`, `FC_INGESTION_JOBS_MAX_BYTES`, `withReportMaxBytes`,
+  `withJobsMaxBytes`); `IngestionRuntimeApi` (the state carries the services, the job lifecycle, the
+  event repository, the connections and the audit log; the jobs and secret routes;
+  `requireRuntimeIngestion`; the poll renders tests; the report reads test answers);
+  `IngestionRuntimeDtos` (`RuntimeTest`, `JobResult`, `CreateJobsResponse`, `SecretValue`);
+  `IngestionApi` mounts `IngestionTestApi`; `IngestionDtos.IngestionTestResponse`.
+- Outside the ingestion package: `PlatformConfigRules#fetchBoundSecretForIngestionRuntime` (no audit
+  row, no reveal permission; decrypts and resolves through `handedOut`, which stays private and the
+  one place a plaintext leaves); `DispatchJobLifecycle#insertPrepared` (prepared jobs on the caller's
+  transaction); `EventRepository#storedDeduplicationIds`, `#idsByDeduplicationId`;
+  `PayloadRefusals#itemError`; `EntityType.INGESTION_TEST` (`itr`, Go's prefix); `Platform` (the
+  runtime API's wiring, the jobs and events over the platform's payload service); `Server` (the
+  counter on the registry).
+- `openapi.lock.json`: 4 paths / 4 operations (`ingestionRuntimeCreateJobs`,
+  `ingestionRuntimeGetSecret`, `testIngestionConnection`, `getIngestionTest`) and 8 schemas
+  (`CreateJobsRequest`, `JobRecord`, `CreateJobsResponse`, `JobResult`, `SecretValue`,
+  `TestIngestionRequest`, `IngestionTestResponse`, `IngestionDefinition`, the last named by
+  `TestIngestionRequest` and new to this lock) copied from Go's lock without `x-sdk` by a script that
+  checks each copied entry equals Go's, that every schema already here that they name (`ErrorModel`,
+  `Target`, …) equals Go's, that no old entry changed and that the file's own format (sorted keys,
+  two spaces, Go's HTML escaping) is reproduced; a patience diff is 510 insertions and nothing else.
+  217 paths, 290 operations.
+- No migration (`ing_job_keys` V42, `ing_test_requests` V41, `ing_secret_fetches` V44).
+- No new platform event type, role or permission (the events and the catalogue counts stay: 155
+  event types, 24 roles, 248 role permissions).
+- Tools: `tools/ingestion-go-vectors/gen-records.sh` and `records/main.go`; resource
+  `ingestion/go-records-vectors.jsonl.gz` (1,072 cases).
+- Tests (new): `IngestionRecordsTest`, `IngestionTestRequestTest`, `IngestionJobKeysTest`,
+  `api/IngestionRuntimeJobsApiTest`, `api/IngestionRuntimeSecretsApiTest`,
+  `api/IngestionTestConnectionApiTest`, `api/RuntimeApiHarness` (their server). Changed:
+  `IngestionRuntimeApiTest` (the route table gains the jobs and secret routes; its server's new state),
+  `IngestionRuntimeTest` (the jobs limit's setting), `LockfileTest` (217, 290), `LockfileCoverageTest`
+  (34 ingestion routes), `ServerTest` (the counter on `/metrics`).
+
+### How the parity was checked
+
+`gen-records.sh` takes Go's `JobRecord`, the field limits, `tooLong`, `tooLongPtr`, `item`'s switch of
+refusals, `eventDedupID`, `eventData` and `isJSONContentType` word for word and records 1,072 answers
+(spec §13.5); `IngestionRecordsTest` holds this port to all, byte for byte for the event's data. The
+routes are held to Go by its tests, ported test for test, and every answer is checked against the
+lockfile's schema.
+
+### Go tests and their Java homes
+
+| Go | Java |
+|---|---|
+| `runtimeapi/jobs_pg_test.go` `TestJobs_*` (8) | `IngestionRuntimeJobsApiTest`, test for test |
+| `runtimeapi/jobs_pg_test.go` `TestSecrets_*` (5) | `IngestionRuntimeSecretsApiTest`, test for test (the prune half of `_FetchIsSecurityTelemetryNotAnAuditRow` → slice 7) |
+| `runtimeapi/jobs_test.go` (2) | `IngestionRecordsTest#itemRefusesWhatDoesNotFit`; `_ItemTakesEverythingButTheRecordFromTheTarget` over HTTP in `IngestionRuntimeJobsApiTest#builtFromTheIngestionsTarget` (the job is built by the route here; every field is asserted on the stored job) |
+| `runtimeapi/events_pg_test.go` (6) | `IngestionRuntimeJobsApiTest`, test for test (the fan-out through the real `FanOut`) |
+| `runtimeapi/payload_pg_test.go` | `IngestionRuntimeJobsApiTest#payloadTableWrites` |
+| `runtimeapi/secrets_ref_pg_test.go` | `IngestionRuntimeSecretsApiTest#referenceResolvedAndFailuresMapped` |
+| `runtimeapi/hardening_pg_test.go` `TestJobs_SameKeyInOneRequestFirstRecordWins`, `_InactiveClientIsRefused`, `_LeaseCheckedWithTheJobs`, the jobs half of `TestRuntime_DatabaseClock` | `IngestionRuntimeJobsApiTest`; the secret half of `_InactiveClientIsRefused` is `IngestionRuntimeSecretsApiTest#inactiveClientRevealsNoSecret` |
+| `runtimeapi/api_test.go` the jobs and secret requests of `TestRuntimeRoutes_*`, `TestRuntimeRoutes_BodyLimits`' and `_BodyLimitsAreConfigurable`'s jobs lines | `IngestionRuntimeApiTest#routes` (both refusal tests run over them), `IngestionRuntimeJobsApiTest#theJobsCallHasItsOwnBodyLimit` |
+| `runtimeapi/api_pg_test.go` `TestIngestionTest_Lifecycle`, `_PermissionAndReach` | `IngestionTestConnectionApiTest`, test for test |
+| `runtimeapi/config_pg_test.go` `TestConfig_SecretsCallAllowsOnlyNamesOfTheEffectiveLiveSource`, `_JobsUseTheValuesTargetUrl`, `_TestsAreQueuedWithTheEffectiveDefinition` | `IngestionRuntimeSecretsApiTest`, `IngestionRuntimeJobsApiTest`, `IngestionTestConnectionApiTest` (the entry written directly; the private-address half of `_JobsUseTheValuesTargetUrl` is slice 4's and refuses nothing here, the Java ruling) |
+| `runtime_test.go` `TestTestRequest_EffectiveStatus`, `runtime_pg_test.go` `TestTestRequest_Lifecycle`, `_ExpiresWhenTakenButUnanswered` | `IngestionTestRequestTest`, test for test |
+| `api/hardening_pg_test.go` `TestSourceAddressGuard`'s test half | `IngestionTestConnectionApiTest#sourceAddressGuard` |
+
+New beyond Go: eight concurrent requests with the same twenty keys (half of them in the reverse
+order) in real transactions, each key one job and one key row and every answer naming it
+(`concurrentDuplicateRequestsMakeEachKeyOnce`, five rounds); concurrent event resends, each answer an
+event stored under its key and a later resend storing nothing (`concurrentEventResendsEachAnswerAStoredEventOfTheKey`); a takeover poll waiting on the lease row the jobs
+hold (`IngestionJobKeysTest#aTakeoverWaitsForTheJobsBeingMade`); no key outliving a create that
+failed; what a refused request leaves (no row; an offloaded segment, as Go leaves it); the store down
+(the inline fallback, `PAYLOAD_STORE_UNAVAILABLE` per record, no key so the retry makes it) and the
+switch off; every refusal of the secret hand-out in one table (never polled, another runtime's lease,
+an expired lease, paused, deleted, draft only, a name the source does not use, a name only other
+ingestions bind, a value set only for another application or client, not set, a `PLAIN` value), each
+audited, none answering a value; a reference outside the allow-list; the stale cache serving a value
+while the store is down and refusing past `FC_SECRET_REFERENCE_MAX_STALE`; the value in no log line,
+audit row, fetch row, event or error body; what a runtime account can fetch; every test request
+status against every runtime action (`everyStatusAgainstEveryAction`, 10 rows); polls racing for the
+same requests (`SKIP LOCKED`); the claim's bound, order and reach; a request that cannot be tried;
+NUL in an answer; the counter on `/metrics`.
+
+### Tests
+
+Run on this tree: `make test-one T='IngestionRecordsTest,IngestionTestRequestTest,IngestionJobKeysTest,IngestionRuntimeJobsApiTest,IngestionRuntimeSecretsApiTest,IngestionTestConnectionApiTest,IngestionRuntimeApiTest,IngestionRuntimeTest'`
+and the suites the change touches (`io.flowcatalyst.platform.ingestion.**.*Test`, `platformconfig`,
+`shared.payloadstore`, `dispatchjob`, `event`, `ingest`, `shared.secretref`, `shared.tsid`, `LockfileTest`,
+`LockfileCoverageTest`, `RouteGroupTest`, `SchemaValidationTest`, `SpecRoutesTest`, `EnvTest`,
+`IngestionSwitchIntegrationTest`, `ServerTest`, `MetricsReadyTest`, `PayloadPipelineTest`,
+`FunctionDispatch*Test`: 1,741 tests with no failure, run on the final tree). The slice's new classes: `IngestionRecordsTest` 5 (1,072 vectors),
+`IngestionTestRequestTest` 9, `IngestionJobKeysTest` 3, `IngestionRuntimeJobsApiTest` 26,
+`IngestionRuntimeSecretsApiTest` 11, `IngestionTestConnectionApiTest` 4; `IngestionRuntimeApiTest` keeps 27
+over seven routes. The four concurrent tests (`concurrentDuplicateRequestsMakeEachKeyOnce`,
+`concurrentEventResendsEachAnswerAStoredEventOfTheKey`, `IngestionTestRequestTest#concurrentPollsTakeEachRequestOnce`,
+`IngestionJobKeysTest#aTakeoverWaitsForTheJobsBeingMade`) were run 20 times in a row, each a fresh Maven
+test run: 20 of 20 passed, no failure. The full reactor was not run for this slice (the owner's word: it is run once at
+the end of the port).
+
+**Mutants: 104** defined, each applied alone by a script that replaced one string, ran the named
+classes through the reactor (`mvn -o -pl server -am test -Dtest=… -Dsurefire.timeout=600`) and restored
+the file from a copy outside the repository (runner and definitions in the session's scratch
+directory, not committed; every mutated file compared with its copy afterwards). None failed to
+compile. **103 killed, 1 survived.** Eight survivors of the first run were killed by tests added for
+them: T7 (`SKIP LOCKED` removed: `IngestionTestRequestTest#aPollSkipsARequestAnotherTransactionHolds`),
+R4 (the correlation id and subject checked in the other order: two vectors added), A11 (an EVENT
+target's lease check removed: `#eventTargetNeedsTheLeaseAndAnActiveClient`), S18 (the counter scraped
+as 0: the collector read in `#fetchIsSecurityTelemetryNotAnAuditRow`), Q7, Q8 (an unsaved test's scope
+and application reach: `IngestionTestConnectionApiTest#permissionAndReach`, which had been refused
+for the runtime identity first), Q11 (the notice on an answered request), Q14 (empty steps written).
+
+| Mutants | Killed by |
+|---|---|
+| runtime checks and keys: the kind check, the lease check (twice), the client check (twice), `FOR SHARE`, the lease check in the transaction, the keys unsorted, `existing` never set, `ON CONFLICT` dropped, Go's string order as UTF-16 (J1–J10, J12) | `IngestionRuntimeJobsApiTest` (`kindAndLease`, `inactiveClientIsRefused`, `leaseCheckedWithTheJobs`, `concurrentDuplicateRequestsMakeEachKeyOnce`: half its requests reversed, so unsorted keys deadlock), `IngestionRuntimeSecretsApiTest`, `IngestionJobKeysTest` |
+| the poll and the report: no claim, no answer (J13, J14) | `IngestionTestRequestTest`, `IngestionTestConnectionApiTest` |
+| test requests: the status, expiry, kind, client and application filters, the bound, `SKIP LOCKED`, the order, a config entry handed out, the excerpt kept regardless, NUL kept, the taker, the status and the expiry of an answer, the expiry's edge, an answer expiring, the TTL, the asker not stored, the names not filled in (T1–T19) | `IngestionTestRequestTest` (`everyStatusAgainstEveryAction`, `aPollTakesTenOldestFirstWithinItsReach`, `aPollSkipsARequestAnotherTransactionHolds`, …), `IngestionTestConnectionApiTest` |
+| records: Java's blank, UTF-16 lengths, an exclusive limit, the order, `+json`, case, the nesting bound, leading zeros, `text/plain`, Jackson's escaping, the dedup id, a blank type, control characters (R1–R13) | `IngestionRecordsTest` (Go's answers), `IngestionRuntimeJobsApiTest` |
+| the jobs route: live, the client for a lease, the 409 of a target, the connection's signer, an entry not ready, the metadata, the connection, the event dedup lookup, the in-request repeat, `existing`, the event lease check, keys never built, test answers and tests not passed, `ing_test` for a saved one, the report's limit for jobs, an event refusal's words, a payload refusal's words, a refused event counted, the insert a no-op, the latest event answered, an existing job made too (A1–A22) | `IngestionRuntimeJobsApiTest`, `IngestionTestConnectionApiTest` |
+| the secret hand-out: the name check, the stored definition's names, the fetch row, the audit row, an error audited, the 503, the value logged, the counters, `Cache-Control`, a global fallback, a reference not resolved, `PLAIN` handed out, the audit row's client, no lease check, the fetch count, the collector, the registration (S1–S19) | `IngestionRuntimeSecretsApiTest`, `ServerTest#metricsIncludeTheIngestionSecretFetchCounter` |
+| test connection routes: each permission, scope and reach check, the source guard, the authoring check, a missing entry, `config: true` without a code, the notice, both forms at once, the saved one's entry, empty steps, the code untrimmed (Q1–Q15) | `IngestionTestConnectionApiTest` |
+| settings: `FC_INGESTION_JOBS_MAX_BYTES` not read, the default (W1, W2) | `IngestionRuntimeTest`, `IngestionRuntimeJobsApiTest` |
+
+The survivor, equivalent: **J11, the keys claimed in the reverse order.** Any one total order keeps two
+requests from deadlocking, and the sort is stable either way, so the first record of a key still
+claims it. Kept in Go's order, so that a Go and a Java platform on one database take shared keys in
+the same order.
+
+### Deviations from Go
+
+1. **As in every slice**: huma's 422 is 400 `VALIDATION` (a record with a field it may not carry, more
+   than 1,000 records, an unknown outcome); the operator routes' body limit is 1,000,000 bytes; a
+   corrupt test request read by id is 500 `CORRUPT_ROW` (Go 500 `REPO`).
+2. **The delivery URL is not guarded** (the Java ruling, slice 2): Go's `NewJobFromItem` refuses each
+   record of a target whose URL (the definition's or the entry's) is a private or loopback address.
+3. **No app key, no secret handed out**: the fetch of a `SECRET` without `FLOWCATALYST_APP_KEY` is 500
+   `REVEAL` (this port's rule, `function-context.md` §1); Go's repository behaves the same way, but
+   resolves a reference without a key.
+4. **The event repository's ingest makes no duplicate lookup** (the payload-table port's recorded
+   difference), so the ingestion's events make Go's lookup themselves before calling it
+   (`storedDeduplicationIds`), with Go's effect.
+5. **A JSON record nested deeper than the platform's JSON reader takes** (Jackson's depth and number
+   length limits; `encoding/json` reads to 10,000 deep) is valid to the rule (`IngestionRecords`
+   follows Go) but answered "the record is JSON this platform cannot read …" instead of an event:
+   the legacy shape stores the data as a parsed tree. No runtime sends such a record.
+6. **`Cache-Control: no-store` on every answer of the secret call**, refusals included (Go sets it on
+   the value only).
+7. **Metrics on the shared registry** (this port's pattern; Go: a registry of its own on the metrics
+   listener). Same name and labels.
+8. **A claim's requests are handed out oldest first** (sorted after the `UPDATE … RETURNING`, whose
+   order Postgres does not promise; Go answers them in the order returned).
+9. **A payload refusal's words** are this port's refusal message after the code (`PAYLOAD_TOO_LARGE: …`),
+   as on the ingest batch routes here; Go's error text also names the job or event id.
+10. **The record's subject** is stored as `""` when absent, as Go's `event.New` does; this port's other
+    event writers store `null`.
+
+### Found in Go and mirrored as it is
+
+- **Concurrent event resends can store two events of one key**, both fanned out, and each request may
+  answer its own as new. The deduplication is a lookup before an insert in its own connection, and
+  `msg_events`'s unique index includes `created_at`; Go accepts the window (a runtime's retries are
+  sequential). A later resend answers the earliest. (The first version of this port's
+  concurrent test asserted that the answers agree, and failed on such a run.)
+- **A keyed record whose payload the payload table refuses, repeated later in the same request**: the
+  repeat was dropped as a duplicate before the insert, is not refused, finds no stored event of its key
+  and is answered its own (never stored) event id as created. Go has the same; reachable only with the
+  switch on and a key repeated within one request.
+- **The lease of an EVENT target's ingestion is checked before the insert, not with it**, so a request
+  that loses its lease meanwhile can repeat events the next holder makes under the same ids.
+- **An offloaded payload is written to the store before the lease is checked**: a refused request
+  leaves an unreferenced segment, which expires with the store.
+- **A runtime that said goodbye still "carries" its kinds** for the jobs and secret calls (only its
+  reported kinds are read, not its liveness).
+- **`applicationCode` is in a refused fetch's audit row only when the refusal came after the
+  application was read** (a lease or client refusal has none).
+- **The secret names are the cautious ones** (`SecretNames`: every text setting of an extension's
+  source), as Go's comment on `SecretNamesOf` says: a runtime may fetch a secret named by any text
+  setting of its extension source, a schema notwithstanding.
+- **A runtime is the id it sends** (slice 5a): see the decision below for what that lets it fetch.
+- **`SECRET_REFERENCE_UNAVAILABLE` is counted `error` and not audited** (Go's `KindInternal`), though
+  it answers 503 rather than 500.
+
+### Decisions for the owner
+
+1. **What a runtime account can fetch.** Any account holding `platform:ingestion:runtime:operate`
+   (anchor tier, bound to no application) can read every secret a live ingestion's effective source
+   binds, of every application and client, by naming a live runtime's id for a polled source (or
+   any id that polled with the kind for a shared one). It cannot read a secret no live definition
+   binds, a value at another application or client than the ingestion's, or one of a paused, draft-
+   only or inactive-client ingestion. Each read is recorded under the account's principal. Binding a
+   runtime id to the account that registered it (5a's decision 1) would confine an account to the
+   secrets of the ingestions its own runtimes hold.
+2. **Concurrent event resends**: close the window (a transaction-scoped advisory lock on the
+   ingestion and external id around the lookup and the insert) or leave it as Go does.
+3. **The event lease check**: make it in the insert's transaction as the jobs' is (both platforms), or
+   leave it.
+
+### Not verified
+
+- No Go runtime (`ingestor/`) called these routes; the wire shapes are Go's lock and Go's tests.
+- No real AWS: the references resolved through `FakeSecretStores`; the payload store was the in-memory
+  and failing test stores.
+- No Go platform shared a database with this port; `ing_job_keys` rows are Go's shape by the schema
+  and the statements, not by a Go read.
 
 ## The remaining slices
 
@@ -1152,6 +1337,19 @@ tests that come with it.
 | 3 | **done** (above) | 2 |
 | 4 | **done** (above) | 3 |
 | 5a | **done** (above) | 4 |
-| 5b | §"Slice 5b: the plan" above | 5a |
+| 5b | **done** (above) | 5a |
 | 6 | `trace.go`, `repository_trace.go`, `operations/trace.go`, `api/trace.go`, `runtimeapi/traces.go` | 5 |
 | 7 | `retention.go`, `unheld.go` (and the second `runtimeNotice` in `IngestionApi.runtimeNotices`), the metrics registry, the prune of `foreign_key_cleanup_pg_test.go` | 5, 6 |
+
+What slice 5b leaves for them:
+
+- **Slice 6 (traces).** `PollResponse.traces` is still `null` (left out); `IngestionRuntimeApi.State`
+  now carries the services, the audit log and the clock a traces route needs; the traces call takes
+  its own body limit as the jobs call does (`Routes#withBodyLimit`, Go's `MaxTraceBatchBytes`); the
+  new runtime routes' tests share `api/RuntimeApiHarness`, which slice 6 can extend.
+- **Slice 7 (retention, metrics, unheld).** Go's `Prune` removes what 5b writes: `ing_secret_fetches`
+  rows of runtimes unseen for 7 days (the prune half of `TestSecrets_FetchIsSecurityTelemetryNotAnAuditRow`
+  is left for it), `ing_job_keys` older than `JobKeysRetention` (7 days), and old `ing_test_requests`.
+  The metrics registry is `IngestionMetrics` (on the shared registry, registered in `Server.start`): the
+  `fc_ingestion_unheld` gauge goes beside the fetch counter there.
+

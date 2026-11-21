@@ -545,6 +545,8 @@ public record Server(Env env, Mode mode, Spa spa, PrometheusRegistry registry) {
             }
             if (scheduler != null) registry.register(scheduler.collector());
             registry.register(AuthAlarms.collector());
+            // fc_ingestion_secret_fetch_total{outcome} (docs/spec/ingestion.md §13.3): 0 until a runtime fetches.
+            registry.register(io.flowcatalyst.platform.ingestion.IngestionMetrics.collector());
             registry.register(DispatchJobLifecycle.collector());
             if (router != null) registry.register(router.mediationHttpVersionCollector());
             switch (mode) {

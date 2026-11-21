@@ -126,6 +126,16 @@ class ServerTest {
         assertThat(r.headers().firstValue("Content-Type").orElse("")).contains("text/plain");
     }
 
+    /// The ingestion runtime's secret-fetch counter (`docs/spec/ingestion.md` §13.3) is on the
+    /// metrics listener, every outcome from the start.
+    @Test
+    void metricsIncludeTheIngestionSecretFetchCounter() throws Exception {
+        var body = get(running.metricsPort(), "/metrics").body();
+        for (String outcome : new String[]{"success", "refused", "error"}) {
+            assertThat(body).contains("fc_ingestion_secret_fetch_total{outcome=\"" + outcome + "\"}");
+        }
+    }
+
     /// `docs/spec/jvm-memory.md`: the container fences the heap, so the
     /// alarm inputs — used-after-GC per pool against the ceiling, and time
     /// spent collecting — must be scrapeable, not just an application

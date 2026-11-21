@@ -38,6 +38,16 @@ public final class PayloadRefusals {
         };
     }
 
+    /// The error of an item whose payload was refused, starting with the refusal's code
+    /// (Go `PayloadItemResult`'s message): the ingestion runtime's jobs call answers it in
+    /// the record's own result.
+    public static String itemError(Refusal why) {
+        return switch (why) {
+            case Refusal.TooLarge _, Refusal.NotText _ -> why.code() + ": " + why.message();
+            case Refusal.StoreUnavailable _ -> why.code() + ": " + STORE_UNAVAILABLE_MESSAGE;
+        };
+    }
+
     /// Answers a single route whose payload was refused, in the error envelope.
     public static void write(Exchange ctx, Refusal why) {
         switch (why) {
