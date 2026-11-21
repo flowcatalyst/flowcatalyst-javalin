@@ -635,24 +635,38 @@ scheduler's HMAC token instead (`wire_public.go:113-133`).
 | Response | `{"ack": bool, "message"?: string}` | `processing.go:134-137` |
 | Auth | `Authorization: Bearer <HMAC-SHA256(jobID)>` verified via `DispatchAuthService.Verify` (constant-time compare) | `processing.go:158-165`, `auth.go:27-31` |
 
-**The endpoint always answers `ack:true` on every code path except two**
-(bad/missing auth, and a transient DB error loading the job) — matching
-router-spec §9's "answers the router with the outcomes of §4.2/§4.4 on
-the router's behalf... [poller owns retries]":
+**Java today (2026-11-21).** The endpoint answers `ack:true` except where the platform
+itself could not act on the job: bad or missing auth, a database error, a payload store
+that cannot be read, a delivery still in progress elsewhere, and an outcome that could not
+be written. The table below is Java's (`ProcessingApi`'s class Javadoc holds the same
+table); the Go evidence is the code this section was first read from, before the payload
+table and the stale-claim takeover (`docs/spec/dispatchjob.md` §2.3 and §2.4 describe
+both):
 
 | Condition | HTTP status | `ack` | Evidence |
 |---|---|---|---|
+| request body over 4 KiB | 400 | `true` | Go's own guard, `ProcessingApi.MAX_REQUEST_BODY_BYTES` |
 | malformed/empty `messageId` | 400 | `true` | `processing.go:149-152` |
 | bad/missing bearer token | 401 | `false` | `processing.go:158-165` — **the one deliberate NACK path**, so a forged callback cannot trigger a delivery |
-| DB error loading the job | 500 | `false` | `processing.go:167-173` — NACK so the queue redelivers |
+| DB error loading the job | 500 | `false` | `processing.go:167-173`: NACK so the queue redelivers (Go answers 503 since `2a8cd71e`; open with the owner, `dispatchjob.md` §2.4) |
 | job row gone (deleted) | 200 | `true` | `processing.go:174-178` |
 | job already terminal (`IsTerminal()`) | 200 | `true`, no delivery attempted | `processing.go:179-184` |
 | `GroupHeldBefore` DB error | 500 | `false` | `processing.go:196-203` |
 | group held (see below) | 200 | `true`, `"message":"group blocked"` | `processing.go:204-217` |
 | `Reschedule` (revert-to-PENDING) fails while held | 500 | `false` | `processing.go:205-211` — **NACK, not ack**, or the job would sit `QUEUED` with no queue message until stale recovery |
-| job already claimed by a concurrent delivery | 200 | `true`, no delivery | Java-only, `ProcessingApi.deliver` — see caveat below (Go has no equivalent guard) |
-| claim DB error | 500 | `false` | Java-only, `ProcessingApi.deliver` — see caveat below |
-| any successful/failed/deferred delivery attempt | 200 | `true` | `processing.go:240` |
+| payload store unavailable / not configured (an offloaded payload, read before the claim) | 503 | `false`, `"payload store unavailable"` / `"payload store not configured"`; no attempt, job not moved | `dispatchjob.md` §2.3 |
+| payload missing | 200 | `true`, `"payload missing"`; job `FAILED` (`PAYLOAD_MISSING`), no attempt, nothing sent | `dispatchjob.md` §2.3 |
+| failing the job with a missing payload fails | 500 | `false`, `"status update failed"` | `dispatchjob.md` §2.3 |
+| claim DB error | 500 | `false`, `"claim failed"` | `ProcessingApi.deliver`, see caveat below |
+| claim lost; the job reloaded is gone | 200 | `true`, `"job not found"` | `dispatchjob.md` §2.4 |
+| claim lost; the job is not `PROCESSING` (finished, or `PENDING` waiting for a retry the poller owns) | 200 | `true`, `"already claimed"`, no delivery | `ProcessingApi.lostClaim`, see caveat below |
+| claim lost; `PROCESSING` inside its lease | 200 | `false`, `"delivery in progress"`, `delaySeconds` = the rest of the lease (at least 1); no delivery | `dispatchjob.md` §2.4 |
+| claim lost; `PROCESSING` past its lease, and another copy took it over first | 200 | `false`, `"delivery in progress"`, `delaySeconds` 1; no delivery | `dispatchjob.md` §2.4 |
+| claim lost; `PROCESSING` past its lease, taken over | as a delivery, below, after the payload is resolved again | | `dispatchjob.md` §2.4 |
+| after a takeover: payload store unavailable / not configured | 503 | `false`; the job stays `PROCESSING` and the claim just taken over lapses | `dispatchjob.md` §2.3 |
+| reload or takeover DB error after a lost claim | 500 | `false`, `"load failed"` / `"claim failed"` | `dispatchjob.md` §2.4 |
+| any delivery attempt (delivered/deferred/failed) whose outcome was written | 200 | `true` | `processing.go:240` |
+| any delivery attempt whose outcome could not be written | 503 | `false`, `"status update failed"`; the job stays `PROCESSING`, a copy takes the claim over once the lease has run out | `dispatchjob.md` §2.4 |
 
 **Router-spec §9's two invariants**, checked against this code:
 
@@ -673,9 +687,13 @@ the router's behalf... [poller owns retries]":
   `DispatchJobRepository.claimForDelivery`: a single conditional `UPDATE`
   guarded on `status IN ('PENDING','QUEUED')`, whose row count is the
   claim's answer. A concurrent delivery that finds the row already
-  `PROCESSING` (or terminal) updates no row, does not call
-  `deliver()`/the subscriber, and ACKs with `"already claimed"` — no retry
-  budget spent, no duplicate call. A DB error during the claim NACKs
+  `PROCESSING` (or terminal) updates no row and does not call
+  `deliver()`/the subscriber: it ACKs with `"already claimed"` when the job
+  is no longer `PROCESSING`, asks the router to come back
+  (`ack:false`, `delaySeconds`) while the claim is inside its lease, and
+  takes the claim over and delivers once the lease has run out (the
+  stale-claim takeover, `docs/spec/dispatchjob.md` §2.4). No retry budget
+  is spent, and there is no duplicate call while an attempt may be live. A DB error during the claim NACKs
   (`ack:false`) instead of proceeding, because a failed claim leaves
   ownership unknown and delivering anyway is exactly the duplicate the
   guard exists to prevent — no longer best-effort.
@@ -943,7 +961,8 @@ Router-spec §3.2's three review-flow verbs, mapped:
   (`shared.go:39-44`).
 - Authorization: `usecaseop.Public` at the operation layer — the API
   controller enforces the coarse `dispatch-job:view` permission
-  (`api/api.go:368,382`); `statusFlip` enforces **per-resource** client
+  (`api/api.go:368,382`; since Go `ad37de21` and Java V38, `dispatch-job:cancel` and
+  `dispatch-job:complete`, `docs/spec/dispatchjob.md` §3); `statusFlip` enforces **per-resource** client
   scope post-load via `auth.CheckScopeAccess` (`shared.go:57-59`) — 403
   `SCOPE_FORBIDDEN` for a job outside the caller's tenant, **including**
   a platform-scoped (`clientId == nil`) job for a non-anchor caller
@@ -985,7 +1004,8 @@ event via the shared `commonEvent` shape (`operations/events.go:33-55`):
   (`resend.go:42-47`).
 - Authorization: `usecaseop.Public` at the operation layer; the API
   controller gates on the same `dispatch-job:view` permission as list
-  (`api/api.go:346-349`). **Per-tenant scoping happens inside `Execute`,
+  (`api/api.go:346-349`; since Go `ad37de21` and Java V38, `dispatch-job:requeue`,
+  `docs/spec/dispatchjob.md` §3). **Per-tenant scoping happens inside `Execute`,
   not as a fail-the-batch check**: ids outside the caller's scope, and
   unknown ids, are both **silently dropped** from the batch rather than
   causing a 403/404 for the whole request — "a view grant can't be used

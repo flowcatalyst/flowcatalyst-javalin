@@ -3,6 +3,7 @@ package io.flowcatalyst.platform.dispatchjob;
 import io.flowcatalyst.platform.shared.dispatch.DispatchMode;
 import io.flowcatalyst.platform.shared.payloadstore.JoinedPayload;
 import io.flowcatalyst.sdk.usecase.HasId;
+import io.flowcatalyst.sdk.usecase.UseCaseException;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -258,6 +259,31 @@ public record DispatchJob(
     /// `FAILED` → `COMPLETED`. Same shape as [#cancel].
     public DispatchJob complete() {
         return terminal(DispatchJobStatus.COMPLETED);
+    }
+
+    /// The operator's payload edit (spec §2.5): this job with `newPayload` as its payload
+    /// and `contentType` as its content type, and nothing else changed (status, attempts,
+    /// schedule and `lastError` stay; the operator requeues afterwards). Only while the job
+    /// is not being delivered and is not history ([DispatchJobStatus#payloadEditable]).
+    /// The copy holds the new payload in [#payload] whatever shape the lifecycle then
+    /// writes it in (`DispatchJobLifecycle#editPayloadWriter`), so its [#payloadSource] is
+    /// the column.
+    ///
+    /// @param contentType the effective content type: the operator's, else the job's own
+    /// @throws UseCaseException conflict `NOT_EDITABLE` in any other status
+    public DispatchJob editPayload(String newPayload, String contentType) {
+        Objects.requireNonNull(newPayload, "newPayload");
+        Objects.requireNonNull(contentType, "contentType");
+        if (!status.payloadEditable()) {
+            throw UseCaseException.conflict("NOT_EDITABLE", "dispatch job is " + status
+                    + "; a payload can be edited only while the job is PENDING or FAILED");
+        }
+        return new DispatchJob(id, externalId, kind, code, source, subject, targetUrl, protocol, newPayload,
+                contentType, dataOnly, eventId, correlationId, clientId, subscriptionId, serviceAccountId,
+                dispatchPoolId, messageGroup, mode, sequence, timeoutSeconds, schemaId, maxRetries, retryStrategy,
+                status, attemptCount, lastError, metadata, idempotencyKey, descriptor, queue, connectionId, createdAt,
+                Instant.now(), scheduledFor, expiresAt, lastAttemptAt, completedAt, durationMillis,
+                PayloadSource.Column.INSTANCE);
     }
 
     private DispatchJob terminal(DispatchJobStatus newStatus) {

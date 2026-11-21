@@ -73,6 +73,7 @@ class RouteGroupTest {
     /// `DispatchJobApi`/`ProcessApi` source at the time of writing.
     private static final List<String> DYNAMIC_PREFIX_WRITE_ROUTES = List.of(
             "POST /api/dispatch-jobs/requeue", "POST /api/dispatch-jobs/{id}/cancel",
+            "PUT /api/dispatch-jobs/{id}/payload",
             "POST /api/processes", "PUT /api/processes/{id}",
             "POST /api/processes/{id}/archive", "DELETE /api/processes/{id}");
 

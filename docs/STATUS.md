@@ -20,7 +20,7 @@ The owner's exception to the paused mirror: Go's `feat/payload-table` (hand-off
 
 - **Schema:** V37 (Go 122): `msg_payloads`, partitioned and kept by the partition manager, and
   `payload_id` on `msg_events`, `msg_events_read`, `msg_dispatch_jobs`. Every database the port
-  serves needs it (the platform runs it at start). Go 123 is not mirrored (payload edit only).
+  serves needs it (the platform runs it at start). Go 123 came with the payload edit (V39, below).
 - **Readers** accept both shapes whatever the switch says; lists never call the store; delivery
   resolves before the claim and fails a job whose payload is gone (`PAYLOAD_MISSING`).
 - **Writers** write the payload table only with `FC_PAYLOAD_TABLE_WRITES=true`, off by default;
@@ -34,9 +34,12 @@ The owner's exception to the paused mirror: Go's `feat/payload-table` (hand-off
   cleans a `file://` store after the retention plus 35 days; S3 is cleaned by its bucket's
   lifecycle rule, never by the platform.
 - **Open with the owner:** bodies of up to 16 MiB are buffered before authentication on five
-  ingest routes, with no bound on how many at once (ledger, "Open risk"). Not in this port: the
-  payload edit, `dispatch.create`, the ingestion runtime. The stale-claim takeover was built
-  afterwards (`docs/go-mirror/2026-11-21-stale-claim-takeover.md`).
+  ingest routes, with no bound on how many at once (ledger, "Open risk"). Not in this port:
+  `dispatch.create`, the ingestion runtime. Built afterwards: the stale-claim takeover
+  (`docs/go-mirror/2026-11-21-stale-claim-takeover.md`), and the dispatch-job write permissions
+  with the payload edit (`PUT /api/dispatch-jobs/{id}/payload`, V38 = Go 085, V39 = Go 123;
+  requeue, cancel and complete gated each on its own permission, so tokens minted before V38
+  must be minted again: `docs/go-mirror/2026-11-21-payload-edit.md`).
 
 ## Event-loop check (2026-09-28)
 

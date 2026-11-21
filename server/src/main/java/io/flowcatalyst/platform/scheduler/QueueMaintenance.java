@@ -19,7 +19,10 @@ import java.util.function.BooleanSupplier;
 ///
 ///  - **stale `QUEUED`** (every 60 s): a job still `QUEUED` 15 minutes after its last update (owner ruling
 ///    2026-10-04) goes back to `PENDING`; a duplicate that causes is dropped by the router or skipped by the
-///    delivery callback. There is no `PROCESSING` sweep here: the reaper owns that.
+///    delivery callback. There is no `PROCESSING` sweep here, nor anywhere: the reaper resets only the
+///    `BLOCK_ON_ERROR` siblings stranded behind a failed head, and a delivery whose attempt died is taken
+///    over by the delivery callback when a copy of its message comes back after the claim's lease
+///    (`docs/spec/dispatchjob.md` §2.4).
 ///  - **backlog gauge** (every 30 s): the number of `PENDING` jobs, saturating at 100,001 (an index range of at
 ///    most that many entries, never a scan of a huge backlog), and the age of the first due job in claim order.
 ///

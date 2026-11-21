@@ -95,6 +95,14 @@ public final class Permissions {
     // Dispatch job
     public static final String ADMIN_DISPATCH_JOB_READ = "platform:messaging:dispatch-job:view";
     public static final String ADMIN_DISPATCH_JOB_VIEW_RAW = "platform:messaging:dispatch-job:view-raw";
+    // The write actions on a dispatch job, each its own permission (they were all
+    // dispatch-job:view before the split, Go 085 = V38). redrive-completed re-delivers jobs
+    // that already succeeded: no built-in role holds it (super-admin's wildcard does).
+    public static final String ADMIN_DISPATCH_JOB_REQUEUE = "platform:messaging:dispatch-job:requeue";
+    public static final String ADMIN_DISPATCH_JOB_REDRIVE_COMPLETED = "platform:messaging:dispatch-job:redrive-completed";
+    public static final String ADMIN_DISPATCH_JOB_CANCEL = "platform:messaging:dispatch-job:cancel";
+    public static final String ADMIN_DISPATCH_JOB_COMPLETE = "platform:messaging:dispatch-job:complete";
+    public static final String ADMIN_DISPATCH_JOB_EDIT_PAYLOAD = "platform:messaging:dispatch-job:edit-payload";
 
     // Scheduled job
     public static final String ADMIN_SCHEDULED_JOB_READ = "platform:messaging:scheduled-job:view";

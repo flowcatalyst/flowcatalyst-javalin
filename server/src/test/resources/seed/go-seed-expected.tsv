@@ -51,6 +51,13 @@
 # `platform:iam:passkey:*` eventtype/schema rows become Go's `platform:admin:passkey:*` rows
 # (subdomain `admin`; name and schema unchanged), read from Go `internal/platform/seed/`
 # `event_types.go` and `event_schemas.go`. Java-only codes are now 20; Go codes Java does not emit, 18.
+# Go ad37de21 / migration 085 (Java V38) and Go 29e8cb11 + 123 (Java V39), 2026-11-21
+# (docs/go-mirror/2026-11-21-payload-edit.md): the four `perm` rows of platform:messaging-admin's
+# dispatch-job writes (requeue, cancel, complete, edit-payload; redrive-completed is granted to no
+# role) and the `platform:messaging:dispatch-job:payload-edited` eventtype/schema rows are
+# hand-added, read verbatim from Go `internal/platform/seed/{roles,event_types,event_schemas}.go`
+# on branch feat/payload-table (`88b1914e`); the schema is the one after Go 123, with the two
+# optional payload ids. A live-database re-dump was not run.
 role	platform:super-admin	Platform Super Admin	Full access to all platform operations	CODE	platform	false
 role	platform:admin	Platform Admin	Manages clients, applications, and platform configuration	CODE	platform	false
 role	platform:admin-readonly	Platform Admin Read-Only	View-only access to clients, applications, and platform configuration	CODE	platform	false
@@ -179,6 +186,10 @@ perm	platform:messaging-admin	platform:messaging:event:view
 perm	platform:messaging-admin	platform:messaging:event:view-raw
 perm	platform:messaging-admin	platform:messaging:dispatch-job:view
 perm	platform:messaging-admin	platform:messaging:dispatch-job:view-raw
+perm	platform:messaging-admin	platform:messaging:dispatch-job:requeue
+perm	platform:messaging-admin	platform:messaging:dispatch-job:cancel
+perm	platform:messaging-admin	platform:messaging:dispatch-job:complete
+perm	platform:messaging-admin	platform:messaging:dispatch-job:edit-payload
 perm	platform:messaging-admin	platform:messaging:scheduled-job:view
 perm	platform:messaging-admin	platform:messaging:scheduled-job:create
 perm	platform:messaging-admin	platform:messaging:scheduled-job:update
@@ -400,6 +411,7 @@ eventtype	platform:admin:dispatchjobs:requeued	Dispatch Jobs Requeued	CURRENT	UI
 eventtype	platform:admin:audit-log:redacted	Audit Log Redacted	CURRENT	UI	false	platform	admin	audit-log
 eventtype	platform:messaging:dispatch-job:cancelled	Dispatch Job Cancelled	CURRENT	UI	false	platform	messaging	dispatch-job
 eventtype	platform:messaging:dispatch-job:completed	Dispatch Job Completed	CURRENT	UI	false	platform	messaging	dispatch-job
+eventtype	platform:messaging:dispatch-job:payload-edited	Dispatch Job Payload Edited	CURRENT	UI	false	platform	messaging	dispatch-job
 eventtype	platform:developer:application-openapi:synced	Application OpenAPI Synced	CURRENT	UI	false	platform	developer	application-openapi
 eventtype	platform:portal:app:created	Portal App Created	CURRENT	UI	false	platform	portal	app
 eventtype	platform:portal:app:updated	Portal App Updated	CURRENT	UI	false	platform	portal	app
@@ -540,6 +552,7 @@ schema	platform:admin:dispatchjobs:requeued	1.0	application/schema+json	JSON_SCH
 schema	platform:admin:audit-log:redacted	1.0	application/schema+json	JSON_SCHEMA	CURRENT	{"$schema":"http://json-schema.org/draft-07/schema#","additionalProperties":false,"properties":{"redacted":{"minimum":0,"type":"integer"},"scanned":{"minimum":0,"type":"integer"}},"required":["scanned","redacted"],"type":"object"}
 schema	platform:messaging:dispatch-job:cancelled	1.0	application/schema+json	JSON_SCHEMA	CURRENT	{"$schema":"http://json-schema.org/draft-07/schema#","additionalProperties":false,"properties":{"dispatchJobId":{"type":"string"}},"required":["dispatchJobId"],"type":"object"}
 schema	platform:messaging:dispatch-job:completed	1.0	application/schema+json	JSON_SCHEMA	CURRENT	{"$schema":"http://json-schema.org/draft-07/schema#","additionalProperties":false,"properties":{"dispatchJobId":{"type":"string"}},"required":["dispatchJobId"],"type":"object"}
+schema	platform:messaging:dispatch-job:payload-edited	1.0	application/schema+json	JSON_SCHEMA	CURRENT	{"$schema":"http://json-schema.org/draft-07/schema#","additionalProperties":false,"properties":{"contentType":{"type":"string"},"dispatchJobId":{"type":"string"},"payloadId":{"type":["string","null"]},"previousContentType":{"type":"string"},"previousPayloadId":{"type":["string","null"]},"previousSha256":{"type":"string"},"previousSize":{"minimum":0,"type":"integer"},"sha256":{"type":"string"},"size":{"minimum":0,"type":"integer"},"status":{"type":"string"}},"required":["dispatchJobId","status","previousSize","previousSha256","size","sha256","contentType","previousContentType"],"type":"object"}
 schema	platform:developer:application-openapi:synced	1.0	application/schema+json	JSON_SCHEMA	CURRENT	{"$schema":"http://json-schema.org/draft-07/schema#","additionalProperties":false,"properties":{"applicationCode":{"type":"string"},"applicationId":{"type":"string"},"archivedPriorVersion":{"type":["string","null"]},"hasBreaking":{"type":"boolean"},"specHash":{"type":"string"},"specId":{"type":"string"},"unchanged":{"type":"boolean"},"version":{"type":"string"}},"required":["applicationId","applicationCode","specId","version","specHash","hasBreaking","unchanged"],"type":"object"}
 schema	platform:portal:app:created	1.0	application/schema+json	JSON_SCHEMA	CURRENT	{"$schema":"http://json-schema.org/draft-07/schema#","additionalProperties":false,"properties":{"clientId":{"type":"string"},"code":{"type":"string"},"name":{"type":"string"},"portalAppId":{"type":"string"}},"required":["portalAppId","clientId","code","name"],"type":"object"}
 schema	platform:portal:app:updated	1.0	application/schema+json	JSON_SCHEMA	CURRENT	{"$schema":"http://json-schema.org/draft-07/schema#","additionalProperties":false,"properties":{"clientId":{"type":"string"},"code":{"type":"string"},"name":{"type":"string"},"portalAppId":{"type":"string"}},"required":["portalAppId","clientId","code","name"],"type":"object"}

@@ -67,9 +67,10 @@ Slice 5 in detail:
 **Migration.** Go 122 = Java `V37__payload_table.sql`, statement for statement (`lock_timeout
 5s`, the table, one partition per month any of `msg_events` / `msg_dispatch_jobs` has, three
 nullable `payload_id` columns, no index). Counts in `MigratorTest`, `GoAdoptionTest`,
-`SchemaFingerprintTest` moved in slice 1. **Go 123 is not mirrored**: it changes only the
+`SchemaFingerprintTest` moved in slice 1. **Go 123 was not mirrored here**: it changes only the
 seeded schema of `platform:messaging:dispatch-job:payload-edited` for the payload edit, which
-this port does not have (PENDING K5, and K1 for its permission). Slice 5 has no migration.
+this port did not have then (PENDING K5, and K1 for its permission). It is now V39, with the
+edit: `2026-11-21-payload-edit.md`. Slice 5 has no migration.
 
 **Wire.** New: `GET /health/payload-store` and `payload_store` in the metrics listener's
 `/ready`. Neither is in the OpenAPI lock: `/health*` is outside the lockfile by prefix
@@ -80,9 +81,9 @@ slice 2 (`dataSize`, `dataOffloaded`, `dataUnavailable`, `payloadUnavailable`).
 
 | Hand-off section | State in this port |
 |---|---|
-| 1 What changes | Done as Go, within the scope below (no edit, no `dispatch.create`, no ingestion runtime). |
+| 1 What changes | Done as Go, within the scope below (no `dispatch.create`, no ingestion runtime; the edit came later, `2026-11-21-payload-edit.md`). |
 | 2.1 Migration 122 | Done as Go: V37. The partition manager keeps `msg_payloads` at the global retention. |
-| 2.2 Migration 123 | Not applicable in this port: it serves only the payload edit (PENDING K5). |
+| 2.2 Migration 123 | Not applicable here: it serves only the payload edit. Mirrored with the edit as V39: `2026-11-21-payload-edit.md`. |
 | 2.3 The payload row rule | Done as Go (owner's `created_at`, one of `data` / `ref`, `size`, UTF-8 without NUL). |
 | 3 The reference | Done as Go (`PayloadRef`, `PayloadRefTest`). |
 | 4.1 to 4.3 Keys, segments, codec | Done with a stated difference: zstd frames are written by aircompressor's pure-Java compressor at level 3 (Go: klauspost at its default). The level is not part of the contract; Go's reader was run over Java-written vectors. |
@@ -90,16 +91,16 @@ slice 2 (`dataSize`, `dataOffloaded`, `dataUnavailable`, `payloadUnavailable`).
 | 4.5 Cache | Done as Go. |
 | Golden vectors | Done as Go: `PayloadVectorsTest` resolves Go's file unchanged and writes `server/target/payload_vectors_java.json` for Go's `PAYLOAD_VECTORS_FILE` run. |
 | 5 Configuration | Done as Go: every variable, default and rule; `FC_OUTBOX_MAX_REQUEST_BYTES` with the outbox processor. |
-| 6 Errors | Done as Go. `PAYLOAD_NOT_UTF8` not applicable (the edit). |
+| 6 Errors | Done as Go. `PAYLOAD_NOT_UTF8` came with the edit (`2026-11-21-payload-edit.md`). |
 | 7 Readers | Done with stated differences, known and accepted: `/bff/debug/events/{id}` is not client-scoped (Go's is); the event list orders by `created_at` only. |
 | 8 Delivery | Done with stated differences: a database load failure answers 500 where Go answers 503. The second resolution after a stale-claim takeover, absent from this port at first, came with the takeover itself: `2026-11-21-stale-claim-takeover.md`. |
-| 9 Writers | 9.1 done with stated differences: no duplicate query before the insert (the bare `ON CONFLICT` only); the routes refuse an event without data, as Go's do (`data is required`), but an event built in memory with no data stores the text `null` (what its legacy JSONB held) where Go's prepare gives `{}`; 9.2 to 9.5 done as Go (the sink stores `{}`); 9.6 the function events done (refused per slot, the route being a batch here), `dispatch.create` not applicable (PENDING C); 9.7 not applicable (no ingestion runtime); 9.8 not applicable (no payload edit, PENDING K5). |
+| 9 Writers | 9.1 done with stated differences: no duplicate query before the insert (the bare `ON CONFLICT` only); the routes refuse an event without data, as Go's do (`data is required`), but an event built in memory with no data stores the text `null` (what its legacy JSONB held) where Go's prepare gives `{}`; 9.2 to 9.5 done as Go (the sink stores `{}`); 9.6 the function events done (refused per slot, the route being a batch here), `dispatch.create` not applicable (PENDING C); 9.7 not applicable (no ingestion runtime); 9.8 not applicable here (no payload edit then), since mirrored: `2026-11-21-payload-edit.md`. |
 | 10 Retention and clean-up | Done as Go (slice 5), with the small differences listed below. |
-| 11 Request caps and 413 | Done as Go for every route this port has (the edit routes are not here); 413 `BODY_TOO_LARGE` on every route. The open risk of buffering before authentication is below. |
+| 11 Request caps and 413 | Done as Go for every route this port had (the edit routes came later with their cap, `2026-11-21-payload-edit.md`); 413 `BODY_TOO_LARGE` on every route. The open risk of buffering before authentication is below. |
 | 12 The outbox processor | Done with a stated difference: a single row's terminal `PAYLOAD_TOO_LARGE` is stored without Go's `[blocking] ` marker (this port's processor has no marker; the group is `BLOCKED` the same). |
 | 13 Health and metrics | Done (slice 5) with the differences listed below. Every declared series is recorded on its path (checked: `offloaded`, both `form`s, put and get timings, `errors{put,get}`, inline fallback, cache hits, missing). |
 | 14 Not built | Not applicable: none of it is built here either (one segment per client per request, no per-client threshold, no shorter payload retention, no column-dropping migration, no S3 deletion or lifecycle by the platform, no console page). |
-| 15 Differences from the design | Mirrored where in scope (the largest payload, `PAYLOAD_NOT_TEXT`, no `PAYLOAD_STORE_NOT_CONFIGURED` code, `{}` for the sink's empty data, the single-route caps and 413, 503 / `INTERNAL_ERROR`, the outbox's own byte cap, the segment's write date, `prepare` without a transaction, health, the clean-up's slack, validation). Not applicable: the edit's items. The second resolution after a takeover: built with the takeover (`2026-11-21-stale-claim-takeover.md`). |
+| 15 Differences from the design | Mirrored where in scope (the largest payload, `PAYLOAD_NOT_TEXT`, no `PAYLOAD_STORE_NOT_CONFIGURED` code, `{}` for the sink's empty data, the single-route caps and 413, 503 / `INTERNAL_ERROR`, the outbox's own byte cap, the segment's write date, `prepare` without a transaction, health, the clean-up's slack, validation). Not applicable here: the edit's items (since mirrored, `2026-11-21-payload-edit.md`). The second resolution after a takeover: built with the takeover (`2026-11-21-stale-claim-takeover.md`). |
 
 Small items found missing in the completeness pass and fixed in slice 5: the stale comments
 above; the configuration reference (`payload-store.md` now documents every `FC_PAYLOAD_*`,
@@ -211,7 +212,8 @@ reactor (`mvn -o -pl server -am test -Dtest=… -Dsurefire.timeout=600`) and res
 - **`fc_payload_offloaded_bytes`** is exposed untyped, because this Prometheus client appends
   `_total` to every counter and Go's series has no such suffix.
 - **The outbox processor** stores no `[blocking] ` marker on a terminal refusal.
-- From the scope: no payload edit and no Go 123 (PENDING K1, K5); no `dispatch.create` (PENDING
+- From the scope: no payload edit and no Go 123 (PENDING K1, K5; since mirrored,
+  `2026-11-21-payload-edit.md`); no `dispatch.create` (PENDING
   C); no ingestion runtime; no duplicate query before the event insert. (No stale-claim takeover
   either, at first; it is now built, `2026-11-21-stale-claim-takeover.md`.)
 - **An event built in memory with no data** (`EventRepository.Incoming.of`) stores the text

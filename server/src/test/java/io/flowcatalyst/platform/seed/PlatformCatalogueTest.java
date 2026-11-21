@@ -19,7 +19,7 @@ class PlatformCatalogueTest {
     void eventTypeCatalogueShape() {
         List<PlatformEventTypes.Definition> defs = PlatformEventTypes.all();
         assertThat(defs).hasSizeGreaterThanOrEqualTo(41);
-        assertThat(defs).hasSize(140);
+        assertThat(defs).hasSize(141);
         Set<String> seen = new HashSet<>();
         for (var d : defs) {
             assertThat(seen.add(d.code())).as("duplicate definition: %s", d.code()).isTrue();
@@ -71,6 +71,44 @@ class PlatformCatalogueTest {
                 "platform:admin:batch:audit-logs-write");
     }
 
+    /// The dispatch-job write permissions in the built-in roles (Go
+    /// `TestDispatchJobWritePermissionsInBuiltInRoles`): messaging-admin holds view and the four
+    /// ordinary writes; the read-only and application roles none; no built-in role holds
+    /// `redrive-completed` by name (super-admin's wildcard does). Existing databases get the
+    /// same from V38. Mutants: a write left out of messaging-admin; one given to the viewer;
+    /// redrive-completed given to any role.
+    @Test
+    void dispatchJobWritePermissionsInBuiltInRoles() {
+        List<String> writes = List.of(
+                "platform:messaging:dispatch-job:requeue",
+                "platform:messaging:dispatch-job:cancel",
+                "platform:messaging:dispatch-job:complete",
+                "platform:messaging:dispatch-job:edit-payload");
+        String redrive = "platform:messaging:dispatch-job:redrive-completed";
+        boolean seen = false;
+        for (RoleDefinition r : PlatformRoles.all()) {
+            assertThat(r.permissions()).as("%s holds %s; no built-in role should", r.name(), redrive).doesNotContain(redrive);
+            switch (r.name()) {
+                case "platform:messaging-admin" -> {
+                    seen = true;
+                    assertThat(r.permissions()).contains("platform:messaging:dispatch-job:view")
+                            .containsAll(writes);
+                }
+                case "platform:viewer", "platform:admin-readonly", "platform:application-service" ->
+                        assertThat(r.permissions()).as(r.name()).doesNotContainAnyElementsOf(writes);
+                default -> {
+                    // every other role: whatever it holds, never redrive-completed (checked above)
+                }
+            }
+        }
+        assertThat(seen).as("messaging-admin role found").isTrue();
+        // The role editor's catalogue lists the built-in permissions from the enum: all five.
+        assertThat(java.util.Arrays.stream(io.flowcatalyst.platform.shared.auth.Permission.values())
+                .map(io.flowcatalyst.platform.shared.auth.Permission::code))
+                .contains("platform:messaging:dispatch-job:view", redrive)
+                .containsAll(writes);
+    }
+
     @Test
     void noWebhookOrDeliveryEvents() {
         for (var d : PlatformEventTypes.all()) {
@@ -107,7 +145,7 @@ class PlatformCatalogueTest {
             assertThat(r.permissions()).isNotEmpty().doesNotHaveDuplicates();
             total += r.permissions().size();
         }
-        assertThat(total).isEqualTo(214);
+        assertThat(total).isEqualTo(218);
         assertThat(roles.get(0).permissions()).containsExactly(Permissions.ADMIN_ALL);
         // router-api-auth.md rule 3: the application-service permissions, then router:view for
         // the SDK's in-flight check — and nothing that operates the router.

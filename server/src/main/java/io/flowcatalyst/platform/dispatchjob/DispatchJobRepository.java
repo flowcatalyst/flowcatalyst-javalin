@@ -249,6 +249,13 @@ public final class DispatchJobRepository implements ProcessingRepository {
         return ResolvedJob.resolve(job, payloads);
     }
 
+    /// The payload service the jobs this repository reads are resolved through: the payload
+    /// edit reads its limits and switch from it and prepares the edited payload with it
+    /// (the platform builds the repository and the lifecycle over the same one).
+    public PayloadService payloads() {
+        return payloads;
+    }
+
     /// The payload of one job a read returns (a detail route, the reload after cancel or
     /// complete): the text, or [PayloadView.Unavailable] when it cannot be produced, logged
     /// at error (never the payload). Such a read is never failed for it.

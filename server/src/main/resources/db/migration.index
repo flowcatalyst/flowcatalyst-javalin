@@ -35,3 +35,5 @@ V34__dispatch_job_connection.sql
 V35__dispatch_job_keys.sql
 V36__drop_transactional_foreign_keys.sql
 V37__payload_table.sql
+V38__dispatch_job_write_permissions.sql
+V39__payload_edited_payload_ids.sql

@@ -299,6 +299,14 @@ public final class PlatformEventSchemas {
         // ── platform:messaging:dispatch-job ─────────────────────────────────
         m.put("platform:messaging:dispatch-job:cancelled", obj(reqStr("dispatchJobId")));
         m.put("platform:messaging:dispatch-job:completed", obj(reqStr("dispatchJobId")));
+        // The payload edit: sizes and digests, never the payload; the two payload row ids are
+        // optional (Go 123 = V39), left out when the payload is (or becomes) the job's column.
+        m.put("platform:messaging:dispatch-job:payload-edited", obj(
+                reqStr("dispatchJobId"), reqStr("status"),
+                reqU32("previousSize"), reqStr("previousSha256"),
+                reqU32("size"), reqStr("sha256"),
+                reqStr("contentType"), reqStr("previousContentType"),
+                optStr("previousPayloadId"), optStr("payloadId")));
 
         // ── platform:developer:application-openapi ──────────────────────────
         m.put("platform:developer:application-openapi:synced", obj(

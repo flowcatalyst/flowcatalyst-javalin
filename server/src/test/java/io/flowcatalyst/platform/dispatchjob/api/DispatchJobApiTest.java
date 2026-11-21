@@ -37,7 +37,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// The ten `/api/dispatch-jobs` routes end to end through Javalin (spec §3–7):
 /// the two gates, the bare-array list envelopes, SQL-side scoping, the
 /// detail / raw / attempts reads with 404 + scope, the facets, the aliases
-/// and the requeue write.
+/// and the requeue, cancel and complete writes, each gated on its own permission
+/// (the matrix is `DispatchJobWritePermissionsTest`, the payload edit
+/// `DispatchJobPayloadEditApiTest`).
 @SuppressWarnings("deprecation")
 class DispatchJobApiTest {
 
@@ -53,6 +55,14 @@ class DispatchJobApiTest {
             Authenticator.TEST_SCOPE, "CLIENT",
             Authenticator.TEST_CLIENTS, CLIENT_A,
             Authenticator.TEST_PERMISSIONS, "platform:messaging:dispatch-job:view"};
+    /// Tenant A's operator: reads and the four ordinary writes, each its own permission
+    /// since V38 (Go 085); `view` alone writes nothing.
+    private static final String[] OPERATOR_A = {
+            Authenticator.TEST_PRINCIPAL, EntityType.PRINCIPAL.generate(),
+            Authenticator.TEST_SCOPE, "CLIENT",
+            Authenticator.TEST_CLIENTS, CLIENT_A,
+            Authenticator.TEST_PERMISSIONS, "platform:messaging:dispatch-job:view,platform:messaging:dispatch-job:requeue,"
+                    + "platform:messaging:dispatch-job:cancel,platform:messaging:dispatch-job:complete"};
     private static final String[] RAW_VIEWER_A = {
             Authenticator.TEST_PRINCIPAL, EntityType.PRINCIPAL.generate(),
             Authenticator.TEST_SCOPE, "CLIENT",
@@ -341,7 +351,7 @@ class DispatchJobApiTest {
         String other = seedWriteRow(Seed.of(code("apirq")).withClientId(CLIENT_B).failed(3, "x"));
 
         var r = http.post("/api/dispatch-jobs/requeue",
-                "{\"ids\":[\"" + own + "\",\"" + other + "\",\"" + Tsid.generate() + "\"]}", VIEWER_A);
+                "{\"ids\":[\"" + own + "\",\"" + other + "\",\"" + Tsid.generate() + "\"]}", OPERATOR_A);
         assertThat(r.statusCode()).as(r.body()).isEqualTo(200);
         assertThat(json(r).get("requeued").asInt()).isEqualTo(1);
         assertThat(json(http.get("/api/dispatch-jobs/" + own, VIEWER_A)).get("status").asText()).isEqualTo("PENDING");
@@ -351,10 +361,14 @@ class DispatchJobApiTest {
         assertThat(json(anchor).get("requeued").asInt()).isEqualTo(1);
     }
 
+    /// Since V38 the requeue has its own permission; `view` alone is refused (Go `ad37de21`).
     @Test
-    void requeueRequiresTheViewPermissionAndTheIdsField() {
+    void requeueRequiresTheRequeuePermissionAndTheIdsField() {
         assertThat(http.post("/api/dispatch-jobs/requeue", "{\"ids\":[]}", NO_PERMISSION).statusCode()).isEqualTo(403);
-        assertThat(json(http.post("/api/dispatch-jobs/requeue", "{\"ids\":[]}", VIEWER_A)).get("requeued").asInt()).isZero();
+        var viewOnly = http.post("/api/dispatch-jobs/requeue", "{\"ids\":[]}", VIEWER_A);
+        assertThat(viewOnly.statusCode()).isEqualTo(403);
+        assertThat(json(viewOnly).get("error").asText()).isEqualTo("PERMISSION_REQUIRED");
+        assertThat(json(http.post("/api/dispatch-jobs/requeue", "{\"ids\":[]}", OPERATOR_A)).get("requeued").asInt()).isZero();
         // ids is schema-required on RequeueRequest (request-schema-validation.md), so an absent
         // ids now 400s VALIDATION before ever reaching RequeueDispatchJobs' own null check —
         // that check (IDS_REQUIRED for a literal Java null, unreachable via HTTP now that the
@@ -370,7 +384,7 @@ class DispatchJobApiTest {
     @Test
     void cancelFlipsFailedToCancelledAndReturnsTheUpdatedJob() {
         String id = seedWriteRow(Seed.of(code("cancelapi")).withClientId(CLIENT_A).failed(3, "boom"));
-        var r = http.post("/api/dispatch-jobs/" + id + "/cancel", "", VIEWER_A);
+        var r = http.post("/api/dispatch-jobs/" + id + "/cancel", "", OPERATOR_A);
         assertThat(r.statusCode()).as(r.body()).isEqualTo(200);
         JsonNode body = json(r);
         assertThat(body.get("id").asText()).isEqualTo(id);
@@ -382,16 +396,19 @@ class DispatchJobApiTest {
     @Test
     void completeFlipsFailedToCompletedAndReturnsTheUpdatedJob() {
         String id = seedWriteRow(Seed.of(code("completeapi")).withClientId(CLIENT_A).failed(3, "boom"));
-        var r = http.post("/api/dispatch-jobs/" + id + "/complete", "", VIEWER_A);
+        var r = http.post("/api/dispatch-jobs/" + id + "/complete", "", OPERATOR_A);
         assertThat(r.statusCode()).as(r.body()).isEqualTo(200);
         assertThat(json(r).get("status").asText()).isEqualTo("COMPLETED");
     }
 
+    /// Since V38 cancel and complete have their own permissions; `view` alone is refused.
     @Test
-    void cancelAndCompleteRequireTheViewPermission() {
+    void cancelAndCompleteRequireTheirOwnPermissions() {
         String id = seedWriteRow(Seed.of(code("cancelapiperm")).withClientId(CLIENT_A).failed(3, "boom"));
         assertThat(http.post("/api/dispatch-jobs/" + id + "/cancel", "", NO_PERMISSION).statusCode()).isEqualTo(403);
         assertThat(http.post("/api/dispatch-jobs/" + id + "/complete", "", NO_PERMISSION).statusCode()).isEqualTo(403);
+        assertThat(http.post("/api/dispatch-jobs/" + id + "/cancel", "", VIEWER_A).statusCode()).isEqualTo(403);
+        assertThat(http.post("/api/dispatch-jobs/" + id + "/complete", "", VIEWER_A).statusCode()).isEqualTo(403);
         assertThat(reload(id).get("status").asText()).as("untouched").isEqualTo("FAILED");
     }
 
@@ -405,13 +422,13 @@ class DispatchJobApiTest {
 
     @Test
     void cancelAnswersTheSameNotFoundForMissingAndOutOfScope() {
-        var missing = http.post("/api/dispatch-jobs/" + Tsid.generate() + "/cancel", "", VIEWER_A);
+        var missing = http.post("/api/dispatch-jobs/" + Tsid.generate() + "/cancel", "", OPERATOR_A);
         assertThat(missing.statusCode()).isEqualTo(404);
         assertThat(json(missing).get("error").asText()).isEqualTo("DispatchJob_NOT_FOUND");
 
-        // jobB belongs to CLIENT_B and VIEWER_A only has CLIENT_A: the write route answers the
+        // jobB belongs to CLIENT_B and OPERATOR_A only has CLIENT_A: the write route answers the
         // SAME 404 shape a missing id gets, unlike the GET route's 403 SCOPE_FORBIDDEN.
-        var outOfScope = http.post("/api/dispatch-jobs/" + jobB + "/cancel", "", VIEWER_A);
+        var outOfScope = http.post("/api/dispatch-jobs/" + jobB + "/cancel", "", OPERATOR_A);
         assertThat(outOfScope.statusCode()).isEqualTo(404);
         assertThat(json(outOfScope).get("error").asText()).isEqualTo("DispatchJob_NOT_FOUND");
         assertThat(reload(jobB).get("status").asText()).as("untouched").isEqualTo("FAILED");

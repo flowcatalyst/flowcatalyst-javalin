@@ -41,6 +41,19 @@ public enum DispatchJobStatus {
         };
     }
 
+    /// Whether an operator may rewrite a job's payload in this status (spec §2.5): it is
+    /// not being delivered (`PENDING`, not yet claimed) or has settled failed (`FAILED`,
+    /// and its legacy alias `ERROR`, which [#parse] reads as `FAILED`) and waits for an
+    /// operator's retry. `QUEUED` and `PROCESSING` are being delivered; `COMPLETED`,
+    /// `CANCELLED` and `EXPIRED` are history. The lifecycle's statement guards the same
+    /// set on the stored value (`DispatchJobLifecycle.PAYLOAD_EDITABLE`).
+    public boolean payloadEditable() {
+        return switch (this) {
+            case PENDING, FAILED -> true;
+            case QUEUED, PROCESSING, COMPLETED, CANCELLED, EXPIRED -> false;
+        };
+    }
+
     /// Thrown by [#parse] for a stored value outside the recognised set —
     /// X-06: never a silent default.
     public static final class UnrecognisedStatusException extends RuntimeException {

@@ -213,14 +213,15 @@ processing endpoint's delivery-time check uses the same predicate —
 **Shipped (Unit 6a, dispatch-seam spec §8):** *ignore* and *completed* are
 now `POST /api/dispatch-jobs/{id}/cancel` (`CancelDispatchJob`) and
 `POST /api/dispatch-jobs/{id}/complete` (`CompleteDispatchJob`), gated on
-the same `dispatch-job:view` permission as requeue; only valid from
-`FAILED` (409 `NOT_FAILED` otherwise). Flipping the head off `FAILED`
+the same `dispatch-job:view` permission as requeue when shipped, and since V38
+each on its own permission (`dispatch-job:cancel`, `dispatch-job:complete`, §3);
+only valid from `FAILED` (409 `NOT_FAILED` otherwise). Flipping the head off `FAILED`
 unblocks the rest of its `BLOCK_ON_ERROR` group the moment
 `GroupHoldingStatusSQL` (§2.2 below) stops matching — the scheduler's next
 poll (when it exists) re-admits the siblings in order.
 
 **Every id-addressed route on this aggregate — `{id}`, `{id}/raw`,
-`{id}/attempts`, `{id}/cancel`, `{id}/complete` — answers 404
+`{id}/attempts`, `{id}/cancel`, `{id}/complete`, `{id}/payload` — answers 404
 `DispatchJob_NOT_FOUND` for an out-of-scope job, byte-identical to a truly
 missing id, never 403 `SCOPE_FORBIDDEN`.** This is ledger PR-3's ruling
 (`flowcatalyst-rust/docs/owner-questions.md`, ruled 2026-09-01): after the
@@ -404,13 +405,108 @@ sweep (`TStaleProcessing`, `RecoverStaleProcessing`, 75 minutes; Java has none, 
 reaper's 15-minute `PROCESSING` cutoff covers only the siblings it sweeps). See
 `docs/go-mirror/2026-11-21-stale-claim-takeover.md`.
 
+### 2.5 The payload edit (mirrors Go `29e8cb11`, in the payload-table shape of `9d31e4b7`)
+
+`PUT /api/dispatch-jobs/{id}/payload` and `PUT /bff/dispatch-jobs/{id}/payload`
+(`EditDispatchJobPayload`, command `EditPayloadCommand(id, payload,
+payloadContentType)`, body `EditPayloadRequest {payload, payloadContentType?}`)
+let an operator correct the payload of a job that has not been delivered
+(`PENDING`) or has failed (`FAILED`, legacy `ERROR`) before requeueing it. Gate:
+`platform:messaging:dispatch-job:edit-payload`. Answer: 200 with the job reloaded,
+its payload resolved (the same `DispatchJobResponse` as `GET {id}`). It changes
+the payload and, optionally, the content type: never the status, the attempts,
+the schedule or `last_error`. It is not a status transition, so it is not in the
+table of §2.
+
+| Step | Rule | Error |
+|---|---|---|
+| validate | `id` not blank | 400 `ID_REQUIRED` |
+| validate | `payload` present and not empty (the lockfile's `minLength 1` refuses it first on `/api` with 400 `VALIDATION`; `/bff` is not schema-validated) | 400 `PAYLOAD_REQUIRED` |
+| validate | at most `PayloadService.maxPayloadBytes()` UTF-8 bytes, switch on or off (the inline maximum, 1 MiB by default; up to `FC_PAYLOAD_MAX_BYTES`, 5 MB, while offloading) | 400 `PAYLOAD_TOO_LARGE` |
+| validate | text the payload table can hold: no unpaired surrogate (a JSON body can carry `\ud800`), no NUL | 400 `PAYLOAD_NOT_UTF8` |
+| validate | `payloadContentType`, when given, trimmed: not empty, at most 100 bytes, contains `/` | 400 `CONTENT_TYPE_INVALID` |
+| execute | `Access.loadOwn`: missing **or** out of scope | 404 `DispatchJob_NOT_FOUND`, byte-identical (PR-3; Go answers 403 `SCOPE_FORBIDDEN`) |
+| execute | `DispatchJob.editPayload`: status `PENDING` or `FAILED` (`DispatchJobStatus.payloadEditable`) | 409 `NOT_EDITABLE` "dispatch job is <STATUS>; a payload can be edited only while the job is PENDING or FAILED" |
+| execute | effective content type (the given one, else the job's) is JSON (`application/json` or `+json`, parameters and case ignored): exactly one valid JSON value | 400 `PAYLOAD_NOT_JSON` "the payload is not valid JSON for content type <ct>" |
+| execute | the previous payload resolved (an offloaded one read from the store) for the audit digest | store unavailable: 500 `PAYLOAD_STORE_UNAVAILABLE`; missing, or no store configured: the edit goes on (how a `PAYLOAD_MISSING` job is repaired), `previousSize` = the payload row's `size`, `previousSha256` empty |
+| execute | the new payload prepared, before the transaction (`DispatchJobLifecycle.prepareEdit`) | switch on: 400 `PAYLOAD_TOO_LARGE` / `PAYLOAD_NOT_UTF8`, 500 `PAYLOAD_STORE_UNAVAILABLE` (too large for the database and the store cannot be written) |
+| write | the guarded statement below matched no row (the job left the editable statuses since it was read: the scheduler marked it `QUEUED`) | 409 `STATUS_CHANGED` "the job changed status while the action ran; reload it and try again" (Go `transitionConflict`); the transaction rolls back, no event, no audit row, no payload row |
+
+The body cap is `PayloadService.payloadRequestMaxBytes()` (twice the largest
+payload plus 64 KiB), 413 `BODY_TOO_LARGE` over it.
+
+**The write** is the lifecycle's (`DispatchJobLifecycle.editPayloadWriter`), in the
+unit of work's transaction with the event and the audit row. The status guard is in
+the statement (`j.status || '' IN ('PENDING', 'FAILED', 'ERROR')`, the stored form
+of `payloadEditable`), and `updated_at` moves past its stored value
+(`GREATEST(now, updated_at + 1 µs)`).
+
+- **`FC_PAYLOAD_TABLE_WRITES` on**: the new payload is prepared before the
+  transaction (a payload row of the job's own, under its `created_at` and client;
+  offloaded to the store when over the threshold), then one statement points the job
+  at it and inserts it, only when the guarded update matched:
+
+  ```sql
+  WITH edited AS (UPDATE msg_dispatch_jobs j SET payload = NULL, payload_id = ?, payload_content_type = ?,
+                         updated_at = GREATEST(?, j.updated_at + interval '1 microsecond')
+                   WHERE j.id = ? AND j.created_at = ? AND j.status || '' IN ('PENDING', 'FAILED', 'ERROR')
+                   RETURNING j.created_at),
+       p AS (INSERT INTO msg_payloads (id, created_at, data, ref, size)
+             SELECT ?::varchar, edited.created_at, ?::text, ?::text, ?::integer FROM edited)
+  SELECT count(*)::int FROM edited
+  ```
+
+  The event and the other jobs that shared the job's previous payload row keep it,
+  and that row stays. A refused edit inserts no row; an object it already wrote to
+  the store is referenced by no row (as for a refused direct job, §2.3).
+- **Switch off**: the payload column is written and `payload_id` cleared, so an
+  edit of a job of the new shape is not lost (a reader prefers `payload_id`):
+
+  ```sql
+  UPDATE msg_dispatch_jobs j SET payload = ?, payload_id = NULL, payload_content_type = ?,
+         updated_at = GREATEST(?, j.updated_at + interval '1 microsecond')
+   WHERE j.id = ? AND j.created_at = ? AND j.status || '' IN ('PENDING', 'FAILED', 'ERROR')
+  ```
+
+**A claim that read the old payload.** As in Go: the scheduler's mark-`QUEUED` is
+optimistic on the `updated_at` its claim read, and the edit moves it, so a claim
+that read the job before the edit (and published its message) is refused, the job
+stays `PENDING`, and the delivery of that message reads the job, and so the new
+payload, afresh. A `QUEUED` or `PROCESSING` job cannot be edited, so a stale-claim
+takeover (§2.4) never meets an edit. **One window is left, as in Go**: a delivery
+that read a `PENDING` job (its message published before mark-`QUEUED` ran) and
+resolved its payload, then claims it after an edit committed in between, delivers
+the payload it read (`ResolvedJob` is resolved before the claim, and the claim is
+guarded on the status only). The edit answered 200; the delivery and its attempt
+show the old payload. Not closed here (it needs the delivery claim to be optimistic
+on the version it read).
+
+**The audit event** `platform:messaging:dispatch-job:payload-edited`
+(`DispatchJobPayloadEdited`, source `platform:messaging`, subject
+`platform.dispatchjob.{id}`, group `platform:dispatchjob:{id}`) carries
+`dispatchJobId`, `status` (the status when edited; a legacy `ERROR` reads as
+`FAILED`), `previousSize`, `previousSha256`, `size`, `sha256` (UTF-8 bytes and
+lower-case hex SHA-256 of the old and new payload; an old payload that is gone has
+an empty digest), `previousContentType`, `contentType`, and two optional ids:
+`previousPayloadId` (the payload row the job pointed at; absent when its payload was
+the legacy column) and `payloadId` (the row the edit made; absent with the switch
+off). **Never the payload.** The command's `payload` is masked in the audit row
+(`EditPayloadCommand` is `AuditMasked`, `***`). The schema is closed
+(`additionalProperties: false`); V39 (Go 123) gives a database a Go seed wrote
+before 123 the schema with the two ids.
+
 ## 3. HTTP surface (lockfile)
 
 All routes require a bearer; every error is the `ErrorModel` envelope.
 Unauthenticated → 403 `UNAUTHENTICATED`; missing permission → 403
 `PERMISSION_REQUIRED`. Gates: **view** = `platform:messaging:dispatch-job:view`,
-**view-raw** = `platform:messaging:dispatch-job:view-raw` (anchors always
-pass). The literal segments (`list-raw`, `raw`, `filter-options`, `event/…`,
+**view-raw** = `platform:messaging:dispatch-job:view-raw`, and since V38 (Go
+`ad37de21`, migration 085) one permission per write: **requeue**, **cancel**,
+**complete**, **edit-payload** = `platform:messaging:dispatch-job:<action>`
+(anchors always pass). `view` only reads. A fifth,
+`platform:messaging:dispatch-job:redrive-completed`, is in the catalogue only (Go's
+redrive of `COMPLETED` jobs, PENDING K3, is not built here): no route checks it and
+no built-in role holds it by name. The literal segments (`list-raw`, `raw`, `filter-options`, `event/…`,
 `by-event/…`, `requeue`) are registered before `{id}`.
 
 | Method / path | Gate | Inputs | Success (200) | Notes |
@@ -424,9 +520,18 @@ pass). The literal segments (`list-raw`, `raw`, `filter-options`, `event/…`,
 | `GET /api/dispatch-jobs/{id}` | view | path | `DispatchJobResponse` | 404 `DispatchJob_NOT_FOUND` for missing **and** out-of-scope, byte-identical (PR-3, §2.1; platform-scoped → anchor / super-admin, else 404) |
 | `GET /api/dispatch-jobs/{id}/raw` | view-raw | path | `DispatchJobResponse` | identical body to `{id}` — **accident?**; same 404 rule (PR-3, §2.1) |
 | `GET /api/dispatch-jobs/{id}/attempts` | view | path | bare array of `AttemptDTO` | the job is loaded first via `Access.loadOwn` (404 for missing **and** out-of-scope, PR-3, §2.1); attempts oldest first |
-| `POST /api/dispatch-jobs/requeue` | **view** | `RequeueRequest` `{ids[]}` | `RequeueResponse` `{requeued}` | a caller who can see a job may re-drive it — **load-bearing or accident?** (a write gated by a view permission) |
-| `POST /api/dispatch-jobs/{id}/cancel` | **view** | path `id` | `DispatchJobResponse` (reloaded) | 404 `DispatchJob_NOT_FOUND` for missing **and** out-of-scope, byte-identical (PR-3, §2.1); 409 `NOT_FAILED` unless `status == FAILED` |
-| `POST /api/dispatch-jobs/{id}/complete` | **view** | path `id` | `DispatchJobResponse` (reloaded) | same shape as cancel |
+| `POST /api/dispatch-jobs/requeue` | requeue | `RequeueRequest` `{ids[]}` | `RequeueResponse` `{requeued}` | gated on **view** until V38 (open question 3, answered by Go's split) |
+| `POST /api/dispatch-jobs/{id}/cancel` | cancel | path `id` | `DispatchJobResponse` (reloaded) | 404 `DispatchJob_NOT_FOUND` for missing **and** out-of-scope, byte-identical (PR-3, §2.1); 409 `NOT_FAILED` unless `status == FAILED` |
+| `POST /api/dispatch-jobs/{id}/complete` | complete | path `id` | `DispatchJobResponse` (reloaded) | same shape as cancel |
+| `PUT /api/dispatch-jobs/{id}/payload` | edit-payload | path `id`, `EditPayloadRequest` | `DispatchJobResponse` (reloaded) | §2.5; also `/bff`; body cap `payloadRequestMaxBytes`, 413 `BODY_TOO_LARGE` |
+
+The permissions in the built-in roles: `platform:messaging-admin` holds view,
+view-raw and the four writes; `platform:viewer` holds view only (read-only by
+intent); `platform:super-admin` holds them all through `platform:*:*:*`; no other
+built-in role holds any of them. A database that existed before V38 gets the four
+writes on every role that held view, except `platform:viewer` (V38 = Go 085); a
+token minted before then does not carry them, so a user signs in again and a
+service account mints a new token.
 
 Wire shapes (field order as listed; optional fields omitted when absent;
 timestamps RFC 3339, 6 fractional digits, `Z`):
@@ -438,6 +543,7 @@ timestamps RFC 3339, 6 fractional digits, `Z`):
 | `AttemptDTO` | `attemptNumber, attemptedAt, completedAt?, durationMillis?, responseCode?, responseBody?, success, errorMessage?, errorType?` | |
 | `MetadataDTO` | `key, value` | |
 | `RequeueRequest` | `ids[]` | required |
+| `EditPayloadRequest` | `payload` (`minLength 1`), `payloadContentType?` | §2.5 |
 | `RequeueResponse` | `requeued` (int64) | rows actually reset |
 | `DispatchJobFilterOptionsResponse` | `statuses[], codes[], clientIds[], dispatchPoolIds[], subscriptionIds[], kinds[]` | always present, possibly empty |
 
@@ -488,13 +594,14 @@ type scopes the events list, `event.md` §8).
 | Handler | coarse gate (§3) |
 | Lists | SQL-side `Visibility` from the caller (`AuthContext.visibility()`, §4); by-event: in-memory `Checks.canAccessScope` per row |
 | Detail / raw / attempts | handler: `operations.Access#loadOwn` — 404 for missing **and** out-of-scope, byte-identical (PR-3, §2.1); no longer `Checks.checkScopeAccess`, which answered 403 |
+| Cancel / complete / payload edit: execute phase | `publicAccess` in `authorize`; `operations.Access#loadOwn` (404 for missing **and** out-of-scope) |
 | Requeue — execute phase | `publicAccess` in `authorize`; per row, jobs the caller cannot access (`!Checks.canAccessScope`) are **silently skipped and not counted** (§6). Deviation from Go in one corner: Go scopes with `client_id = ANY(caller.clients)` which also drops platform-scoped (`NULL`) jobs for a **non-anchor super-admin**; `canAccessScope` lets a super-admin requeue them. **Owner: keep the platform's one scope predicate (this), or Go's?** |
 
 No `Checks.require*` inside `operations/`.
 
 ## 6. Operations
 
-Four operations: **`RequeueDispatchJobs`** (command `RequeueCommand(ids)`;
+Five operations (the fifth, **`EditDispatchJobPayload`**, is §2.5): **`RequeueDispatchJobs`** (command `RequeueCommand(ids)`;
 Go has no use case here — the handler ran the SQL directly and wrote no
 event or audit; this port lifts the action into the envelope, as the Go
 package doc already intended for "human-initiated actions"), and — new in
@@ -547,10 +654,12 @@ flagged, DJ-5) Java behaviour this unit does not touch.
 |---|---|---|---|
 | `platform:messaging:dispatch-job:cancelled` | `platform.dispatchjob.{id}` | `platform:dispatchjob:{id}` | `dispatchJobId` |
 | `platform:messaging:dispatch-job:completed` | `platform.dispatchjob.{id}` | `platform:dispatchjob:{id}` | `dispatchJobId` |
+| `platform:messaging:dispatch-job:payload-edited` | `platform.dispatchjob.{id}` | `platform:dispatchjob:{id}` | `dispatchJobId, status, previousSize, previousSha256, size, sha256, previousContentType, contentType, previousPayloadId?, payloadId?` (§2.5) |
 
 Each writes one `msg_events` row and one `aud_logs` row
 (`entity_type = Dispatchjob`, `entity_id = {id}`,
-`operation = CancelCommand` / `CompleteCommand`).
+`operation = CancelCommand` / `CompleteCommand` / `EditPayloadCommand`, the last
+with its `payload` masked).
 
 ## 7. Conflicts and not-found
 
@@ -560,6 +669,9 @@ Each writes one `msg_events` row and one `aud_logs` row
 | requeue | unknown / inaccessible id | — (skipped) | 200 |
 | cancel / complete | no job with that id **or** job not in caller's scope | `DispatchJob_NOT_FOUND` (both — byte-identical, §2.1) | 404 |
 | cancel / complete | job exists, in scope, `status != FAILED` | `NOT_FAILED` | 409 |
+| payload edit | no job with that id **or** job not in caller's scope | `DispatchJob_NOT_FOUND` (both, byte-identical) | 404 |
+| payload edit | job exists, in scope, not `PENDING` / `FAILED` / `ERROR` | `NOT_EDITABLE` | 409 |
+| payload edit | the job left the editable statuses between the read and the guarded write | `STATUS_CHANGED` | 409 |
 | any read/write on this aggregate | a row's stored `status` is unrecognised | — (repository throws `CorruptDispatchJobException` before a `UseCaseError` is even built) | 500 (X-06, §2.2) |
 
 ## 8. Constants
@@ -649,6 +761,8 @@ with "load-bearing or accident?".
    jobs. Add a precondition (terminal or `PENDING` only)?
 3. Requeue is gated by the **view** permission and silently skips
    inaccessible / unknown ids (reports a count). Keep, or 403 / 404?
+   **The gate is answered** by Go's split (V38): requeue has its own permission.
+   The silent skip stands.
 4. Requeue scope predicate: platform `canAccessScope` (super-admin may
    requeue platform-scoped jobs) vs Go's `client_id = ANY(clients)`.
 5. Rollup subject segment: a minted `{batchId}` vs a constant.

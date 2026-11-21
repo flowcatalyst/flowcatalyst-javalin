@@ -22,8 +22,10 @@ none of them.
 | 5 | Health (`GET /health/payload-store`, `/ready`), the file store's clean-up, ledger | built |
 
 The ledger of the port, with the operator's steps and every deviation from Go, is
-`docs/go-mirror/2026-11-21-payload-table.md`. Not in this port, by the owner's scope: the
-payload edit and Go 123, a function's `dispatch.create`, the ingestion runtime.
+`docs/go-mirror/2026-11-21-payload-table.md`. Not in this port, by the owner's scope: a
+function's `dispatch.create`, the ingestion runtime. The payload edit and Go 123 came later
+(`docs/go-mirror/2026-11-21-payload-edit.md`; the edit's rules are `docs/spec/dispatchjob.md`
+§2.5).
 
 The service is built once at start-up in a process that runs the platform API
 (`Server.buildApiAndReaper`) and held by `Platform`, which gives it to `EventRepository`,
@@ -128,8 +130,17 @@ is the largest payload on the event and dispatch-job ingest routes (slice 4, "Re
   slice 4 enforces it on the event and job routes whatever the switch says, as Go does.
 - **A function's events** answer a refusal in the event's slot (the route is a batch here);
   Go's emit takes one event and answers 400/503.
-- **Not ported**: `dispatch.create` from a function, the ingestion runtime, the payload edit
-  (hand-off 9.6 to 9.8, Go 123).
+- **Not ported**: `dispatch.create` from a function, the ingestion runtime (hand-off 9.6,
+  9.7).
+- **The payload edit** (hand-off 9.8, Go 123 = V39; `docs/spec/dispatchjob.md` §2.5) writes
+  through the same switch: on, the edited payload is prepared before the transaction as a
+  payload row of the job's own under its `created_at` and client, and one guarded statement
+  points the job at it and inserts it; the event and the other jobs keep the original row.
+  Off, the payload column is written and `payload_id` cleared. A refusal of `prepare` answers
+  400 `PAYLOAD_TOO_LARGE`, 400 `PAYLOAD_NOT_UTF8` (Go's code for the edit, where the ingest
+  routes say `PAYLOAD_NOT_TEXT`) or 500 `PAYLOAD_STORE_UNAVAILABLE` (the edit's status, Go's).
+  The previous payload is resolved for the audit digest: unavailable refuses the edit (500
+  `PAYLOAD_STORE_UNAVAILABLE`), missing or not configured lets it go on.
 
 ## Request caps (slice 4)
 
@@ -147,6 +158,7 @@ refused at start-up below twice the largest) read it.
 |---|---|---|
 | `POST /api/events/batch`, `/bff/events/batch`, `POST /api/dispatch-jobs/batch` | `batchRequestMaxBytes` | at most the largest: `BAD_REQUEST PAYLOAD_TOO_LARGE` in its own slot, the rest stored |
 | `POST /api/events`, `POST /api/dispatch-jobs` | `payloadRequestMaxBytes` | at most the largest: `400 PAYLOAD_TOO_LARGE` |
+| `PUT /api/dispatch-jobs/{id}/payload`, `/bff/dispatch-jobs/{id}/payload` (the edit) | `payloadRequestMaxBytes` | at most the largest, switch on or off: `400 PAYLOAD_TOO_LARGE` |
 | every other route (`/api/audit-logs/batch`, `/control/functions/events` included) | 1 000 000 bytes, the listener's default | unchanged |
 
 - The caps are per route (`Routes.withBodyLimit`, `IngestApi.register`), read from the payload
@@ -158,7 +170,7 @@ refused at start-up below twice the largest) read it.
   `prepare`, so with the switch on a payload over the largest is refused here and `prepare`'s
   own check is not reached on these routes.
 - Not changed, as Go: a function's events, the platform sink (with the switch off), and
-  every other route's cap. The payload edit route is not in this port.
+  every other route's cap.
 - The outbox processor's side (the byte cut, the 413 split): `docs/spec/outbox.md` §6a.
 
 Buffering. The listener buffers the whole body before the handler runs (as for every

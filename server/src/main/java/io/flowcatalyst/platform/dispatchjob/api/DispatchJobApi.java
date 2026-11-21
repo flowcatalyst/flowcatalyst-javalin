@@ -6,6 +6,7 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import io.flowcatalyst.platform.dispatchjob.Attempt;
 import io.flowcatalyst.platform.dispatchjob.CodeFacets;
 import io.flowcatalyst.platform.dispatchjob.DispatchJob;
+import io.flowcatalyst.platform.dispatchjob.DispatchJobLifecycle;
 import io.flowcatalyst.platform.dispatchjob.DispatchJobProjection;
 import io.flowcatalyst.platform.dispatchjob.DispatchJobRepository;
 import io.flowcatalyst.platform.dispatchjob.DispatchJobRepository.Facet;
@@ -17,6 +18,8 @@ import io.flowcatalyst.platform.dispatchjob.operations.CancelCommand;
 import io.flowcatalyst.platform.dispatchjob.operations.CancelDispatchJob;
 import io.flowcatalyst.platform.dispatchjob.operations.CompleteCommand;
 import io.flowcatalyst.platform.dispatchjob.operations.CompleteDispatchJob;
+import io.flowcatalyst.platform.dispatchjob.operations.EditDispatchJobPayload;
+import io.flowcatalyst.platform.dispatchjob.operations.EditPayloadCommand;
 import io.flowcatalyst.platform.dispatchjob.operations.RequeueCommand;
 import io.flowcatalyst.platform.dispatchjob.operations.RequeueDispatchJobs;
 import io.flowcatalyst.platform.dispatchjob.processing.ClientCodeResolver;
@@ -30,6 +33,7 @@ import io.flowcatalyst.platform.shared.auth.Permission;
 import io.flowcatalyst.platform.shared.apicommon.QueryParams;
 import io.flowcatalyst.platform.shared.httperror.HttpError;
 import io.flowcatalyst.platform.shared.payloadstore.ReadFailure;
+import io.flowcatalyst.sdk.usecase.UseCaseException;
 import io.flowcatalyst.sdk.usecase.jdbc.UnitOfWork;
 import io.flowcatalyst.http.Exchange;
 import io.flowcatalyst.http.Group;
@@ -48,16 +52,20 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
+import static io.flowcatalyst.platform.shared.auth.Permission.DISPATCH_JOB_CANCEL;
+import static io.flowcatalyst.platform.shared.auth.Permission.DISPATCH_JOB_COMPLETE;
+import static io.flowcatalyst.platform.shared.auth.Permission.DISPATCH_JOB_EDIT_PAYLOAD;
+import static io.flowcatalyst.platform.shared.auth.Permission.DISPATCH_JOB_REQUEUE;
 import static io.flowcatalyst.platform.shared.auth.Permission.DISPATCH_JOB_VIEW;
 import static io.flowcatalyst.platform.shared.auth.Permission.DISPATCH_JOB_VIEW_RAW;
 
 /// The `/api/dispatch-jobs` surface (spec §3). Reads go straight to the
-/// repository with SQL-side tenant scoping; the one write (requeue) does
-/// exactly: coarse permission → command from DTO → `Operation.run` →
-/// response. Every handler runs inside [Auth#scoped].
+/// repository with SQL-side tenant scoping; each write (requeue, cancel, complete,
+/// the payload edit) does exactly: coarse permission → command from DTO →
+/// `Operation.run` → response. Every handler runs inside [Auth#scoped].
 ///
 /// Every id-addressed route below (`{id}`, `{id}/raw`, `{id}/attempts`,
-/// `{id}/cancel`, `{id}/complete`) shares [io.flowcatalyst.platform.dispatchjob.operations.Access#loadOwn]
+/// `{id}/cancel`, `{id}/complete`, `{id}/payload`) shares [io.flowcatalyst.platform.dispatchjob.operations.Access#loadOwn]
 /// for its load-or-404: after the coarse gate, an out-of-scope target
 /// answers 404 byte-identical to not-found (ledger PR-3, ruled 2026-09-01).
 /// Before that ruling the three GET routes answered 403 `SCOPE_FORBIDDEN`
@@ -75,13 +83,18 @@ import static io.flowcatalyst.platform.shared.auth.Permission.DISPATCH_JOB_VIEW_
 /// | GET | `/api/dispatch-jobs/{id}` | view | 200 [DispatchJobResponse]; 404 not-found (byte-identical for out-of-scope) |
 /// | GET | `/api/dispatch-jobs/{id}/raw` | view-raw | 200 [DispatchJobResponse]; 404 not-found (byte-identical for out-of-scope) |
 /// | GET | `/api/dispatch-jobs/{id}/attempts` | view | 200 `[AttemptDTO]`; 404 not-found (byte-identical for out-of-scope) |
-/// | POST | `/api/dispatch-jobs/requeue` | view | 200 [RequeueResponse] |
-/// | POST | `/api/dispatch-jobs/{id}/cancel` | view | 200 [DispatchJobResponse]; 404 not-found (byte-identical for out-of-scope); 409 `NOT_FAILED` |
-/// | POST | `/api/dispatch-jobs/{id}/complete` | view | 200 [DispatchJobResponse]; 404 not-found (byte-identical for out-of-scope); 409 `NOT_FAILED` |
+/// | POST | `/api/dispatch-jobs/requeue` | requeue | 200 [RequeueResponse] |
+/// | POST | `/api/dispatch-jobs/{id}/cancel` | cancel | 200 [DispatchJobResponse]; 404 not-found (byte-identical for out-of-scope); 409 `NOT_FAILED` |
+/// | POST | `/api/dispatch-jobs/{id}/complete` | complete | 200 [DispatchJobResponse]; 404 not-found (byte-identical for out-of-scope); 409 `NOT_FAILED` |
+/// | PUT | `/api/dispatch-jobs/{id}/payload` | edit-payload | 200 [DispatchJobResponse]; 400 the validation codes of [EditDispatchJobPayload]; 404 not-found (byte-identical for out-of-scope); 409 `NOT_EDITABLE`, `STATUS_CHANGED`; 413 `BODY_TOO_LARGE` over [io.flowcatalyst.platform.shared.payloadstore.PayloadService#payloadRequestMaxBytes]; 500 `PAYLOAD_STORE_UNAVAILABLE` |
 /// | POST | `/api/dispatch-jobs/{id}/sign` | view-raw | 200 [io.flowcatalyst.platform.dispatchjob.processing.SubscriberDelivery.Plan] (lockfile `DeliveryPlan`); 404 not-found (byte-identical for out-of-scope); 409 `PAYLOAD_MISSING`; 500 `PAYLOAD_UNAVAILABLE`; always registered — see [SignState] |
 ///
+/// The writes are gated each on their own permission (`platform:messaging:dispatch-job:requeue`,
+/// `:cancel`, `:complete`, `:edit-payload`; Go `ad37de21`); `view` only reads. Before V38 the
+/// three older writes were gated on `view`.
+///
 /// The payload (payload-store spec, "Readers"): the routes that return one job (`{id}`,
-/// `{id}/raw`, the reload after `{id}/cancel` and `{id}/complete`) read an offloaded
+/// `{id}/raw`, the reload after `{id}/cancel`, `{id}/complete` and `{id}/payload`) read an offloaded
 /// payload from the payload store, and when it cannot be produced return the job without
 /// it, `payloadUnavailable: true`, never a 500. `sign` builds the plan over the resolved
 /// payload and refuses when it cannot. `{id}/attempts` and the lists load no payload.
@@ -161,13 +174,13 @@ public final class DispatchJobApi {
     }
 
     /// Mounts `list` / `list-raw` / `filter-options` / `event/{eventId}` /
-    /// `{id}` / `{id}/raw` / `{id}/attempts` / `requeue` / `{id}/cancel`
-    /// under `prefix` (`/api/dispatch-jobs` for the SDK surface,
+    /// `{id}` / `{id}/raw` / `{id}/attempts` / `requeue` / `{id}/cancel` /
+    /// `{id}/payload` under `prefix` (`/api/dispatch-jobs` for the SDK surface,
     /// `/bff/dispatch-jobs` for the SPA — bff spec §8, Go `registerBFF`). The
     /// SDK-only aliases and `/{id}/complete` are not part of the BFF surface
     /// and stay in [#register]. `/bff/dispatch-jobs` carries `Group.BFF`
     /// throughout (the caller wraps `routes`), so this overload never
-    /// re-marks `requeue`/`{id}/cancel` there — only [#register]'s `/api/`
+    /// re-marks `requeue`/`{id}/cancel`/`{id}/payload` there — only [#register]'s `/api/`
     /// mount does, via [#registerAt(Routes,String,State,Group)].
     public static void registerAt(Routes routes, String prefix, State s) {
         registerAt(routes, prefix, s, null);
@@ -184,6 +197,10 @@ public final class DispatchJobApi {
         routes.get(prefix + "/{id}/raw", Auth.scoped(ctx -> getById(ctx, s, DISPATCH_JOB_VIEW_RAW)));
         routes.get(prefix + "/{id}/attempts", Auth.scoped(ctx -> attempts(ctx, s)));
         write.post(prefix + "/{id}/cancel", Auth.scoped(ctx -> cancel(ctx, s)));
+        // The edit carries one payload, up to the largest the deployment accepts: its body
+        // cap is twice that plus 64 KiB (a payload sent as a JSON string can nearly double).
+        write.withBodyLimit(s.repo().payloads().payloadRequestMaxBytes())
+                .put(prefix + "/{id}/payload", Auth.scoped(ctx -> editPayload(ctx, s)));
     }
 
     /// Mounts `{id}/sign` under `prefix` (`/api/dispatch-jobs` or
@@ -290,31 +307,60 @@ public final class DispatchJobApi {
     }
 
     private static void requeue(Exchange ctx, State s) {
-        Checks.require(Auth.current(), DISPATCH_JOB_VIEW); // a caller who can see a job may re-drive it (spec §3)
+        Checks.require(Auth.current(), DISPATCH_JOB_REQUEUE);
         var cmd = ctx.bodyAsClass(RequeueRequest.class).toCommand();
         var event = RequeueDispatchJobs.of(s.repo()).run(s.uow(), cmd, Auth.executionContext());
         ctx.json(new RequeueResponse(event.requeued()));
     }
 
-    /// Same gate as requeue: a caller who can see a job may resolve it
-    /// (seam spec §8); the resource-level scope and the `FAILED`
-    /// precondition are the operation's ([CancelDispatchJob]).
+    /// Gated on `dispatch-job:cancel` (seam spec §8); the resource-level scope and
+    /// the `FAILED` precondition are the operation's ([CancelDispatchJob]).
     private static void cancel(Exchange ctx, State s) {
-        Checks.require(Auth.current(), DISPATCH_JOB_VIEW);
+        Checks.require(Auth.current(), DISPATCH_JOB_CANCEL);
         String id = ctx.pathParam("id");
         CancelDispatchJob.of(s.repo()).run(s.uow(), new CancelCommand(id), Auth.executionContext());
         ctx.json(view(s, reload(s, id)));
     }
 
-    /// Same shape as [#cancel]; see [CompleteDispatchJob].
+    /// Same shape as [#cancel], gated on `dispatch-job:complete`; see [CompleteDispatchJob].
     private static void complete(Exchange ctx, State s) {
-        Checks.require(Auth.current(), DISPATCH_JOB_VIEW);
+        Checks.require(Auth.current(), DISPATCH_JOB_COMPLETE);
         String id = ctx.pathParam("id");
         CompleteDispatchJob.of(s.repo()).run(s.uow(), new CompleteCommand(id), Auth.executionContext());
         ctx.json(view(s, reload(s, id)));
     }
 
-    /// Re-fetches the job after a cancel/complete so the SPA can refresh its
+    /// `PUT {id}/payload` (spec §2.5): rewrites the payload of a `PENDING` or `FAILED` job
+    /// so an operator can fix it and then requeue it. Gated on `dispatch-job:edit-payload`;
+    /// the resource-level scope, the status rule and the payload checks are the operation's
+    /// ([EditDispatchJobPayload]). Answers the job reloaded, its payload resolved.
+    private static void editPayload(Exchange ctx, State s) {
+        Checks.require(Auth.current(), DISPATCH_JOB_EDIT_PAYLOAD);
+        String id = ctx.pathParam("id");
+        EditPayloadCommand cmd = ctx.bodyAsClass(EditPayloadRequest.class).toCommand(id);
+        try {
+            EditDispatchJobPayload.of(s.repo()).run(s.uow(), cmd, Auth.executionContext());
+        } catch (UseCaseException e) {
+            throw statusChanged(e);
+        }
+        ctx.json(view(s, reload(s, id)));
+    }
+
+    /// The statement's status guard refusing the edit (the job left the editable statuses
+    /// between the operation's read and its write, [DispatchJobLifecycle.StatusChangedException])
+    /// as a 409, the answer the operation gives when it sees the wrong status itself (Go
+    /// `transitionConflict`). Any other failure passes through unchanged.
+    private static UseCaseException statusChanged(UseCaseException e) {
+        for (Throwable c = e; c != null; c = c.getCause() == c ? null : c.getCause()) {
+            if (c instanceof DispatchJobLifecycle.StatusChangedException) {
+                return HttpError.conflict("STATUS_CHANGED",
+                        "the job changed status while the action ran; reload it and try again");
+            }
+        }
+        return e;
+    }
+
+    /// Re-fetches the job after a cancel/complete/payload edit so the SPA can refresh its
     /// row without a second GET (spec §8).
     private static DispatchJob reload(State s, String id) {
         return s.repo().findById(id).orElseThrow(() -> HttpError.notFound("DispatchJob", id));
@@ -396,6 +442,23 @@ public final class DispatchJobApi {
     public record RequeueRequest(List<String> ids) {
         public RequeueCommand toCommand() {
             return new RequeueCommand(ids);
+        }
+    }
+
+    /// Body of `PUT /api/dispatch-jobs/{id}/payload` (lockfile `EditPayloadRequest`).
+    ///
+    /// @param payload            the new payload text (`minLength` 1 in the lockfile)
+    /// @param payloadContentType the new media type; absent keeps the job's
+    public record EditPayloadRequest(String payload, String payloadContentType) {
+        public EditPayloadCommand toCommand(String id) {
+            return new EditPayloadCommand(id, payload, payloadContentType);
+        }
+
+        /// Never the payload.
+        @Override
+        public String toString() {
+            return "EditPayloadRequest[payload=" + (payload == null ? "null" : payload.length() + " chars")
+                    + ", payloadContentType=" + payloadContentType + "]";
         }
     }
 

@@ -16,7 +16,7 @@ import java.util.Objects;
 /// aggregate, so operations never assemble metadata or payload fields by
 /// hand; the `data()` records are the wire payloads, field names verbatim.
 ///
-/// Only the operator's requeue/cancel/complete emit events — the
+/// Only the operator's requeue/cancel/complete and payload edit emit events — the
 /// infrastructure writers (ingest, scheduler, processing, projector) never do.
 public final class DispatchJobEvents {
 
@@ -35,6 +35,7 @@ public final class DispatchJobEvents {
 
     public static final String CANCELLED = "platform:messaging:dispatch-job:cancelled";
     public static final String COMPLETED = "platform:messaging:dispatch-job:completed";
+    public static final String PAYLOAD_EDITED = "platform:messaging:dispatch-job:payload-edited";
 
     private DispatchJobEvents() {
     }
@@ -120,6 +121,61 @@ public final class DispatchJobEvents {
         }
 
         private record Data(String dispatchJobId) {
+        }
+    }
+
+    /// Emitted by [EditDispatchJobPayload]: an operator rewrote a job's payload (spec
+    /// §2.5). It carries sizes and SHA-256 digests of the old and new payload, never the
+    /// payload: a payload can hold personal data, and the audit log is read more widely
+    /// than the job. Same source, subject and group as [DispatchJobCancelled].
+    ///
+    /// @param status              the job's status when edited (the edit does not change it)
+    /// @param previousSize        UTF-8 bytes of the payload replaced (0 when it had none);
+    ///                            the payload row's `size` when that payload is gone
+    /// @param previousSha256      lower-case hex SHA-256 of the payload replaced (of the
+    ///                            empty text when it had none); `null` when it is gone or no
+    ///                            store is configured to read it (unknown), written `""`
+    /// @param size                UTF-8 bytes of the new payload
+    /// @param sha256              lower-case hex SHA-256 of the new payload
+    /// @param previousPayloadId   the `msg_payloads` row the job pointed at before the edit;
+    ///                            `null` (left out) when its payload was the legacy column
+    /// @param payloadId           the row the edit gave the job; `null` (left out) when the
+    ///                            payload table is not written and the edit wrote the column
+    public record DispatchJobPayloadEdited(EventMetadata metadata, String dispatchJobId, String status,
+                                           int previousSize, String previousSha256, int size, String sha256,
+                                           String previousContentType, String contentType,
+                                           String previousPayloadId, String payloadId) implements DomainEvent {
+
+        public DispatchJobPayloadEdited {
+            Objects.requireNonNull(metadata, "metadata");
+            Objects.requireNonNull(dispatchJobId, "dispatchJobId");
+            Objects.requireNonNull(status, "status");
+            Objects.requireNonNull(sha256, "sha256");
+            Objects.requireNonNull(previousContentType, "previousContentType");
+            Objects.requireNonNull(contentType, "contentType");
+        }
+
+        /// `before` as loaded, `after` as [DispatchJob#editPayload] returned it.
+        static DispatchJobPayloadEdited of(ExecutionContext ec, DispatchJob before, DispatchJob after,
+                                           int previousSize, String previousSha256, int size, String sha256,
+                                           String previousPayloadId, String payloadId) {
+            EventMetadata md = EventMetadata.of(ec, PAYLOAD_EDITED, SOURCE_MESSAGING, subjectFor(before.id()))
+                    .withMessageGroup(groupFor(before.id()));
+            return new DispatchJobPayloadEdited(md, before.id(), before.status().name(), previousSize,
+                    previousSha256, size, sha256, before.payloadContentType(), after.payloadContentType(),
+                    previousPayloadId, payloadId);
+        }
+
+        @Override
+        public Object data() {
+            return new Data(dispatchJobId, status, previousSize, previousSha256 == null ? "" : previousSha256, size,
+                    sha256, previousContentType, contentType, previousPayloadId, payloadId);
+        }
+
+        /// The wire shape, Go's field order; the two ids are dropped when `null`.
+        private record Data(String dispatchJobId, String status, int previousSize, String previousSha256, int size,
+                            String sha256, String previousContentType, String contentType,
+                            String previousPayloadId, String payloadId) {
         }
     }
 

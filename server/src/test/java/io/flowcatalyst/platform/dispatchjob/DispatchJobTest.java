@@ -103,6 +103,62 @@ class DispatchJobTest {
         assertThat(after.attemptCount()).isEqualTo(3);
     }
 
+    // ── payload edit (spec §2.5) ────────────────────────────────────────────
+
+    /// The edit writes the payload and the content type and nothing else of the delivery
+    /// state. Mutants: the copy resets the status, the attempts or `lastError`; it keeps the
+    /// old payload or content type.
+    @Test
+    void editPayloadChangesThePayloadAndContentTypeOnly() {
+        DispatchJob before = failedJob();
+        DispatchJob after = before.editPayload("<fixed/>", "application/xml");
+
+        assertThat(after.payload()).isEqualTo("<fixed/>");
+        assertThat(after.payloadContentType()).isEqualTo("application/xml");
+        assertThat(after.payloadSource()).isEqualTo(DispatchJob.PayloadSource.Column.INSTANCE);
+        assertThat(after.updatedAt()).isAfter(before.updatedAt());
+        assertThat(after.status()).isEqualTo(DispatchJobStatus.FAILED);
+        assertThat(after.attemptCount()).isEqualTo(3);
+        assertThat(after.lastError()).isEqualTo("boom");
+        assertThat(after.scheduledFor()).isEqualTo(before.scheduledFor());
+        assertThat(after.completedAt()).isEqualTo(before.completedAt());
+        assertThat(after.createdAt()).isEqualTo(CREATED);
+        assertThat(after.clientId()).isEqualTo(before.clientId());
+    }
+
+    /// Every status, editable or refused (Go `EditableStatuses`: PENDING, FAILED and the
+    /// legacy ERROR, which reads as FAILED). Mutant: any status added to or dropped from
+    /// [DispatchJobStatus#payloadEditable].
+    @ParameterizedTest(name = "{0} editable: {1}")
+    @CsvSource({
+            "PENDING, true", "FAILED, true",
+            "QUEUED, false", "PROCESSING, false", "COMPLETED, false", "CANCELLED, false", "EXPIRED, false"})
+    void editPayloadOnlyWhileNotBeingDeliveredAndNotHistory(DispatchJobStatus status, boolean editable) {
+        DispatchJob j = job(status);
+        if (editable) {
+            assertThat(j.editPayload("{}", "application/json").status()).isEqualTo(status);
+        } else {
+            assertThatThrownBy(() -> j.editPayload("{}", "application/json"))
+                    .isInstanceOfSatisfying(io.flowcatalyst.sdk.usecase.UseCaseException.class, e -> {
+                        assertThat(e.error()).isInstanceOf(io.flowcatalyst.sdk.usecase.UseCaseError.Conflict.class);
+                        assertThat(e.error().code()).isEqualTo("NOT_EDITABLE");
+                        assertThat(e.error().message()).isEqualTo("dispatch job is " + status
+                                + "; a payload can be edited only while the job is PENDING or FAILED");
+                    });
+        }
+    }
+
+    /// The aggregate's rule and the lifecycle statement's guard are one set: every stored
+    /// value the CHECK constraint allows is editable in memory exactly when the guard admits
+    /// it. Mutant: `ERROR` (or any other) dropped from or added to the guard.
+    @ParameterizedTest(name = "stored {0}")
+    @ValueSource(strings = {"PENDING", "QUEUED", "PROCESSING", "IN_PROGRESS", "COMPLETED", "FAILED", "ERROR",
+            "CANCELLED", "EXPIRED"})
+    void theStatementGuardsTheSameStatusesTheAggregateEdits(String stored) {
+        assertThat(DispatchJobLifecycle.PAYLOAD_EDITABLE.contains(stored))
+                .isEqualTo(DispatchJobStatus.parse(stored).payloadEditable());
+    }
+
     @Test
     void metadataIsDefensivelyCopiedAndNeverNull() {
         DispatchJob j = failedJob();

@@ -30,9 +30,15 @@ import java.util.concurrent.TimeUnit;
 /// **15 minutes** (owner ruling 2026-09-22, the old system's value — was 45,
 /// sized above the mediator's 15-min-per-attempt × 3 attempts; the owner
 /// accepts that a delivery still hanging on its second attempt is redriven —
-/// a duplicate to a target that is already broken). It is the platform's only
-/// automatic redrive of `PROCESSING` jobs; the scheduler's leader owns the
-/// stale-`QUEUED` recovery (15 minutes, [io.flowcatalyst.platform.scheduler.DispatchScheduler]).
+/// a duplicate to a target that is already broken). It redrives only the
+/// `PROCESSING` (and `QUEUED`) `BLOCK_ON_ERROR` siblings stranded behind a failed
+/// head; it does not touch any other `PROCESSING` job. A `PROCESSING` job whose
+/// attempt died is taken over by the delivery callback when a copy of its
+/// message comes back after the claim's lease (the stale-claim takeover,
+/// `docs/spec/dispatchjob.md` §2.4); one whose message never comes back stays
+/// `PROCESSING`, as there is no general stale-`PROCESSING` sweep. The scheduler's
+/// leader owns the stale-`QUEUED` recovery (15 minutes,
+/// [io.flowcatalyst.platform.scheduler.DispatchScheduler]).
 public final class DispatchJobReaper implements AutoCloseable {
 
     private static final Logger LOG = LoggerFactory.getLogger(DispatchJobReaper.class);

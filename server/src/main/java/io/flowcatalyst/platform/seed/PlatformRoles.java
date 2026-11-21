@@ -150,6 +150,9 @@ public final class PlatformRoles {
                             ADMIN_CONNECTION_UPDATE, ADMIN_CONNECTION_DELETE, ADMIN_CONNECTION_SYNC,
                             ADMIN_EVENT_READ, ADMIN_EVENT_VIEW_RAW,
                             ADMIN_DISPATCH_JOB_READ, ADMIN_DISPATCH_JOB_VIEW_RAW,
+                            // Go 085 = V38: the four ordinary writes, never redrive-completed.
+                            ADMIN_DISPATCH_JOB_REQUEUE, ADMIN_DISPATCH_JOB_CANCEL,
+                            ADMIN_DISPATCH_JOB_COMPLETE, ADMIN_DISPATCH_JOB_EDIT_PAYLOAD,
                             ADMIN_SCHEDULED_JOB_READ, ADMIN_SCHEDULED_JOB_CREATE,
                             ADMIN_SCHEDULED_JOB_UPDATE, ADMIN_SCHEDULED_JOB_DELETE,
                             ADMIN_SCHEDULED_JOB_PAUSE, ADMIN_SCHEDULED_JOB_FIRE, ADMIN_SCHEDULED_JOB_SYNC,

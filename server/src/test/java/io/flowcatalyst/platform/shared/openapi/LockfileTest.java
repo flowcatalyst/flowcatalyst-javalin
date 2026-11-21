@@ -28,9 +28,11 @@ class LockfileTest {
         // -2 paths / -3 operations at the config-permissions.md §A.3 edit: the access-grant
         // routes (listPlatformConfigAccess, grantPlatformConfigAccess, revokePlatformConfigAccess)
         // and their AccessListResponse/AccessResponse/GrantAccessRequest schemas are withdrawn.
-        assertThat(lock.pathCount()).isEqualTo(188);
+        // +1 path / +1 operation for the payload edit (Go 29e8cb11, ledger 2026-11-21-payload-edit.md):
+        // `PUT /api/dispatch-jobs/{id}/payload` (editDispatchJobPayload), copied from Go's lock.
+        assertThat(lock.pathCount()).isEqualTo(189);
         var ops = lock.operations();
-        assertThat(ops).hasSize(254);
+        assertThat(ops).hasSize(255);
         assertThat(ops).anyMatch(o -> o.method().equals("GET") && o.path().equals("/api/event-types"));
         assertThat(ops).anyMatch(o -> o.path().contains("{id}"));
         assertThat(lock.json().path("openapi").asText()).startsWith("3.");

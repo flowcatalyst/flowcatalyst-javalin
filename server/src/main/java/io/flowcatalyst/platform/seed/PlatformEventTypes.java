@@ -160,7 +160,7 @@ public final class PlatformEventTypes {
         b.group("platform:admin:audit-log", "redacted");
 
         // ── platform:messaging ──────────────────────────────────────────────
-        b.group("platform:messaging:dispatch-job", "cancelled", "completed");
+        b.group("platform:messaging:dispatch-job", "cancelled", "completed", "payload-edited");
 
         // ── platform:developer ──────────────────────────────────────────────
         b.push("platform:developer:application-openapi:synced", "Application OpenAPI Synced");

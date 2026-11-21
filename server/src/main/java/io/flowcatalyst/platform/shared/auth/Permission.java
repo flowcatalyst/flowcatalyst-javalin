@@ -109,6 +109,14 @@ public enum Permission {
     // messaging / dispatch-job
     DISPATCH_JOB_VIEW("platform:messaging:dispatch-job:view"),
     DISPATCH_JOB_VIEW_RAW("platform:messaging:dispatch-job:view-raw"),
+    // The write actions, each its own permission (they were all `view` before; V38 grants
+    // the four ordinary ones to every role that held `view` except platform:viewer).
+    // redrive-completed is in the catalogue only: nothing in this port checks it yet.
+    DISPATCH_JOB_REQUEUE("platform:messaging:dispatch-job:requeue"),
+    DISPATCH_JOB_REDRIVE_COMPLETED("platform:messaging:dispatch-job:redrive-completed"),
+    DISPATCH_JOB_CANCEL("platform:messaging:dispatch-job:cancel"),
+    DISPATCH_JOB_COMPLETE("platform:messaging:dispatch-job:complete"),
+    DISPATCH_JOB_EDIT_PAYLOAD("platform:messaging:dispatch-job:edit-payload"),
 
     // messaging / scheduled-job
     SCHEDULED_JOB_VIEW("platform:messaging:scheduled-job:view"),

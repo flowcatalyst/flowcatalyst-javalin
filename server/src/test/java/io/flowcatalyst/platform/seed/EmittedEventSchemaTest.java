@@ -79,6 +79,8 @@ class EmittedEventSchemaTest {
             Map.entry("platform:admin:roles:synced", Set.of("applicationCode", "syncedCodes")),
             // optional FIFO key; a platform-scoped job has no client
             Map.entry("platform:admin:dispatchjob:requeued", Set.of("messageGroup", "clientId")),
+            // the job's payload was the legacy column; the payload table is not written (V39)
+            Map.entry("platform:messaging:dispatch-job:payload-edited", Set.of("previousPayloadId", "payloadId")),
             Map.entry("platform:developer:application-openapi:synced", Set.of("archivedPriorVersion")),
             // ensured without a portal app
             Map.entry("platform:portal:identity:ensured", Set.of("portalAppId", "portalAppCode")),
@@ -223,6 +225,7 @@ class EmittedEventSchemaTest {
         m.put("platform:admin:audit-log:redacted", AuditLogsRedacted.class);
         m.put("platform:messaging:dispatch-job:cancelled", DispatchJobEvents.DispatchJobCancelled.class);
         m.put("platform:messaging:dispatch-job:completed", DispatchJobEvents.DispatchJobCompleted.class);
+        m.put("platform:messaging:dispatch-job:payload-edited", DispatchJobEvents.DispatchJobPayloadEdited.class);
         m.put("platform:developer:application-openapi:synced", OpenApiSpecEvents.ApplicationOpenApiSpecSynced.class);
         m.put("platform:portal:app:created", PortalAppEvents.PortalAppCreated.class);
         m.put("platform:portal:app:updated", PortalAppEvents.PortalAppUpdated.class);
@@ -251,7 +254,7 @@ class EmittedEventSchemaTest {
 
     @Test
     void everyCataloguedCodeIsSampled() {
-        assertThat(EMITTERS).hasSize(140);
+        assertThat(EMITTERS).hasSize(141);
         Set<String> catalogued = PlatformEventTypes.all().stream()
                 .map(PlatformEventTypes.Definition::code).collect(Collectors.toCollection(TreeSet::new));
         assertThat(new TreeSet<>(EMITTERS.keySet())).isEqualTo(catalogued);

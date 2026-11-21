@@ -26,9 +26,9 @@ The pause still holds for everything in the sections below this one.
 
 - **The payload table, payload store and request caps**, mirrored 2026-11-20/21 as the owner's
   explicit exception to the pause (Go `feat/payload-table`, `76a528ec` to `88b1914e`; Go 122 =
-  Java V37; Go 123 not mirrored, it serves only the payload edit, K5):
-  `2026-11-21-payload-table.md`. Not mirrored with it: the payload edit (K1, K5), a function's
-  `dispatch.create` (C), the ingestion runtime. Its open risk for the owner (request bodies of up
+  Java V37; Go 123 came with the payload edit, below):
+  `2026-11-21-payload-table.md`. Not mirrored with it: the payload edit (K1, K5, since mirrored,
+  below), a function's `dispatch.create` (C), the ingestion runtime. Its open risk for the owner (request bodies of up
   to 16 MiB buffered before authentication on five ingest routes) is in that ledger. Nothing
   else on this page was resumed by it.
 - **The stale-claim takeover in dispatch delivery**, mirrored 2026-11-21 as a second explicit
@@ -38,14 +38,23 @@ The pause still holds for everything in the sections below this one.
   `2026-11-21-stale-claim-takeover.md`. Not mirrored with it, each open with the owner: 503 for
   every internal error of the callback, and the stale-`PROCESSING` sweep. Nothing else on this
   page was resumed by it.
+- **K1 and K5: the dispatch-job write permissions and the payload edit**, mirrored 2026-11-21 as
+  a third explicit exception (Go `ad37de21`, its permission split only, and `29e8cb11` in the
+  payload-table shape of `9d31e4b7`; Go 085 = Java V38, Go 123 = Java V39):
+  `2026-11-21-payload-edit.md`. The five permissions are in the catalogue; requeue, cancel and
+  complete are gated each on its own (no longer on `view`), so tokens minted before V38 must be
+  minted again; `PUT /api/dispatch-jobs/{id}/payload` and its `/bff` twin. Not mirrored with it,
+  still pending: K2 (the window), K3 (the requeue guard and the redrive, whose
+  `redrive-completed` permission is catalogued but checked by nothing), K4, K6, K7 (the SPA).
+  Nothing else on this page was resumed by it.
 - Earlier, also outside the batches below: dispatch-job `connectionId` and idempotency keys (Go
   `c33249ee`, migrations 082 and 099 = Java V34, V35), `2026-11-06-dispatch-job-connection-idempotency.md`;
   Go's 2026-11-10 fixes (`FLOWCATALYST_APP_KEY_PREVIOUS` a list; the three statements of Go 114
   that apply here = Java V36), commit `6d0d4337`.
 
-**Migrations: Java is at V37.** V34 = Go 082, V35 = Go 099, V36 = three statements of Go 114,
-V37 = Go 122. The next free number is **V38**, whatever Go number it mirrors; the V34 the
-sections below reserve for A1 (Go 080) is taken, so A1 becomes V38 or later.
+**Migrations: Java is at V39.** V34 = Go 082, V35 = Go 099, V36 = three statements of Go 114,
+V37 = Go 122, V38 = Go 085, V39 = Go 123. The next free number is **V40**, whatever Go number it
+mirrors; the V34 the sections below reserve for A1 (Go 080) is taken, so A1 becomes V40 or later.
 
 ## How to resume
 
@@ -62,9 +71,9 @@ sections below reserve for A1 (Go 080) is taken, so A1 becomes V38 or later.
    `server/src/main/resources/openapi/openapi.lock.json`), read the wire shapes from Go
    `docs/wire-contract.md`, and update `docs/spec/*.md` (`event.md`, `dispatchjob.md`, `role.md`,
    `application.md`, `app-managed-invitations.md`) where behaviour changes.
-5. Migrations: Java is at `V37` (corrected 2026-11-21; this said `V33` when it was written, and
-   V34 to V37 were since taken by the exceptions above). The next is **V38**: Go `080` -> Java
-   `V38` or the next free number when A1 lands (Go numbering runs ahead because Go 070-074 are
+5. Migrations: Java is at `V39` (corrected 2026-11-21; this said `V33` when it was written, and
+   V34 to V39 were since taken by the exceptions above). The next is **V40**: Go `080` -> Java
+   `V40` or the next free number when A1 lands (Go numbering runs ahead because Go 070-074 are
    event-type catalogue migrations Java did in earlier batches). Bump the counts in
    `MigratorTest`, `GoAdoptionTest`, `SchemaFingerprintTest`.
 6. Re-run `tools/frontend-drift.sh` and `tools/sdk-drift.sh` at the end of any batch that touches the
@@ -92,11 +101,11 @@ Size: S under half a day, M about a day, L several days. "Go tests" are under
 | H | SDK copies and generated clients (owner decides release stance) | `a59aab77`, `8376f6e1` (java-sdk resources), `cba73be8`, `1729294c`, `7f60a020` | M | after A, B, F |
 | I | Frontend follow-ons (function drawer dispatches, generated types) | `5796e829`, `ddf50c83`, `8376f6e1`, `21f9734d` | S | after A, B, C |
 | J | Owner decision: change-only confinement (F12) | `7f87172` | S | owner ruling |
-| K1 | Dispatch-job write permissions split (`requeue`, `redrive-completed`, `cancel`, `complete`, `edit-payload`), seed, grant migration (Go 085) | `ad37de21` | S | none |
+| K1 | **Mirrored 2026-11-21** (`2026-11-21-payload-edit.md`): dispatch-job write permissions split (`requeue`, `redrive-completed`, `cancel`, `complete`, `edit-payload`), seed, grant migration (Go 085 = V38) | `ad37de21` | S | none |
 | K2 | Mandatory `created_at` window on dispatch-job list-shaped reads (`FC_DISPATCH_JOB_MAX_WINDOW_DAYS`, `X-Window-*`, `window{}`) | `ad37de21` | M | none |
 | K3 | Requeue status guard (in-flight never; COMPLETED only by confirmed redrive), `REDRIVE` transition, event/audit fields | `ad37de21` | M | K1 |
 | K4 | Requeue by filter: preview + run (absorbs G), with window, guard, redrive | `ad37de21` (final shape of `165feb6d`) | L | K1, K2, K3, K6 filter struct |
-| K5 | Edit payload `PUT /{id}/payload` + `payload-edited` event + audit masking | `29e8cb11`, `ad37de21` | S | K1 |
+| K5 | **Mirrored 2026-11-21** (`2026-11-21-payload-edit.md`): edit payload `PUT /{id}/payload` + `payload-edited` event (with Go 123's payload ids, V39) + audit masking, in the payload-table shape | `29e8cb11`, `ad37de21`, `9d31e4b7` | S | K1 |
 | K6 | Event type / subscription / connection filters, `connection_id` on the read projection, index swap (Go 086), cached filter-options | `bbbb4bb3` | M | K2 |
 | K7 | SPA sync of the dispatch-jobs area (+ G's SPA, collapsible nav `a7497448`); hand merge, NOT `pull-frontend-from-go.sh` | `29e8cb11`, `ad37de21`, `bbbb4bb3`, `3f40c8d4`, `a7497448`, `165feb6d`/`5496c3ff` | M | after K1-K6 |
 | L1 | F34: `token_use` allowlist (api or absent) on the bearer, the session cookie and the function-endpoint verifier | `8165e614` | S | none |
@@ -312,9 +321,16 @@ Full hand-off written 2026-10-19 against Go `3f40c8d4`: every endpoint, paramete
 the SQL guards, migrations 085/086 and the Java numbering (next free `V<n>`, V38 today; the hand-off's V34 is taken),
 permission codes and role grants, event/schema fields, audit masking, env var, the Go tests to port by name, the Java
 classes each change lands in, and the material differences from Java today (notably: Java's requeue is *total* by
-documented ruling and is reversed by K3; all three writes are gated on `view`; no window; no requeue-by-filter; the
+documented ruling and is reversed by K3; all three writes were gated on `view`, until V38; no window; no requeue-by-filter; the
 SPA copy is far behind and must be merged by hand). Behaviour change for existing API clients: an unbounded
-`GET /api/dispatch-jobs` becomes the last 24 hours. Recommended order: K1, K2, K3, K5, K6, K4, K7. Go functions work in
+`GET /api/dispatch-jobs` becomes the last 24 hours. Recommended order: K1, K2, K3, K5, K6, K4, K7.
+**K1 and K5 are mirrored** (2026-11-21, `2026-11-21-payload-edit.md`); K2, K3, K4, K6 and K7 are
+still pending. The hand-off's K5 section is **out of date** in two places, corrected by the
+mirror: the edit's cap is the payload service's largest payload (`maxPayloadBytes`: 1 MiB with
+the switch off, up to `FC_PAYLOAD_MAX_BYTES` while offloading), not 262144 bytes; and a status
+that changes under the edit answers Go's 409 `STATUS_CHANGED` (`transitionConflict`), not
+`NOT_EDITABLE` or a 500. Since the payload table the edit also writes a payload row of the job's
+own with `FC_PAYLOAD_TABLE_WRITES` on, and its event names the payload rows (Go 123). Go functions work in
 the same range (F35, version pruning, `clientCodes`, runner plumbing) is deliberately out of scope (the Java function
 runner is on hold). F28..F34 and F36..F45 of the Go ledger, and the Rust-found identity items, were audited against
 Java on 2026-10-20: see L below. F22..F27 and F35 are Go function-runner work and remain unaudited by design.

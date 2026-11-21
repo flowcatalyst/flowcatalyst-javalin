@@ -792,6 +792,141 @@ public final class DispatchJobLifecycle implements ProcessingTransitions {
         throw new IllegalStateException("dispatch job " + id + " is not FAILED; " + t.name() + " refused");
     }
 
+    // ── Operator payload edit (inside the unit of work's transaction) ──────
+
+    /// The stored statuses an operator may rewrite a job's payload in: the statement's
+    /// guard, the stored-value form of [DispatchJobStatus#payloadEditable] (`ERROR` is the
+    /// legacy alias of `FAILED`). Not a [Transition]: the edit writes no status.
+    static final List<String> PAYLOAD_EDITABLE = List.of("PENDING", "FAILED", "ERROR");
+
+    /// ` AND j.status || '' IN ('PENDING', 'FAILED', 'ERROR')`: the opaque form, as for every
+    /// statement that pins its row by primary key ([Transition#guardSql(boolean)]).
+    private static final String PAYLOAD_EDITABLE_GUARD = " AND j.status || '' IN ("
+            + String.join(", ", PAYLOAD_EDITABLE.stream().map(s -> "'" + s + "'").toList()) + ")";
+
+    /// Moves `updated_at` past its stored value whatever the clocks say: the scheduler's
+    /// mark-`QUEUED` is optimistic on the version its claim read ([#markQueued]), so a claim
+    /// that read the job before the edit, and published its message, is refused and the
+    /// job is claimed again.
+    private static final String EDIT_UPDATED_AT = "updated_at = GREATEST(?, j.updated_at + interval '1 microsecond')";
+
+    /// The edit of the legacy shape: the payload column written and `payload_id` cleared,
+    /// because a reader prefers `payload_id` and a job of the new shape would otherwise
+    /// keep reading its old payload row. The row it pointed at stays (the event and the
+    /// other jobs of the event may share it).
+    private static final String EDIT_PAYLOAD_COLUMN_SQL = "UPDATE msg_dispatch_jobs j SET payload = ?, payload_id = NULL, "
+            + "payload_content_type = ?, " + EDIT_UPDATED_AT
+            + " WHERE j.id = ? AND j.created_at = ?" + PAYLOAD_EDITABLE_GUARD;
+
+    /// The edit of the new shape: the job pointed at a payload row of its own (`id`,
+    /// `data`, `ref`, `size`, the 6th to 9th values) under its own `created_at`, its payload
+    /// column NULL, and the row inserted by the same statement only when the guarded
+    /// update matched (a refused edit inserts no row). The event and the other jobs that
+    /// shared the job's previous row keep it, and that row stays.
+    private static final String EDIT_PAYLOAD_ROW_SQL = "WITH edited AS (UPDATE msg_dispatch_jobs j SET payload = NULL, "
+            + "payload_id = ?, payload_content_type = ?, " + EDIT_UPDATED_AT
+            + " WHERE j.id = ? AND j.created_at = ?" + PAYLOAD_EDITABLE_GUARD + " RETURNING j.created_at), "
+            + "p AS (INSERT INTO msg_payloads (id, created_at, data, ref, size) "
+            + "SELECT ?::varchar, edited.created_at, ?::text, ?::text, ?::integer FROM edited) "
+            + "SELECT count(*)::int FROM edited";
+
+    /// Where an edited payload is written (payload-store spec, "Writers"), decided by
+    /// [#prepareEdit] before the transaction.
+    public sealed interface PayloadEdit {
+
+        /// The payload column ([DispatchJob#payload] of the edited job), `payload_id` NULL:
+        /// `FC_PAYLOAD_TABLE_WRITES` is off.
+        record Column() implements PayloadEdit {
+            public static final Column INSTANCE = new Column();
+        }
+
+        /// A payload row of the job's own, prepared (and, when offloaded, already written to
+        /// the payload store) under the job's `created_at` and client.
+        record Row(PayloadRow row) implements PayloadEdit {
+            public Row {
+                Objects.requireNonNull(row, "row");
+            }
+        }
+    }
+
+    /// Prepares the payload of `edited` (a job [DispatchJob#editPayload] returned) for
+    /// [#editPayloadWriter]. Call it before the transaction, never inside one: with the
+    /// switch on and a store configured it writes the store.
+    ///
+    ///   - Switch off ([PayloadService#tableWrites]): the column; nothing refused, the store
+    ///     never called.
+    ///   - Switch on: a payload row of the job's own under its `created_at` and client
+    ///     ([PayloadService#prepare]), or the reason it was refused.
+    public static Result<PayloadEdit, Refusal> prepareEdit(PayloadService payloads, DispatchJob edited) {
+        Objects.requireNonNull(edited.payload(), "edited payload");
+        if (!payloads.tableWrites()) {
+            return Result.ok(PayloadEdit.Column.INSTANCE);
+        }
+        var item = new PayloadItem(edited.clientId(), edited.createdAt(), edited.payload().getBytes(StandardCharsets.UTF_8));
+        return payloads.prepare(List.of(item)).getFirst().<PayloadEdit>map(PayloadEdit.Row::new);
+    }
+
+    /// A [Persist] for the operator's payload edit: writes the edited job's payload where
+    /// `where` says and its content type, in the unit of work's transaction beside its
+    /// event and audit rows, and moves `updated_at`. Status, attempts, schedule and
+    /// `last_error` are not written. The status guard is in the statement: a job that left
+    /// the editable statuses since the operation read it (the scheduler marked it
+    /// `QUEUED`) matches no row, and the write throws [StatusChangedException], which rolls
+    /// the unit of work back.
+    public static Persist<DispatchJob> editPayloadWriter(PayloadEdit where) {
+        Objects.requireNonNull(where, "where");
+        return new TxWriter("edit payload") {
+            @Override
+            void write(DispatchJob j, Connection conn) {
+                editPayload(conn, j, where);
+            }
+        };
+    }
+
+    private static void editPayload(Connection tx, DispatchJob j, PayloadEdit where) {
+        Instant now = Instant.now();
+        int matched;
+        try {
+            matched = switch (where) {
+                case PayloadEdit.Column _ -> {
+                    try (PreparedStatement ps = tx.prepareStatement(EDIT_PAYLOAD_COLUMN_SQL)) {
+                        bindAll(ps, java.util.Arrays.asList(j.payload(), j.payloadContentType(), utc(now), j.id(),
+                                utc(j.createdAt())));
+                        yield ps.executeUpdate();
+                    }
+                }
+                case PayloadEdit.Row(PayloadRow row) -> {
+                    try (PreparedStatement ps = tx.prepareStatement(EDIT_PAYLOAD_ROW_SQL)) {
+                        bindAll(ps, java.util.Arrays.asList(row.id(), j.payloadContentType(), utc(now), j.id(),
+                                utc(j.createdAt()), row.id(), row.dataColumn(), row.refColumn(), row.size()));
+                        try (ResultSet rs = ps.executeQuery()) {
+                            yield rs.next() ? rs.getInt(1) : 0;
+                        }
+                    }
+                }
+            };
+        } catch (SQLException e) {
+            throw new DataAccessException("dispatch job payload edit failed", e);
+        }
+        if (matched != 1) {
+            LOG.atDebug().setMessage("dispatch job payload edit refused")
+                    .addKeyValue("job_id", j.id())
+                    .log();
+            throw new StatusChangedException(j.id());
+        }
+    }
+
+    /// The payload edit's guarded statement matched no row: the job left the editable
+    /// statuses between the operation's read and its write. Thrown from the unit of work's
+    /// writer (the only way a [Persist] reports), so the transaction rolls back with no
+    /// event and no audit row; the route answers it 409 `STATUS_CHANGED`
+    /// (`DispatchJobApi`).
+    public static final class StatusChangedException extends RuntimeException {
+        public StatusChangedException(String jobId) {
+            super("dispatch job " + jobId + " left the editable statuses before the payload edit was written");
+        }
+    }
+
     // ── Creation ───────────────────────────────────────────────────────────
 
     /// A job to create and where its payload is written (payload-store spec, "Writers").
