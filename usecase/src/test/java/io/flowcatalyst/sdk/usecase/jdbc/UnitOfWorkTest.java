@@ -173,6 +173,31 @@ class UnitOfWorkTest {
                 });
     }
 
+    /// A repository that refuses the write with a use-case error of its own (a guarded
+    /// update that lost to a concurrent writer) is answered with that error, not an
+    /// internal one, and nothing is written (Go usecasepgx `storeFailure`). An internal
+    /// error it throws is still wrapped. Mutant: every failure is internal.
+    @Test
+    void aRepositorysOwnRefusalPassesThrough() throws SQLException {
+        Persist<Thing> refusing = new Persist<>() {
+            @Override public void persist(Thing t, DbTx tx) {
+                throw UseCaseException.conflict("THING_CHANGED", "the thing was changed since it was read");
+            }
+            @Override public void delete(Thing t, DbTx tx) {
+                throw UseCaseException.internal("BOOM", "boom", null);
+            }
+        };
+        assertThatThrownBy(() -> uow.commit(new Thing("t9", "nine"), refusing, saved("t9"), new ThingCommand("nine")))
+                .isInstanceOfSatisfying(UseCaseException.class, e -> {
+                    assertThat(e.code()).isEqualTo("THING_CHANGED");
+                    assertThat(e.error()).isInstanceOf(io.flowcatalyst.sdk.usecase.UseCaseError.Conflict.class);
+                });
+        assertThat(count("events")).isZero();
+        assertThat(count("audits")).isZero();
+        assertThatThrownBy(() -> uow.commitDelete(new Thing("t9", "nine"), refusing, saved("t9"), new ThingCommand("nine")))
+                .isInstanceOfSatisfying(UseCaseException.class, e -> assertThat(e.code()).isEqualTo("DELETE"));
+    }
+
     @Test
     void commitDeleteRemovesTheRowAndRecordsTheEvent() throws SQLException {
         uow.commit(new Thing("t1", "one"), repo, saved("t1"), new ThingCommand("one"));

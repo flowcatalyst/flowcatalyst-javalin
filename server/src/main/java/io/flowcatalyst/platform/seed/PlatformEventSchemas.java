@@ -366,6 +366,19 @@ public final class PlatformEventSchemas {
         m.put("platform:function:domain:claimed", obj(reqStr("domainId"), reqStr("hostname"), reqStr("owner")));
         m.put("platform:function:domain:released", obj(reqStr("domainId"), reqStr("hostname"), reqStr("owner")));
 
+        // ── platform:ingestion:ingestion (Go event_schemas.go, verbatim) ────
+        m.put("platform:ingestion:ingestion:created", obj(
+                reqStr("ingestionId"), reqStr("applicationId"), reqStr("clientId"), reqStr("code"), reqU32("version")));
+        m.put("platform:ingestion:ingestion:updated", obj(reqStr("ingestionId"), reqStr("code"), reqU32("version")));
+        m.put("platform:ingestion:ingestion:deleted", obj(reqStr("ingestionId"), reqStr("code")));
+        m.put("platform:ingestion:ingestion:paused", obj(reqStr("ingestionId"), reqStr("code")));
+        m.put("platform:ingestion:ingestion:resumed", obj(reqStr("ingestionId"), reqStr("code")));
+        m.put("platform:ingestion:ingestion:version-saved", obj(
+                reqStr("ingestionId"), reqStr("code"), reqU32("version"), reqBool("live")));
+        m.put("platform:ingestion:ingestion:version-live", obj(reqStr("ingestionId"), reqStr("code"), reqU32("version")));
+        m.put("platform:ingestion:ingestion:failure-dismissed", obj(
+                reqStr("ingestionId"), reqStr("code"), reqStr("failureId"), reqStr("category")));
+
         return Collections.unmodifiableMap(m);
     }
 

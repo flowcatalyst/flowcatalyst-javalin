@@ -19,13 +19,13 @@ class PlatformCatalogueTest {
     void eventTypeCatalogueShape() {
         List<PlatformEventTypes.Definition> defs = PlatformEventTypes.all();
         assertThat(defs).hasSizeGreaterThanOrEqualTo(41);
-        assertThat(defs).hasSize(142);
+        assertThat(defs).hasSize(150);
         Set<String> seen = new HashSet<>();
         for (var d : defs) {
             assertThat(seen.add(d.code())).as("duplicate definition: %s", d.code()).isTrue();
             assertThat(d.code())
-                    .as("unexpected code %s — must be platform:{iam|admin|messaging|developer|portal|function}:…", d.code())
-                    .matches("^platform:(iam|admin|messaging|developer|portal|function):.*");
+                    .as("unexpected code %s — must be platform:{iam|admin|messaging|developer|portal|function|ingestion}:…", d.code())
+                    .matches("^platform:(iam|admin|messaging|developer|portal|function|ingestion):.*");
             assertThat(d.name()).as("%s: empty name", d.code()).isNotEmpty();
             assertThat(d.code().split(":", -1)).hasSize(4);
         }
@@ -165,7 +165,7 @@ class PlatformCatalogueTest {
     @Test
     void roleCatalogueShape() {
         List<RoleDefinition> roles = PlatformRoles.all();
-        assertThat(roles).hasSize(19);
+        assertThat(roles).hasSize(24);
         assertThat(roles).extracting(RoleDefinition::name).containsExactly(
                 "platform:super-admin", "platform:admin", "platform:admin-readonly",
                 "platform:iam-admin", "platform:iam-readonly", "platform:client-admin",
@@ -173,7 +173,8 @@ class PlatformCatalogueTest {
                 "platform:messaging-admin", "platform:viewer", "platform:portal-administrator",
                 "platform:developer", "platform:application-service", "platform:router",
                 "platform:function-publisher", "platform:function-host", "platform:router-operator",
-                "platform:config-secrets-admin");
+                "platform:config-secrets-admin", "platform:ingestion-admin", "platform:ingestion-operator",
+                "platform:ingestion-viewer", "platform:ingestion-route-author", "platform:ingestion-runtime");
         int total = 0;
         for (RoleDefinition r : roles) {
             assertThat(r.source()).isEqualTo("CODE");
@@ -183,7 +184,7 @@ class PlatformCatalogueTest {
             assertThat(r.permissions()).isNotEmpty().doesNotHaveDuplicates();
             total += r.permissions().size();
         }
-        assertThat(total).isEqualTo(224);
+        assertThat(total).isEqualTo(248);
         assertThat(roles.get(0).permissions()).containsExactly(Permissions.ADMIN_ALL);
         // router-api-auth.md rule 3: the application-service permissions, then router:view for
         // the SDK's in-flight check — and nothing that operates the router.
@@ -233,5 +234,35 @@ class PlatformCatalogueTest {
                 Permissions.FUNCTION_VERSION_INVOKE, Permissions.FUNCTION_SECRET_MANAGE);
         assertThat(roles.get(16).name()).isEqualTo("platform:function-host");
         assertThat(roles.get(16).permissions()).containsExactly(Permissions.FUNCTION_HOST_CONTROL);
+    }
+
+    /// The ingestion roles hold exactly Go's grants (seed/roles.go at 88b1914e,
+    /// docs/spec/ingestion.md §8.2): the runtime's one permission is held by no
+    /// human role, runtime-identity only by the administrator, bind-secrets by
+    /// the administrator and the pipeline's route author, and the route
+    /// author holds neither promote nor delete (its saves are drafts).
+    @Test
+    void ingestionRolesHoldGosGrants() {
+        var byName = new java.util.HashMap<String, List<String>>();
+        PlatformRoles.all().forEach(r -> byName.put(r.name(), r.permissions()));
+        String p = "platform:ingestion:ingestion:";
+        assertThat(byName.get("platform:ingestion-admin")).containsExactly(
+                p + "view", p + "create", p + "update", p + "delete", p + "promote", p + "test",
+                "platform:ingestion:set:apply", p + "route", p + "runtime-identity", p + "bind-secrets",
+                "platform:ingestion:trace:manage", "platform:ingestion:trace:view", "platform:ingestion:trace:view-bodies");
+        assertThat(byName.get("platform:ingestion-operator")).containsExactly(
+                p + "view", p + "update", p + "test", "platform:ingestion:trace:view");
+        assertThat(byName.get("platform:ingestion-viewer")).containsExactly(p + "view");
+        assertThat(byName.get("platform:ingestion-route-author")).containsExactly(
+                p + "view", p + "create", p + "update", p + "route", p + "bind-secrets");
+        assertThat(byName.get("platform:ingestion-runtime")).containsExactly("platform:ingestion:runtime:operate");
+        byName.forEach((role, perms) -> {
+            if (!role.equals("platform:ingestion-runtime")) {
+                assertThat(perms).as(role).doesNotContain("platform:ingestion:runtime:operate");
+            }
+            if (!role.equals("platform:ingestion-admin")) {
+                assertThat(perms).as(role).doesNotContain(p + "runtime-identity");
+            }
+        });
     }
 }

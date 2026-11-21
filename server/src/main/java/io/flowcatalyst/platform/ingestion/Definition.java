@@ -1,5 +1,6 @@
 package io.flowcatalyst.platform.ingestion;
 
+import com.fasterxml.jackson.annotation.JsonValue;
 import io.flowcatalyst.sdk.result.Result;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ObjectNode;
@@ -54,7 +55,9 @@ public record Definition(String name, boolean keepFailedPayloads, Source source,
         }
     }
 
-    /// The JSON value, as the Go platform writes the same definition.
+    /// The JSON value, as the Go platform writes the same definition. Also how
+    /// Jackson writes one (a command's audit row carries Go's form).
+    @JsonValue
     public ObjectNode toJson() {
         return DefinitionCodec.encode(this);
     }

@@ -22,7 +22,9 @@ import java.util.stream.Stream;
 /// (spec `function-api.md` §2) are the other: every one of them is named
 /// `FUNCTION_<ACTION>` regardless of its resource (`version`, `alias`,
 /// `policy`, `host`) — `PermissionTest`'s `FUNCTION_CONTEXT_NAMES` is the
-/// explicit table, not a formula.
+/// explicit table, not a formula. The `ingestion` context is named
+/// `INGESTION_<ACTION>` for its `ingestion` resource and
+/// `INGESTION_<RESOURCE>_<ACTION>` for the others (`set`, `runtime`, `trace`).
 ///
 /// Matching ([#matches], [#grants]): a *held* permission may contain `*`
 /// segments (a role granting `platform:messaging:*:*`, or the super-admin
@@ -318,6 +320,26 @@ public enum Permission {
 
     // function / domain (public hostname claim/verify/release, function-public-routes.md §1)
     FUNCTION_DOMAIN_MANAGE("platform:function:domain:manage"),
+
+    // ingestion (spec ingestion.md §8.1, Go seed/permissions.go): the ingestion
+    // subdomain. update includes pause, resume and dismissing a failure;
+    // route, runtime-identity and bind-secrets are judged per definition by
+    // IngestionAuthoring; runtime:operate is the runtime API's, held by no
+    // human role.
+    INGESTION_VIEW("platform:ingestion:ingestion:view"),
+    INGESTION_CREATE("platform:ingestion:ingestion:create"),
+    INGESTION_UPDATE("platform:ingestion:ingestion:update"),
+    INGESTION_DELETE("platform:ingestion:ingestion:delete"),
+    INGESTION_PROMOTE("platform:ingestion:ingestion:promote"),
+    INGESTION_TEST("platform:ingestion:ingestion:test"),
+    INGESTION_ROUTE("platform:ingestion:ingestion:route"),
+    INGESTION_RUNTIME_IDENTITY("platform:ingestion:ingestion:runtime-identity"),
+    INGESTION_BIND_SECRETS("platform:ingestion:ingestion:bind-secrets"),
+    INGESTION_SET_APPLY("platform:ingestion:set:apply"),
+    INGESTION_RUNTIME_OPERATE("platform:ingestion:runtime:operate"),
+    INGESTION_TRACE_MANAGE("platform:ingestion:trace:manage"),
+    INGESTION_TRACE_VIEW("platform:ingestion:trace:view"),
+    INGESTION_TRACE_VIEW_BODIES("platform:ingestion:trace:view-bodies"),
 
     // super-admin wildcard
     SUPER_ADMIN("platform:*:*:*");

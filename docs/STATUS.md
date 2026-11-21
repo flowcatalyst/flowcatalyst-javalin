@@ -6,12 +6,31 @@
 > fcdev, `x-sdk`, requeue-by-filter) and how to resume are in `docs/go-mirror/PENDING.md`.
 > Read it before assuming Java matches Go `main`. The payload table (below) was mirrored as the
 > owner's exception, and after it the stale-claim takeover, the payload edit, a function's
-> `dispatch.create`, the platform-config secrets, external secret references and the first slice of
-> ingestion (below); the rest stays paused.
+> `dispatch.create`, the platform-config secrets, external secret references and the first two slices
+> of ingestion (below); the rest stays paused.
 
 Updated whenever a unit lands. A fresh session (human or agent) should be
 able to resume from this file + `CONVENTIONS.md` + `docs/backlog.md` +
 `docs/process/agent-prompts.md` without re-deriving anything.
+
+## Ingestion, slice 2: permissions, reach, authoring, resolver, operations, routes (2026-11-21)
+
+Spec `docs/spec/ingestion.md` §8; ledger `docs/go-mirror/2026-11-21-ingestion.md` §"Slice 2". The
+fourteen `platform:ingestion:*` permissions and the five `platform:ingestion-*` roles exactly as Go
+seeds them (created by the seeder, no migration), the eight event types the operations emit. In
+`platform.ingestion`: `IngestionReach`, `IngestionAuthoring` (kind permissions, the route rules R2 and
+2026-10-25, runtime identity R4a, bound secrets R4d), `IngestionResolver` (application, client,
+target; no delivery-URL guard, by the Java ruling), `IngestionRuntimeKinds` (what the live runtimes
+report, read side), `IngestionFailureRepository`, `Resolved`/`ConfigEntries` (a reference answers
+MISSING until the config slice). `operations/`: create, update and saved versions deduplicated by
+digest with drafts without promote, make live, pause, resume, delete, dismiss a failure. `api/`: the
+fourteen routes of Go's lock but the YAML export, behind `FC_INGESTION_ENABLED` (default off, fcdev
+on; `features.ingestion` on `/api/config/platform`). An application's `type` changes on update, and an
+integration that owns ingestions cannot stop being one. The use-case envelope now passes a
+repository's own refusal through (Go `storeFailure`): a concurrent ingestion write is 409, and a
+malformed secret reference on a service account or function setting 400 `INVALID_SECRET_REF` (was 500
+`PERSIST`). Open with the owner: the delivery-URL guard, Go's `application:updated` data, a draft
+create's `save.version`.
 
 ## Ingestion, slice 1: schema, definition model, validation, repository (2026-11-21)
 

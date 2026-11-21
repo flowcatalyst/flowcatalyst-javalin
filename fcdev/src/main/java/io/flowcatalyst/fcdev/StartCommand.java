@@ -437,7 +437,10 @@ public final class StartCommand implements Callable<Integer> {
                 // its SMTP settings never writes live PINs to its log.
                 // setDefault, not set: FLOWCATALYST_DEV_MODE=false still wins.
                 .setDefault("FLOWCATALYST_DEV_MODE", "true")
-                .setDefault("FC_DEFAULT_BROKER", "postgres");
+                .setDefault("FC_DEFAULT_BROKER", "postgres")
+                // Ingestion is on in dev unless FC_INGESTION_ENABLED says otherwise (Go's
+                // fcdev; fc-server defaults it off: docs/spec/ingestion.md §8.13).
+                .setDefault("FC_INGESTION_ENABLED", "true");
         // spec `function-artifact-upload.md` §2: "`fcdev start` sets it to
         // file://<state>/fn-artifacts when unset, so the dev loop needs nothing" —
         // the SAME directory the CLI's local-publish store used to write into

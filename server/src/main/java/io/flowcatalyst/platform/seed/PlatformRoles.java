@@ -254,7 +254,40 @@ public final class PlatformRoles {
             // super-admin's wildcard can. Appended, as above.
             mk("config-secrets-admin", "Platform Config Secrets Administrator",
                     "View and edit platform configuration and reveal its secrets (every reveal is audited)",
-                    List.of(ADMIN_CONFIG_READ, ADMIN_CONFIG_MANAGE, ADMIN_CONFIG_REVEAL)));
+                    List.of(ADMIN_CONFIG_READ, ADMIN_CONFIG_MANAGE, ADMIN_CONFIG_REVEAL)),
+
+            // The ingestion roles (spec ingestion.md §8.2; Go seed/roles.go, names,
+            // descriptions and grants verbatim). Appended, as above. The admin holds every
+            // human grant but the runtime's, route included (owner ruling 2026-10-25: camel
+            // routes are written by a pipeline or by an ingestion administrator);
+            // runtime-identity and bind-secrets are held by the admin and, for the routes a
+            // pipeline writes, the route author. The trace grants are V45's (Go 094), here
+            // because the seeder creates these roles whole.
+            mk("ingestion-admin", "Ingestion Administrator",
+                    "Manages ingestions: create, change, delete, make versions live, test connections, apply sets and write camel routes",
+                    List.of(
+                            INGESTION_VIEW, INGESTION_CREATE, INGESTION_UPDATE, INGESTION_DELETE,
+                            INGESTION_PROMOTE, INGESTION_TEST, INGESTION_SET_APPLY, INGESTION_ROUTE,
+                            INGESTION_RUNTIME_IDENTITY, INGESTION_BIND_SECRETS,
+                            INGESTION_TRACE_MANAGE, INGESTION_TRACE_VIEW, INGESTION_TRACE_VIEW_BODIES)),
+            // The operator reads trace records with headers, bodies and error text withheld.
+            mk("ingestion-operator", "Ingestion Operator",
+                    "Views ingestions, changes them, pauses and resumes them, and tests their connections",
+                    List.of(INGESTION_VIEW, INGESTION_UPDATE, INGESTION_TEST, INGESTION_TRACE_VIEW)),
+            mk("ingestion-viewer", "Ingestion Viewer",
+                    "View-only access to ingestions, their versions, history and failures",
+                    List.of(INGESTION_VIEW)),
+            // A pipeline's service account: the route permission counts only for an anchor-tier
+            // SERVICE principal (or an ingestion administrator, who holds delete), so a user given
+            // this role cannot write a route (IngestionAuthoring.requireKindPermission). Without
+            // promote its saves are drafts.
+            mk("ingestion-route-author", "Ingestion Route Author (pipeline)",
+                    "For a pipeline's service account: writes ingestions of source kinds that run a route (camel-route) as drafts an administrator makes live; refused to users",
+                    List.of(INGESTION_VIEW, INGESTION_CREATE, INGESTION_UPDATE, INGESTION_ROUTE, INGESTION_BIND_SECRETS)),
+            // The ingestion runtime's own role: one permission and nothing else.
+            mk("ingestion-runtime", "Ingestion Runtime",
+                    "Polls for ingestions to run and reports their state",
+                    List.of(INGESTION_RUNTIME_OPERATE)));
 
     private PlatformRoles() {
     }

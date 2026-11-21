@@ -79,7 +79,10 @@ class RouteGroupTest {
 
     @Test
     void everyWriteRouteFoundBySourceScanIsDeclaredApiWrite() throws IOException {
-        Env env = Env.load(Map.of("FC_API_PORT", "0", "FC_METRICS_PORT", "0", "FC_PLATFORM_ENABLED", "true"));
+        // The ingestion routes are mounted only with FC_INGESTION_ENABLED (docs/spec/ingestion.md §8.13):
+        // on here, so every route the source scan finds is in the registry.
+        Env env = Env.load(Map.of("FC_API_PORT", "0", "FC_METRICS_PORT", "0", "FC_PLATFORM_ENABLED", "true",
+                "FC_INGESTION_ENABLED", "true"));
         var server = new Server(env,
                 new Server.Mode.Platform(io.flowcatalyst.platform.shared.database.Pools.ofSingle(TestPg.dataSource())),
                 Server.Spa.none(), new PrometheusRegistry());
@@ -123,7 +126,10 @@ class RouteGroupTest {
 
     @Test
     void explicitlyPinnedDynamicPrefixWriteRoutesAreApiWrite() {
-        Env env = Env.load(Map.of("FC_API_PORT", "0", "FC_METRICS_PORT", "0", "FC_PLATFORM_ENABLED", "true"));
+        // The ingestion routes are mounted only with FC_INGESTION_ENABLED (docs/spec/ingestion.md §8.13):
+        // on here, so every route the source scan finds is in the registry.
+        Env env = Env.load(Map.of("FC_API_PORT", "0", "FC_METRICS_PORT", "0", "FC_PLATFORM_ENABLED", "true",
+                "FC_INGESTION_ENABLED", "true"));
         var server = new Server(env,
                 new Server.Mode.Platform(io.flowcatalyst.platform.shared.database.Pools.ofSingle(TestPg.dataSource())),
                 Server.Spa.none(), new PrometheusRegistry());
@@ -152,7 +158,10 @@ class RouteGroupTest {
     /// the exact route and fails; same for `/oauth/token` and `Group.OIDC`.
     @Test
     void loginAndOidcAreDeclaredOnTheirVerifyRoutes() {
-        Env env = Env.load(Map.of("FC_API_PORT", "0", "FC_METRICS_PORT", "0", "FC_PLATFORM_ENABLED", "true"));
+        // The ingestion routes are mounted only with FC_INGESTION_ENABLED (docs/spec/ingestion.md §8.13):
+        // on here, so every route the source scan finds is in the registry.
+        Env env = Env.load(Map.of("FC_API_PORT", "0", "FC_METRICS_PORT", "0", "FC_PLATFORM_ENABLED", "true",
+                "FC_INGESTION_ENABLED", "true"));
         var server = new Server(env,
                 new Server.Mode.Platform(io.flowcatalyst.platform.shared.database.Pools.ofSingle(TestPg.dataSource())),
                 Server.Spa.none(), new PrometheusRegistry());

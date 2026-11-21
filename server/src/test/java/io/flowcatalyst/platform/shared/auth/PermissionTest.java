@@ -71,10 +71,16 @@ class PermissionTest {
 
     /// `<RESOURCE>_<ACTION>`, `APP_SVC_` prefix for the application-service
     /// context, `FUNCTION_CONTEXT_NAMES` for the function context,
-    /// `SUPER_ADMIN` for the wildcard — the rule the enum's doc states.
+    /// `INGESTION_[<RESOURCE>_]<ACTION>` for the ingestion context (the
+    /// resource left out when it is `ingestion`), `SUPER_ADMIN` for the
+    /// wildcard — the rule the enum's doc states.
     private static String expectedName(Permission p) {
         if (p.code().equals("platform:*:*:*")) return "SUPER_ADMIN";
         if (p.context().equals("function")) return FUNCTION_CONTEXT_NAMES.get(p.code());
+        if (p.context().equals("ingestion")) {
+            String rest = p.resource().equals("ingestion") ? p.action() : p.resource() + "_" + p.action();
+            return "INGESTION_" + rest.toUpperCase(Locale.ROOT).replace('-', '_');
+        }
         var name = (p.resource() + "_" + p.action()).toUpperCase(Locale.ROOT).replace('-', '_');
         return p.context().equals("application-service") ? "APP_SVC_" + name : name;
     }

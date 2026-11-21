@@ -23,6 +23,7 @@ import io.flowcatalyst.platform.application.operations.EnableApplicationForClien
 import io.flowcatalyst.platform.application.operations.EnableForClientCommand;
 import io.flowcatalyst.platform.application.operations.ProvisionServiceAccount;
 import io.flowcatalyst.platform.application.operations.ProvisionServiceAccountCommand;
+import io.flowcatalyst.platform.application.operations.IngestionCounter;
 import io.flowcatalyst.platform.application.operations.UpdateApplication;
 import io.flowcatalyst.platform.application.operations.UpdateCommand;
 import io.flowcatalyst.platform.function.FunctionRepository;
@@ -88,7 +89,8 @@ public final class ApplicationApi {
     /// q3).
     public record State(ApplicationRepository repo, ClientConfigRepository configs, RoleRepository roles, UnitOfWork uow,
                         ServiceAccountRepository serviceAccounts, PrincipalRepository principals,
-                        OAuthClientRepository oauthClients, Optional<Encryption> encryption, FunctionRepository functions) {
+                        OAuthClientRepository oauthClients, Optional<Encryption> encryption, FunctionRepository functions,
+                        IngestionCounter ingestions) {
         public State {
             Objects.requireNonNull(repo, "repo");
             Objects.requireNonNull(configs, "configs");
@@ -99,6 +101,7 @@ public final class ApplicationApi {
             Objects.requireNonNull(oauthClients, "oauthClients");
             Objects.requireNonNull(encryption, "encryption");
             Objects.requireNonNull(functions, "functions");
+            Objects.requireNonNull(ingestions, "ingestions");
         }
     }
 
@@ -160,7 +163,7 @@ public final class ApplicationApi {
     private static void update(Exchange ctx, State s) {
         Checks.require(Auth.current(), APPLICATION_UPDATE);
         var cmd = ctx.bodyAsClass(UpdateApplicationRequest.class).toCommand(ctx.pathParam("id"));
-        UpdateApplication.of(s.repo()).run(s.uow(), cmd, Auth.executionContext());
+        UpdateApplication.of(s.repo(), s.ingestions()).run(s.uow(), cmd, Auth.executionContext());
         ctx.status(204);
     }
 
@@ -329,9 +332,9 @@ public final class ApplicationApi {
 
     /// Body of `PUT /api/applications/{id}`; absent fields are left unchanged.
     public record UpdateApplicationRequest(String name, String description, String iconUrl, String website, String logo,
-                                           String logoMimeType, String defaultBaseUrl) {
+                                           String logoMimeType, String defaultBaseUrl, String type) {
         public UpdateCommand toCommand(String id) {
-            return new UpdateCommand(id, name, description, iconUrl, website, logo, logoMimeType, defaultBaseUrl);
+            return new UpdateCommand(id, name, description, iconUrl, website, logo, logoMimeType, defaultBaseUrl, type);
         }
     }
 

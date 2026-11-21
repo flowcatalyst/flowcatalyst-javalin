@@ -27,10 +27,17 @@ public final class PublicApi {
     private PublicApi() {
     }
 
-    /// The handlers' dependency — the branding resolver; nothing here writes.
-    public record State(Branding branding) {
+    /// The handlers' dependencies — the branding resolver and whether the
+    /// platform serves ingestions (`FC_INGESTION_ENABLED`, which the console
+    /// reads as `features.ingestion` to show or hide its ingestion pages); nothing here writes.
+    public record State(Branding branding, boolean ingestionEnabled) {
         public State {
             Objects.requireNonNull(branding, "branding");
+        }
+
+        /// Ingestion off.
+        public State(Branding branding) {
+            this(branding, false);
         }
     }
 
@@ -46,7 +53,7 @@ public final class PublicApi {
     // ── Handlers ───────────────────────────────────────────────────────────
 
     private static void platform(Exchange ctx, State s) {
-        ctx.json(PlatformResponse.of(s.branding().platformName()));
+        ctx.json(PlatformResponse.of(s.branding().platformName(), s.ingestionEnabled()));
     }
 
     /// `clientId` is accepted and ignored — the theme is global (spec §5, open question 2).
@@ -56,15 +63,15 @@ public final class PublicApi {
 
     // ── Wire DTOs (spec §3) ────────────────────────────────────────────────
 
-    /// `{features: {messagingEnabled}, platformName}`.
+    /// `{features: {messagingEnabled, ingestion}, platformName}`.
     public record PlatformResponse(FeaturesResponse features, String platformName) {
-        static PlatformResponse of(String platformName) {
-            return new PlatformResponse(new FeaturesResponse(MESSAGING_ENABLED), platformName);
+        static PlatformResponse of(String platformName, boolean ingestion) {
+            return new PlatformResponse(new FeaturesResponse(MESSAGING_ENABLED, ingestion), platformName);
         }
     }
 
-    /// `{messagingEnabled}`.
-    public record FeaturesResponse(boolean messagingEnabled) {
+    /// `{messagingEnabled, ingestion}` (Go `featuresResponse`).
+    public record FeaturesResponse(boolean messagingEnabled, boolean ingestion) {
     }
 
     /// The stored theme echoed field-for-field; absent fields are omitted,

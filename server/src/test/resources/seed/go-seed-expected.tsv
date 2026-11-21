@@ -64,6 +64,11 @@
 # ':config:update'; Java's is ':manage', config-permissions.md §A.2) and the
 # platform:admin:platform-config:property-deleted eventtype/schema rows are hand-added, read from Go
 # internal/platform/seed/{roles,permissions,event_types,event_schemas}.go at 88b1914e.
+# Ingestion slice 2 (2026-11-21, docs/go-mirror/2026-11-21-ingestion.md): the five platform:ingestion-*
+# roles and their 24 perm rows, and the eight platform:ingestion:ingestion:* eventtype/schema rows this build
+# emits, hand-added, read verbatim from Go internal/platform/seed/{roles,event_types,event_schemas}.go at
+# 88b1914e (Go also catalogues managed, config-set, config-deleted and the set and trace events, which the
+# later slices emit). A live-database re-dump was not run.
 role	platform:super-admin	Platform Super Admin	Full access to all platform operations	CODE	platform	false
 role	platform:admin	Platform Admin	Manages clients, applications, and platform configuration	CODE	platform	false
 role	platform:admin-readonly	Platform Admin Read-Only	View-only access to clients, applications, and platform configuration	CODE	platform	false
@@ -83,6 +88,11 @@ role	platform:function-publisher	Function Publisher	Publishes and promotes funct
 role	platform:function-host	Function Host	Fetches desired state and reports heartbeats for the function host	CODE	platform	false
 role	platform:router-operator	Router Operator	Monitors and operates the message router: pools, breakers, in-flight messages, publishing	CODE	platform	false
 role	platform:config-secrets-admin	Platform Config Secrets Administrator	View and edit platform configuration and reveal its secrets (every reveal is audited)	CODE	platform	false
+role	platform:ingestion-admin	Ingestion Administrator	Manages ingestions: create, change, delete, make versions live, test connections, apply sets and write camel routes	CODE	platform	false
+role	platform:ingestion-operator	Ingestion Operator	Views ingestions, changes them, pauses and resumes them, and tests their connections	CODE	platform	false
+role	platform:ingestion-viewer	Ingestion Viewer	View-only access to ingestions, their versions, history and failures	CODE	platform	false
+role	platform:ingestion-route-author	Ingestion Route Author (pipeline)	For a pipeline's service account: writes ingestions of source kinds that run a route (camel-route) as drafts an administrator makes live; refused to users	CODE	platform	false
+role	platform:ingestion-runtime	Ingestion Runtime	Polls for ingestions to run and reports their state	CODE	platform	false
 perm	platform:super-admin	platform:*:*:*
 perm	platform:admin	platform:admin:client:view
 perm	platform:admin	platform:admin:client:create
@@ -307,6 +317,30 @@ perm	platform:iam-admin	platform:iam:service-account:delete
 perm	platform:iam-admin	platform:iam:service-account:manage
 perm	platform:iam-readonly	platform:iam:service-account:view
 perm	platform:viewer	platform:iam:service-account:view
+perm	platform:ingestion-admin	platform:ingestion:ingestion:view
+perm	platform:ingestion-admin	platform:ingestion:ingestion:create
+perm	platform:ingestion-admin	platform:ingestion:ingestion:update
+perm	platform:ingestion-admin	platform:ingestion:ingestion:delete
+perm	platform:ingestion-admin	platform:ingestion:ingestion:promote
+perm	platform:ingestion-admin	platform:ingestion:ingestion:test
+perm	platform:ingestion-admin	platform:ingestion:set:apply
+perm	platform:ingestion-admin	platform:ingestion:ingestion:route
+perm	platform:ingestion-admin	platform:ingestion:ingestion:runtime-identity
+perm	platform:ingestion-admin	platform:ingestion:ingestion:bind-secrets
+perm	platform:ingestion-admin	platform:ingestion:trace:manage
+perm	platform:ingestion-admin	platform:ingestion:trace:view
+perm	platform:ingestion-admin	platform:ingestion:trace:view-bodies
+perm	platform:ingestion-operator	platform:ingestion:ingestion:view
+perm	platform:ingestion-operator	platform:ingestion:ingestion:update
+perm	platform:ingestion-operator	platform:ingestion:ingestion:test
+perm	platform:ingestion-operator	platform:ingestion:trace:view
+perm	platform:ingestion-viewer	platform:ingestion:ingestion:view
+perm	platform:ingestion-route-author	platform:ingestion:ingestion:view
+perm	platform:ingestion-route-author	platform:ingestion:ingestion:create
+perm	platform:ingestion-route-author	platform:ingestion:ingestion:update
+perm	platform:ingestion-route-author	platform:ingestion:ingestion:route
+perm	platform:ingestion-route-author	platform:ingestion:ingestion:bind-secrets
+perm	platform:ingestion-runtime	platform:ingestion:runtime:operate
 eventtype	platform:iam:user:created	User Created	CURRENT	UI	false	platform	iam	user
 eventtype	platform:iam:user:updated	User Updated	CURRENT	UI	false	platform	iam	user
 eventtype	platform:iam:user:activated	User Activated	CURRENT	UI	false	platform	iam	user
@@ -449,6 +483,14 @@ eventtype	platform:function:secret:deleted	Function Secret Deleted	CURRENT	UI	fa
 eventtype	platform:function:policy:updated	Function Policy Updated	CURRENT	UI	false	platform	function	policy
 eventtype	platform:function:domain:claimed	Function Domain Claimed	CURRENT	UI	false	platform	function	domain
 eventtype	platform:function:domain:released	Function Domain Released	CURRENT	UI	false	platform	function	domain
+eventtype	platform:ingestion:ingestion:created	Ingestion Created	CURRENT	UI	false	platform	ingestion	ingestion
+eventtype	platform:ingestion:ingestion:updated	Ingestion Updated	CURRENT	UI	false	platform	ingestion	ingestion
+eventtype	platform:ingestion:ingestion:deleted	Ingestion Deleted	CURRENT	UI	false	platform	ingestion	ingestion
+eventtype	platform:ingestion:ingestion:paused	Ingestion Paused	CURRENT	UI	false	platform	ingestion	ingestion
+eventtype	platform:ingestion:ingestion:resumed	Ingestion Resumed	CURRENT	UI	false	platform	ingestion	ingestion
+eventtype	platform:ingestion:ingestion:version-saved	Ingestion Version Saved	CURRENT	UI	false	platform	ingestion	ingestion
+eventtype	platform:ingestion:ingestion:version-live	Ingestion Version Live	CURRENT	UI	false	platform	ingestion	ingestion
+eventtype	platform:ingestion:ingestion:failure-dismissed	Ingestion Failure Dismissed	CURRENT	UI	false	platform	ingestion	ingestion
 schema	platform:iam:user:created	1.0	application/schema+json	JSON_SCHEMA	CURRENT	{"$schema":"http://json-schema.org/draft-07/schema#","additionalProperties":false,"properties":{"email":{"type":"string"},"principalId":{"type":"string"}},"required":["principalId","email"],"type":"object"}
 schema	platform:iam:user:updated	1.0	application/schema+json	JSON_SCHEMA	CURRENT	{"$schema":"http://json-schema.org/draft-07/schema#","additionalProperties":false,"properties":{"name":{"type":"string"},"principalId":{"type":"string"}},"required":["principalId","name"],"type":"object"}
 schema	platform:iam:user:activated	1.0	application/schema+json	JSON_SCHEMA	CURRENT	{"$schema":"http://json-schema.org/draft-07/schema#","additionalProperties":false,"properties":{"principalId":{"type":"string"}},"required":["principalId"],"type":"object"}
@@ -591,6 +633,14 @@ schema	platform:function:secret:deleted	1.0	application/schema+json	JSON_SCHEMA	
 schema	platform:function:policy:updated	1.0	application/schema+json	JSON_SCHEMA	CURRENT	{"$schema":"http://json-schema.org/draft-07/schema#","additionalProperties":false,"properties":{"owner":{"type":"string"},"signerCount":{"minimum":0,"type":"integer"}},"required":["owner","signerCount"],"type":"object"}
 schema	platform:function:domain:claimed	1.0	application/schema+json	JSON_SCHEMA	CURRENT	{"$schema":"http://json-schema.org/draft-07/schema#","additionalProperties":false,"properties":{"domainId":{"type":"string"},"hostname":{"type":"string"},"owner":{"type":"string"}},"required":["domainId","hostname","owner"],"type":"object"}
 schema	platform:function:domain:released	1.0	application/schema+json	JSON_SCHEMA	CURRENT	{"$schema":"http://json-schema.org/draft-07/schema#","additionalProperties":false,"properties":{"domainId":{"type":"string"},"hostname":{"type":"string"},"owner":{"type":"string"}},"required":["domainId","hostname","owner"],"type":"object"}
+schema	platform:ingestion:ingestion:created	1.0	application/schema+json	JSON_SCHEMA	CURRENT	{"$schema":"http://json-schema.org/draft-07/schema#","additionalProperties":false,"properties":{"applicationId":{"type":"string"},"clientId":{"type":"string"},"code":{"type":"string"},"ingestionId":{"type":"string"},"version":{"minimum":0,"type":"integer"}},"required":["ingestionId","applicationId","clientId","code","version"],"type":"object"}
+schema	platform:ingestion:ingestion:updated	1.0	application/schema+json	JSON_SCHEMA	CURRENT	{"$schema":"http://json-schema.org/draft-07/schema#","additionalProperties":false,"properties":{"code":{"type":"string"},"ingestionId":{"type":"string"},"version":{"minimum":0,"type":"integer"}},"required":["ingestionId","code","version"],"type":"object"}
+schema	platform:ingestion:ingestion:deleted	1.0	application/schema+json	JSON_SCHEMA	CURRENT	{"$schema":"http://json-schema.org/draft-07/schema#","additionalProperties":false,"properties":{"code":{"type":"string"},"ingestionId":{"type":"string"}},"required":["ingestionId","code"],"type":"object"}
+schema	platform:ingestion:ingestion:paused	1.0	application/schema+json	JSON_SCHEMA	CURRENT	{"$schema":"http://json-schema.org/draft-07/schema#","additionalProperties":false,"properties":{"code":{"type":"string"},"ingestionId":{"type":"string"}},"required":["ingestionId","code"],"type":"object"}
+schema	platform:ingestion:ingestion:resumed	1.0	application/schema+json	JSON_SCHEMA	CURRENT	{"$schema":"http://json-schema.org/draft-07/schema#","additionalProperties":false,"properties":{"code":{"type":"string"},"ingestionId":{"type":"string"}},"required":["ingestionId","code"],"type":"object"}
+schema	platform:ingestion:ingestion:version-saved	1.0	application/schema+json	JSON_SCHEMA	CURRENT	{"$schema":"http://json-schema.org/draft-07/schema#","additionalProperties":false,"properties":{"code":{"type":"string"},"ingestionId":{"type":"string"},"live":{"type":"boolean"},"version":{"minimum":0,"type":"integer"}},"required":["ingestionId","code","version","live"],"type":"object"}
+schema	platform:ingestion:ingestion:version-live	1.0	application/schema+json	JSON_SCHEMA	CURRENT	{"$schema":"http://json-schema.org/draft-07/schema#","additionalProperties":false,"properties":{"code":{"type":"string"},"ingestionId":{"type":"string"},"version":{"minimum":0,"type":"integer"}},"required":["ingestionId","code","version"],"type":"object"}
+schema	platform:ingestion:ingestion:failure-dismissed	1.0	application/schema+json	JSON_SCHEMA	CURRENT	{"$schema":"http://json-schema.org/draft-07/schema#","additionalProperties":false,"properties":{"category":{"type":"string"},"code":{"type":"string"},"failureId":{"type":"string"},"ingestionId":{"type":"string"}},"required":["ingestionId","code","failureId","category"],"type":"object"}
 application	APPLICATION	platform	FlowCatalyst Platform	Core platform — its own OpenAPI document is published here as one of the applications	true
 process	platform:fulfilment:on-demand-flow	On-Demand Fulfilment Flow	CURRENT	CODE	platform	fulfilment	on-demand-flow	mermaid	{example,fulfilment,platform}
 idp	internal	Internal Authentication	INTERNAL	false	false

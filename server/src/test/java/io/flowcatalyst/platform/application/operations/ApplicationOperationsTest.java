@@ -256,7 +256,7 @@ class ApplicationOperationsTest {
         var seeded = runAsAnchor(CreateApplication.of(repo),
                 new CreateCommand(code("appupd"), "Before", null, "keep me", "icon", null, null, null, null));
 
-        var ev = runAsAnchor(UpdateApplication.of(repo),
+        var ev = runAsAnchor(UpdateApplication.of(repo, id -> 0),
                 new UpdateCommand(seeded.applicationId(), "  After ", null, null, "https://site", null, null, ""));
         assertThat(ev.applicationId()).isEqualTo(seeded.applicationId());
         assertThat(ev.name()).isEqualTo("After");
@@ -276,11 +276,11 @@ class ApplicationOperationsTest {
 
     @Test
     void updateRejectsMissingIdBlankNameOrRow() {
-        assertUseCaseError(() -> runAsAnchor(UpdateApplication.of(repo), new UpdateCommand(null, "X", null, null, null, null, null, null)),
+        assertUseCaseError(() -> runAsAnchor(UpdateApplication.of(repo, id -> 0), new UpdateCommand(null, "X", null, null, null, null, null, null)),
                 UseCaseError.Validation.class, "ID_REQUIRED");
-        assertUseCaseError(() -> runAsAnchor(UpdateApplication.of(repo), new UpdateCommand("app_doesnotexist1", "  ", null, null, null, null, null, null)),
+        assertUseCaseError(() -> runAsAnchor(UpdateApplication.of(repo, id -> 0), new UpdateCommand("app_doesnotexist1", "  ", null, null, null, null, null, null)),
                 UseCaseError.Validation.class, "NAME_REQUIRED");
-        assertUseCaseError(() -> runAsAnchor(UpdateApplication.of(repo), new UpdateCommand("app_doesnotexist1", "X", null, null, null, null, null, null)),
+        assertUseCaseError(() -> runAsAnchor(UpdateApplication.of(repo, id -> 0), new UpdateCommand("app_doesnotexist1", "X", null, null, null, null, null, null)),
                 UseCaseError.NotFound.class, "Application_NOT_FOUND");
     }
 

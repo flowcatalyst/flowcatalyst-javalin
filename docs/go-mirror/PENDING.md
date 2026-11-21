@@ -96,12 +96,24 @@ The pause still holds for everything in the sections below this one.
   of the four ingestion packages and which later slice takes it (resolver and routes; definition files
   and sets; config entries; the runtime API; traces; retention). Nothing else on this page was resumed
   by it.
+- **Ingestion, slice 2: the catalogue, reach, authoring, the resolver, the operations, the routes and
+  `FC_INGESTION_ENABLED`** (Go `resolver.go`, `reach.go`, the rest of `authoring.go`, the read side of
+  `kinds.go` and `failures.go`, `operations/{events,load,create,update,save,version,delete,pause,
+  dismiss}.go`, `api/{api,dto}.go` but the YAML export, the seed catalogue; Go `d061e387`'s
+  application type on update with its ingestion guard), `2026-11-21-ingestion.md` §"Slice 2". Fourteen
+  permissions, five roles, eight event types (the ones emitted); fourteen routes copied from Go's lock
+  (`LockfileTest` 200 paths, 270 operations), mounted only with `FC_INGESTION_ENABLED` (default off,
+  fcdev on). No migration (the seeder creates the new roles whole). Left for the later slices: the
+  config entries (a reference answers MISSING until slice 4), `FC_INGESTION_LEASE_SECONDS` and the
+  runtime writes (slice 5), the unheld half of `runtimeNotice` (slice 7), the definition export (slice
+  3). Open with the owner: the delivery URL guard Go's resolver has and Java's ruling leaves out, and
+  Go's `application:updated` data that its own schema refuses. Nothing else on this page was resumed by it.
 - Earlier, also outside the batches below: dispatch-job `connectionId` and idempotency keys (Go
   `c33249ee`, migrations 082 and 099 = Java V34, V35), `2026-11-06-dispatch-job-connection-idempotency.md`;
   Go's 2026-11-10 fixes (`FLOWCATALYST_APP_KEY_PREVIOUS` a list; the three statements of Go 114
   that apply here = Java V36), commit `6d0d4337`.
 
-**Migrations: Java is at V47.** V34 = Go 082, V35 = Go 099, V36 = three statements of Go 114,
+**Migrations: Java is at V47** (ingestion slice 2 needed none). V34 = Go 082, V35 = Go 099, V36 = three statements of Go 114,
 V37 = Go 122, V38 = Go 085, V39 = Go 123, V40 = Java-first (the application-service role's
 config permissions; Go has no migration for them), V41..V46 = Go 088, 089, 090, 093, 094, 097 (the
 ingestion tables), V47 = the three `ing_*` statements of Go 114. The next free number is **V48**,

@@ -6,7 +6,7 @@ package io.flowcatalyst.platform.ingestion;
 /// value is quoted inside a message (Go's `%q`). Both platforms judge the
 /// same definition the same way only if these agree, so they are written out
 /// here once instead of reaching for `String.strip` or `length()`.
-final class GoText {
+public final class GoText {
 
     private GoText() {
     }
@@ -27,7 +27,7 @@ final class GoText {
     }
 
     /// Go's `strings.TrimSpace`.
-    static String trimSpace(String s) {
+    public static String trimSpace(String s) {
         int start = 0;
         int end = s.length();
         while (start < end) {
@@ -44,14 +44,14 @@ final class GoText {
     }
 
     /// Whether `s` is empty once trimmed (Go `strings.TrimSpace(s) == ""`).
-    static boolean isBlank(String s) {
+    public static boolean isBlank(String s) {
         return trimSpace(s).isEmpty();
     }
 
     /// Go's `strings.ToLower`: each character by its simple lower-case
     /// mapping (`İ` becomes `i`), never [String#toLowerCase]'s special casing
     /// (`İ` becomes `i̇`), which would let a name past a comparison Go makes.
-    static String toLower(String s) {
+    public static String toLower(String s) {
         StringBuilder b = new StringBuilder(s.length());
         s.codePoints().forEach(cp -> b.appendCodePoint(Character.toLowerCase(cp)));
         return b.toString();

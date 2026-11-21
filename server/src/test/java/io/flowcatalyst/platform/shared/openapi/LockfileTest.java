@@ -33,9 +33,13 @@ class LockfileTest {
         // +1 path / +1 operation for the platform-config secrets (Go 4d4c6c8c, ledger
         // 2026-11-21-platform-config-secrets.md): `GET /api/config/{app}/{section}/{property}/secret`
         // (revealPlatformConfigSecret) and its SecretResponse schema, copied from Go's lock.
-        assertThat(lock.pathCount()).isEqualTo(190);
+        // +10 paths / +14 operations for the ingestion routes (ledger 2026-11-21-ingestion.md,
+        // slice 2): /api/ingestions and its by-id, pause, resume, versions, live, history,
+        // failures and dismiss routes, and /api/ingestion-source-kinds, with their schemas,
+        // copied from Go's lock without x-sdk; UpdateApplicationRequest gains Go's `type`.
+        assertThat(lock.pathCount()).isEqualTo(200);
         var ops = lock.operations();
-        assertThat(ops).hasSize(256);
+        assertThat(ops).hasSize(270);
         assertThat(ops).anyMatch(o -> o.method().equals("GET") && o.path().equals("/api/event-types"));
         assertThat(ops).anyMatch(o -> o.path().contains("{id}"));
         assertThat(lock.json().path("openapi").asText()).startsWith("3.");

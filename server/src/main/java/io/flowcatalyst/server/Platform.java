@@ -78,6 +78,7 @@ import io.flowcatalyst.platform.cors.filter.CorsAllowlist;
 import io.flowcatalyst.platform.cors.filter.CorsFilter;
 import io.flowcatalyst.platform.connection.ConnectionRepository;
 import io.flowcatalyst.platform.connection.api.ConnectionApi;
+import io.flowcatalyst.platform.ingestion.api.IngestionApi;
 import io.flowcatalyst.platform.dispatch.DispatchQueueSettings;
 import io.flowcatalyst.platform.dispatch.RouterConfigDocumentBuilder;
 import io.flowcatalyst.platform.dispatch.api.RouterConfigApi;
@@ -437,11 +438,20 @@ public final class Platform {
         ApplicationApi.register(routes, new ApplicationApi.State(applicationRepo, new ClientConfigRepository(pool), roleRepo, uow,
                 new ServiceAccountRepository(pool, Encryption.fromKeys(env.appKey(), env.appKeyPrevious())),
                 new PrincipalRepository(pool), new OAuthClientRepository(pool, applicationRepo),
-                Encryption.fromKeys(env.appKey(), env.appKeyPrevious()), functionRepo));
+                Encryption.fromKeys(env.appKey(), env.appKeyPrevious()), functionRepo,
+                // An integration that owns ingestions cannot stop being one (application.md §3.1).
+                new io.flowcatalyst.platform.ingestion.IngestionRepository(pool)::countByApplication));
         var clientRepo = new ClientRepository(pool);
         ClientApi.register(routes, new ClientApi.State(clientRepo, new ApplicationRepository(pool), new ClientConfigRepository(pool), uow));
         var subscriptionRepo = new SubscriptionRepository(pool);
         SubscriptionApi.register(routes, new SubscriptionApi.State(subscriptionRepo, uow, connectionRepo, signingReach));
+        // Ingestions (docs/spec/ingestion.md §8.13): mounted only while FC_INGESTION_ENABLED
+        // is on, so off they answer 404. The permissions, roles and tables exist either way.
+        if (env.ingestionEnabled()) {
+            IngestionApi.register(routes, ingestionState(pool, uow, applicationRepo, clientRepo, dispatchPoolRepo,
+                    connectionRepo, new ServiceAccountRepository(pool, Encryption.fromKeys(env.appKey(), env.appKeyPrevious())),
+                    eventTypeRepo));
+        }
         // SECRET values are encrypted at rest under the app key (docs/spec/platformconfig.md §1.2);
         // rows written before that, or sealed before a secret was bound to its row, are brought
         // to the current form here, once per start (idempotent, compare-and-set per row). Without
@@ -783,7 +793,7 @@ public final class Platform {
                         functionRepo, uow));
 
         // public, pre-login reads (spec docs/spec/publicapi.md): outside the authenticator via isPublicPath, outside the lockfile
-        PublicApi.register(routes, new PublicApi.State(new Branding(platformConfigRepo)));
+        PublicApi.register(routes, new PublicApi.State(new Branding(platformConfigRepo), env.ingestionEnabled()));
 
         // ── spec + docs (unauthenticated) ────────────────────────────────
         // `lockfile` was already loaded above, ahead of the routes.before wiring,
@@ -934,5 +944,22 @@ public final class Platform {
                 || p.equals("/api/dispatch/process")
                 || p.equals("/api/dispatch/settled")
                 || p.equals("/api/openapi.json") || p.equals("/api/openapi.yaml");
+    }
+
+    /// The ingestion routes' dependencies over the routed pool: the definitions, failures and
+    /// runtime reports are read and written there, with the platform's own repositories for what
+    /// a definition names (docs/spec/ingestion.md §8.13).
+    static IngestionApi.State ingestionState(javax.sql.DataSource pool, io.flowcatalyst.sdk.usecase.jdbc.UnitOfWork uow,
+                                             ApplicationRepository apps, ClientRepository clients,
+                                             DispatchPoolRepository pools, ConnectionRepository connections,
+                                             ServiceAccountRepository serviceAccounts, EventTypeRepository eventTypes) {
+        var runtimeKinds = new io.flowcatalyst.platform.ingestion.IngestionRuntimeKinds(pool);
+        var resolver = new io.flowcatalyst.platform.ingestion.IngestionResolver(apps, clients, pools, connections,
+                serviceAccounts, eventTypes);
+        var services = new io.flowcatalyst.platform.ingestion.operations.IngestionServices(
+                new io.flowcatalyst.platform.ingestion.IngestionRepository(pool),
+                new io.flowcatalyst.platform.ingestion.IngestionFailureRepository(pool), resolver, runtimeKinds,
+                new io.flowcatalyst.platform.ingestion.ConfigEntries(), Clock.systemUTC());
+        return new IngestionApi.State(services, runtimeKinds, apps, clients, new AuditLogRepository(pool), uow);
     }
 }

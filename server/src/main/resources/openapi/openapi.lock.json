@@ -2430,6 +2430,65 @@
         ],
         "type": "object"
       },
+      "CreateIngestionRequest": {
+        "additionalProperties": true,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/CreateIngestionRequest.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "application": {
+            "description": "Code of the owning application, which must be of type INTEGRATION",
+            "type": "string"
+          },
+          "client": {
+            "description": "The client's id (clt_...) or identifier",
+            "type": "string"
+          },
+          "code": {
+            "description": "Lowercase letters, digits and hyphens, unique within the application and client",
+            "type": "string"
+          },
+          "keepFailedPayloads": {
+            "description": "Keep the first 2 KB of a payload that failed. Off unless the client has agreed.",
+            "type": "boolean"
+          },
+          "live": {
+            "description": "Make the first version live. Default true; without the promote permission the first version is saved as a draft whatever this says (the answer's save says so), and someone who holds promote makes it live. false always saves a draft.",
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "source": {
+            "description": "Where the data comes from: {kind: http|sftp|s3|sqs|rabbitmq|database-poll|api-poll|custom, ...}"
+          },
+          "split": {
+            "description": "How a payload becomes records: {kind: none|csv|json|xml, ...}"
+          },
+          "target": {
+            "$ref": "#/components/schemas/Target"
+          }
+        },
+        "required": [
+          "application",
+          "client",
+          "code",
+          "name",
+          "source",
+          "split",
+          "target"
+        ],
+        "type": "object"
+      },
       "CreateMappingRequest": {
         "additionalProperties": true,
         "properties": {
@@ -4157,6 +4216,26 @@
         ],
         "type": "object"
       },
+      "FieldError": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "field": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "field",
+          "code",
+          "message"
+        ],
+        "type": "object"
+      },
       "FireNowRequest": {
         "additionalProperties": true,
         "properties": {
@@ -4416,6 +4495,558 @@
           "platformRoleName",
           "createdAt",
           "updatedAt"
+        ],
+        "type": "object"
+      },
+      "IngestionConfigStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "description": "The entry's key; absent while the settings are inline",
+            "type": "string"
+          },
+          "problems": {
+            "description": "Why the entry is INVALID",
+            "items": {
+              "$ref": "#/components/schemas/FieldError"
+            },
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "INLINE",
+              "SET",
+              "MISSING",
+              "INVALID"
+            ],
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "IngestionFailureListResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/IngestionFailureListResponse.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "failures": {
+            "items": {
+              "$ref": "#/components/schemas/IngestionFailureResponse"
+            },
+            "type": "array"
+          },
+          "hasMore": {
+            "type": "boolean"
+          },
+          "nextCursor": {
+            "description": "Pass as after to read the next page; absent on the last",
+            "type": "string"
+          }
+        },
+        "required": [
+          "failures",
+          "hasMore"
+        ],
+        "type": "object"
+      },
+      "IngestionFailureResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/IngestionFailureResponse.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "afterRecords": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "category": {
+            "description": "payload: a record or payload the runtime could not take. rejected: a notice, the platform refused the runtime's jobs permanently",
+            "enum": [
+              "payload",
+              "rejected"
+            ],
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "dismissedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "dismissedBy": {
+            "description": "The principal who dismissed it",
+            "type": "string"
+          },
+          "excerpt": {
+            "description": "The start of the payload, only for an ingestion that keeps failed payloads",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "occurredAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "runtimeId": {
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "category",
+          "message",
+          "afterRecords",
+          "occurredAt",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "IngestionHistoryEntry": {
+        "additionalProperties": false,
+        "properties": {
+          "details": {
+            "description": "The command the operation ran with"
+          },
+          "id": {
+            "type": "string"
+          },
+          "operation": {
+            "type": "string"
+          },
+          "performedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "principalId": {
+            "type": "string"
+          },
+          "principalName": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "operation",
+          "performedAt"
+        ],
+        "type": "object"
+      },
+      "IngestionHistoryResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/IngestionHistoryResponse.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/IngestionHistoryEntry"
+            },
+            "type": "array"
+          },
+          "hasMore": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "entries",
+          "hasMore"
+        ],
+        "type": "object"
+      },
+      "IngestionListResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/IngestionListResponse.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "hasMore": {
+            "type": "boolean"
+          },
+          "ingestions": {
+            "items": {
+              "$ref": "#/components/schemas/IngestionResponse"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "description": "Pass as after to read the next page; absent on the last",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ingestions",
+          "hasMore"
+        ],
+        "type": "object"
+      },
+      "IngestionResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/IngestionResponse.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "applicationCode": {
+            "type": "string"
+          },
+          "applicationId": {
+            "type": "string"
+          },
+          "clientId": {
+            "type": "string"
+          },
+          "clientIdentifier": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "config": {
+            "$ref": "#/components/schemas/IngestionConfigStatus",
+            "description": "Where the settings stand: INLINE (in the definition), or the config entry the source names: SET, MISSING (the ingestion does not run until it is set) or INVALID"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "keepFailedPayloads": {
+            "description": "Keep the first 2 KB of a payload that failed. Off unless the client has agreed.",
+            "type": "boolean"
+          },
+          "latestNotice": {
+            "description": "The newest undismissed notice's message",
+            "type": "string"
+          },
+          "latestNoticeAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "latestVersion": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "managedBy": {
+            "description": "Id of the set that owns the ingestion; it is read-only until the set is released",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "notices": {
+            "description": "Undismissed notices: rejected failures (GET .../failures?category=rejected\u0026undismissed=true)",
+            "format": "int64",
+            "type": "integer"
+          },
+          "runtimeNotice": {
+            "description": "Set while a running ingestion runs nowhere: 'no runtime carries this kind', or, for a polled source, 'not running: no runtime has held it since \u003cRFC 3339 time\u003e' once no runtime has held its lease for a lease and two minutes",
+            "type": "string"
+          },
+          "save": {
+            "$ref": "#/components/schemas/IngestionSaveOutcome",
+            "description": "What this create or update did: saved and made live, made an existing version live, saved as a draft awaiting promote, matched an existing draft, or changed nothing"
+          },
+          "source": {
+            "description": "Where the data comes from: {kind: http|sftp|s3|sqs|rabbitmq|database-poll|api-poll|custom, ...}"
+          },
+          "split": {
+            "description": "How a payload becomes records: {kind: none|csv|json|xml, ...}"
+          },
+          "status": {
+            "enum": [
+              "ACTIVE",
+              "PAUSED"
+            ],
+            "type": "string"
+          },
+          "target": {
+            "$ref": "#/components/schemas/Target"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "warnings": {
+            "description": "What the definition says that will not run as meant, such as an sftp source that neither names the server's host key nor accepts any",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "applicationId",
+          "applicationCode",
+          "clientId",
+          "clientIdentifier",
+          "code",
+          "status",
+          "version",
+          "latestVersion",
+          "config",
+          "notices",
+          "createdAt",
+          "updatedAt",
+          "name",
+          "source",
+          "split",
+          "target"
+        ],
+        "type": "object"
+      },
+      "IngestionSaveOutcome": {
+        "additionalProperties": false,
+        "properties": {
+          "awaitingPromote": {
+            "description": "The definition is in a version that is not live; someone who holds platform:ingestion:ingestion:promote makes it live",
+            "type": "boolean"
+          },
+          "message": {
+            "type": "string"
+          },
+          "outcome": {
+            "description": "UNCHANGED: the live version already says it, nothing written. SAVED: saved as a new version and made live. MADE_LIVE: a saved version that was not live already says it and was made live, nothing new saved. DRAFT: saved as a new version that is not live. DRAFT_EXISTS: a saved version that is not live already says it, nothing saved",
+            "enum": [
+              "UNCHANGED",
+              "SAVED",
+              "MADE_LIVE",
+              "DRAFT",
+              "DRAFT_EXISTS"
+            ],
+            "type": "string"
+          },
+          "version": {
+            "description": "The live version (UNCHANGED, SAVED, MADE_LIVE) or the draft (DRAFT, DRAFT_EXISTS)",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "outcome",
+          "version",
+          "awaitingPromote",
+          "message"
+        ],
+        "type": "object"
+      },
+      "IngestionSourceKindListResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/IngestionSourceKindListResponse.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "kinds": {
+            "items": {
+              "$ref": "#/components/schemas/IngestionSourceKindResponse"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "kinds"
+        ],
+        "type": "object"
+      },
+      "IngestionSourceKindResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "builtIn": {
+            "type": "boolean"
+          },
+          "description": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "requiredPermission": {
+            "description": "Creating or changing an ingestion of this kind needs this permission",
+            "type": "string"
+          },
+          "settings": {
+            "description": "The kind's settings, as the runtime describes them for the form"
+          },
+          "singleOwner": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "kind",
+          "builtIn",
+          "singleOwner"
+        ],
+        "type": "object"
+      },
+      "IngestionVersionListResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/IngestionVersionListResponse.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "versions": {
+            "items": {
+              "$ref": "#/components/schemas/IngestionVersionResponse"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "versions"
+        ],
+        "type": "object"
+      },
+      "IngestionVersionResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/IngestionVersionResponse.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "appliedFrom": {
+            "description": "Id of the set apply that produced the version",
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "createdBy": {
+            "type": "string"
+          },
+          "digest": {
+            "description": "sha256 (hex) of the definition's canonical form; a save whose definition has the digest of a saved version reuses that version",
+            "type": "string"
+          },
+          "draft": {
+            "description": "A version saved after the live one (or while none is live) that is not live: it waits for someone who holds promote to make it live",
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "keepFailedPayloads": {
+            "description": "Keep the first 2 KB of a payload that failed. Off unless the client has agreed.",
+            "type": "boolean"
+          },
+          "live": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "save": {
+            "$ref": "#/components/schemas/IngestionSaveOutcome",
+            "description": "What this save did (the answer of POST .../versions only)"
+          },
+          "source": {
+            "description": "Where the data comes from: {kind: http|sftp|s3|sqs|rabbitmq|database-poll|api-poll|custom, ...}"
+          },
+          "split": {
+            "description": "How a payload becomes records: {kind: none|csv|json|xml, ...}"
+          },
+          "target": {
+            "$ref": "#/components/schemas/Target"
+          },
+          "version": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "warnings": {
+            "description": "What the saved definition says that will not run as meant, such as CONFIG_MISSING for a config entry that is not set (the answer of POST .../versions only)",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "live",
+          "draft",
+          "createdAt",
+          "name",
+          "source",
+          "split",
+          "target"
         ],
         "type": "object"
       },
@@ -6699,6 +7330,50 @@
         ],
         "type": "object"
       },
+      "SaveIngestionVersionRequest": {
+        "additionalProperties": true,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/SaveIngestionVersionRequest.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "keepFailedPayloads": {
+            "description": "Keep the first 2 KB of a payload that failed. Off unless the client has agreed.",
+            "type": "boolean"
+          },
+          "live": {
+            "description": "Also make the saved version live (needs the promote permission). Default false.",
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "source": {
+            "description": "Where the data comes from: {kind: http|sftp|s3|sqs|rabbitmq|database-poll|api-poll|custom, ...}"
+          },
+          "split": {
+            "description": "How a payload becomes records: {kind: none|csv|json|xml, ...}"
+          },
+          "target": {
+            "$ref": "#/components/schemas/Target"
+          }
+        },
+        "required": [
+          "name",
+          "source",
+          "split",
+          "target"
+        ],
+        "type": "object"
+      },
       "ScheduledJobInstanceLogResponse": {
         "additionalProperties": false,
         "properties": {
@@ -8430,6 +9105,58 @@
         ],
         "type": "object"
       },
+      "Target": {
+        "additionalProperties": false,
+        "properties": {
+          "batchSize": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "code": {
+            "description": "A dispatch job's code, application:subdomain:aggregate:action; for an EVENT target, the code of an existing event type",
+            "type": "string"
+          },
+          "connection": {
+            "type": "string"
+          },
+          "dataOnly": {
+            "description": "DISPATCH_JOB only: deliver the record as it is, with its own content type, instead of the platform envelope",
+            "type": "boolean"
+          },
+          "kind": {
+            "description": "What each record becomes; DISPATCH_JOB when absent",
+            "enum": [
+              "DISPATCH_JOB",
+              "EVENT"
+            ],
+            "type": "string"
+          },
+          "mode": {
+            "description": "Not for an EVENT target",
+            "type": "string"
+          },
+          "pool": {
+            "description": "Not for an EVENT target",
+            "type": "string"
+          },
+          "serviceAccount": {
+            "type": "string"
+          },
+          "targetUrl": {
+            "description": "The delivery URL. May be left out only when the source names a config entry whose value gives it (exactly one of the two). Not for an EVENT target",
+            "type": "string"
+          },
+          "wrapNonJson": {
+            "description": "EVENT only: deliver a record that is not JSON as {contentType, body}. Required unless the records are known to be JSON",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "code",
+          "batchSize"
+        ],
+        "type": "object"
+      },
       "UpdateAnchorDomainRequest": {
         "additionalProperties": true,
         "properties": {
@@ -8479,6 +9206,10 @@
             "type": "string"
           },
           "name": {
+            "type": "string"
+          },
+          "type": {
+            "description": "APPLICATION or INTEGRATION",
             "type": "string"
           },
           "website": {
@@ -8737,6 +9468,52 @@
             "type": "boolean"
           }
         },
+        "type": "object"
+      },
+      "UpdateIngestionRequest": {
+        "additionalProperties": true,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/UpdateIngestionRequest.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "expectedVersion": {
+            "description": "The live version the caller read (0 when none is live); a different current version is a 409",
+            "format": "int64",
+            "type": "integer"
+          },
+          "keepFailedPayloads": {
+            "description": "Keep the first 2 KB of a payload that failed. Off unless the client has agreed.",
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "source": {
+            "description": "Where the data comes from: {kind: http|sftp|s3|sqs|rabbitmq|database-poll|api-poll|custom, ...}"
+          },
+          "split": {
+            "description": "How a payload becomes records: {kind: none|csv|json|xml, ...}"
+          },
+          "target": {
+            "$ref": "#/components/schemas/Target"
+          }
+        },
+        "required": [
+          "expectedVersion",
+          "name",
+          "source",
+          "split",
+          "target"
+        ],
         "type": "object"
       },
       "UpdateMappingRequest": {
@@ -15816,6 +16593,730 @@
         "summary": "Delete an IDP role mapping",
         "tags": [
           "idp-role-mappings"
+        ]
+      }
+    },
+    "/api/ingestion-source-kinds": {
+      "get": {
+        "operationId": "listIngestionSourceKinds",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestionSourceKindListResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "List the source kinds a definition can use",
+        "tags": [
+          "ingestions"
+        ]
+      }
+    },
+    "/api/ingestions": {
+      "get": {
+        "operationId": "listIngestions",
+        "parameters": [
+          {
+            "description": "Only the ingestions of this application",
+            "explode": false,
+            "in": "query",
+            "name": "applicationCode",
+            "schema": {
+              "description": "Only the ingestions of this application",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only the ingestions of this client: its id or identifier",
+            "explode": false,
+            "in": "query",
+            "name": "clientId",
+            "schema": {
+              "description": "Only the ingestions of this client: its id or identifier",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Matches the code or name, ignoring case",
+            "explode": false,
+            "in": "query",
+            "name": "q",
+            "schema": {
+              "description": "Matches the code or name, ignoring case",
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "enum": [
+                "ACTIVE",
+                "PAUSED"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "A source kind; for an extension's kind, its type",
+            "explode": false,
+            "in": "query",
+            "name": "kind",
+            "schema": {
+              "description": "A source kind; for an extension's kind, its type",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Cursor from a previous page's nextCursor",
+            "explode": false,
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "description": "Cursor from a previous page's nextCursor",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Page size (default 50, at most 200)",
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "description": "Page size (default 50, at most 200)",
+              "format": "int64",
+              "maximum": 200,
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestionListResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "List ingestions",
+        "tags": [
+          "ingestions"
+        ]
+      },
+      "post": {
+        "operationId": "createIngestion",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateIngestionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestionResponse"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Create an ingestion",
+        "tags": [
+          "ingestions"
+        ]
+      }
+    },
+    "/api/ingestions/{id}": {
+      "delete": {
+        "operationId": "deleteIngestion",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Delete an ingestion",
+        "tags": [
+          "ingestions"
+        ]
+      },
+      "get": {
+        "operationId": "getIngestion",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestionResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Get an ingestion by id",
+        "tags": [
+          "ingestions"
+        ]
+      },
+      "put": {
+        "operationId": "updateIngestion",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateIngestionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestionResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Save a definition as the next version: made live with promote, a draft awaiting promote without it; a definition an existing version says is not saved again",
+        "tags": [
+          "ingestions"
+        ]
+      }
+    },
+    "/api/ingestions/{id}/failures": {
+      "get": {
+        "operationId": "listIngestionFailures",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Cursor from a previous page's nextCursor",
+            "explode": false,
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "description": "Cursor from a previous page's nextCursor",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Page size (default 50, at most 200)",
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "description": "Page size (default 50, at most 200)",
+              "format": "int64",
+              "maximum": 200,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Only the failures nobody has dismissed",
+            "explode": false,
+            "in": "query",
+            "name": "undismissed",
+            "schema": {
+              "description": "Only the failures nobody has dismissed",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Only this category; rejected is the notices",
+            "explode": false,
+            "in": "query",
+            "name": "category",
+            "schema": {
+              "description": "Only this category; rejected is the notices",
+              "enum": [
+                "payload",
+                "rejected"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestionFailureListResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "List the failures runtimes reported for an ingestion",
+        "tags": [
+          "ingestions"
+        ]
+      }
+    },
+    "/api/ingestions/{id}/failures/{failureId}/dismiss": {
+      "post": {
+        "operationId": "dismissIngestionFailure",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "failureId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestionFailureResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Dismiss a failure (a notice stops showing on the ingestion)",
+        "tags": [
+          "ingestions"
+        ]
+      }
+    },
+    "/api/ingestions/{id}/history": {
+      "get": {
+        "operationId": "listIngestionHistory",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Page size (default 50, at most 200)",
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "description": "Page size (default 50, at most 200)",
+              "format": "int64",
+              "maximum": 200,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestionHistoryResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "List the audit history of an ingestion",
+        "tags": [
+          "ingestions"
+        ]
+      }
+    },
+    "/api/ingestions/{id}/pause": {
+      "post": {
+        "operationId": "pauseIngestion",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestionResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Pause an ingestion",
+        "tags": [
+          "ingestions"
+        ]
+      }
+    },
+    "/api/ingestions/{id}/resume": {
+      "post": {
+        "operationId": "resumeIngestion",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestionResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Resume a paused ingestion",
+        "tags": [
+          "ingestions"
+        ]
+      }
+    },
+    "/api/ingestions/{id}/versions": {
+      "get": {
+        "operationId": "listIngestionVersions",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestionVersionListResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "List an ingestion's saved versions",
+        "tags": [
+          "ingestions"
+        ]
+      },
+      "post": {
+        "operationId": "saveIngestionVersion",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveIngestionVersionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestionVersionResponse"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Save a definition as the next version (a definition an existing version says is not saved again)",
+        "tags": [
+          "ingestions"
+        ]
+      }
+    },
+    "/api/ingestions/{id}/versions/{version}/live": {
+      "post": {
+        "operationId": "makeIngestionVersionLive",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestionResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Make a saved version the live one",
+        "tags": [
+          "ingestions"
         ]
       }
     },

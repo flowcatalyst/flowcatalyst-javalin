@@ -102,7 +102,7 @@ class SeederTest {
                 .map(r -> line("role", r.getName(), r.getDisplayName(), r.getDescription(), r.getSource(),
                         r.getApplicationCode(), r.getClientManaged()))
                 .toList();
-        assertThat(actual).hasSize(19).containsExactlyInAnyOrderElementsOf(expected.get("role"));
+        assertThat(actual).hasSize(24).containsExactlyInAnyOrderElementsOf(expected.get("role"));
         // Go F18: platform roles carry the platform application's id like any other application's roles.
         String platformAppId = db.select(APP_APPLICATIONS.ID).from(APP_APPLICATIONS)
                 .where(APP_APPLICATIONS.CODE.eq("platform")).fetchOne(APP_APPLICATIONS.ID);
@@ -119,7 +119,7 @@ class SeederTest {
                 .fetch().stream()
                 .map(r -> line("perm", r.value1(), r.value2()))
                 .toList();
-        assertThat(actual).hasSize(224).containsExactlyInAnyOrderElementsOf(expected.get("perm"));
+        assertThat(actual).hasSize(248).containsExactlyInAnyOrderElementsOf(expected.get("perm"));
     }
 
     @Test
@@ -128,7 +128,7 @@ class SeederTest {
                 .map(r -> line("eventtype", r.getCode(), r.getName(), r.getStatus(), r.getSource(),
                         r.getClientScoped(), r.getApplication(), r.getSubdomain(), r.getAggregate()))
                 .toList();
-        assertThat(actual).hasSize(142).containsExactlyInAnyOrderElementsOf(expected.get("eventtype"));
+        assertThat(actual).hasSize(150).containsExactlyInAnyOrderElementsOf(expected.get("eventtype"));
         assertThat(db.selectFrom(MSG_EVENT_TYPES).fetch()).allSatisfy(r -> {
             assertThat(r.getId()).startsWith("evt_");
             assertThat(r.getDescription()).isNull();
@@ -155,7 +155,7 @@ class SeederTest {
             assertThat(f[4]).isEqualTo("JSON_SCHEMA");
             assertThat(f[5]).isEqualTo("CURRENT");
         }
-        assertThat(expectedSchemas).hasSize(142);
+        assertThat(expectedSchemas).hasSize(150);
 
         var rows = db.select(MSG_EVENT_TYPES.CODE, MSG_EVENT_TYPE_SPEC_VERSIONS.ID,
                         MSG_EVENT_TYPE_SPEC_VERSIONS.VERSION, MSG_EVENT_TYPE_SPEC_VERSIONS.MIME_TYPE,
@@ -164,7 +164,7 @@ class SeederTest {
                 .from(MSG_EVENT_TYPE_SPEC_VERSIONS)
                 .join(MSG_EVENT_TYPES).on(MSG_EVENT_TYPES.ID.eq(MSG_EVENT_TYPE_SPEC_VERSIONS.EVENT_TYPE_ID))
                 .fetch();
-        assertThat(rows).hasSize(142);
+        assertThat(rows).hasSize(150);
         Map<String, JsonNode> actualSchemas = new TreeMap<>();
         for (var r : rows) {
             assertThat(r.value2()).startsWith("sch_");
@@ -263,10 +263,10 @@ class SeederTest {
     @Test
     void secondRunChangesNothing() {
         assertThat(secondRun).isEqualTo(firstRun);
-        assertThat(firstRun.get("iam_roles")).hasSize(19);
-        assertThat(firstRun.get("iam_role_permissions")).hasSize(224);
-        assertThat(firstRun.get("msg_event_types")).hasSize(142);
-        assertThat(firstRun.get("msg_event_type_spec_versions")).hasSize(142);
+        assertThat(firstRun.get("iam_roles")).hasSize(24);
+        assertThat(firstRun.get("iam_role_permissions")).hasSize(248);
+        assertThat(firstRun.get("msg_event_types")).hasSize(150);
+        assertThat(firstRun.get("msg_event_type_spec_versions")).hasSize(150);
         assertThat(firstRun.get("app_applications")).hasSize(1);
         assertThat(firstRun.get("msg_processes")).hasSize(1);
         assertThat(firstRun.get("oauth_identity_providers")).hasSize(1);
@@ -306,12 +306,12 @@ class SeederTest {
         d.deleteFrom(MSG_EVENT_TYPES).where(MSG_EVENT_TYPES.CODE.in(added)).execute();
         String keptId = d.select(MSG_EVENT_TYPES.ID).from(MSG_EVENT_TYPES)
                 .where(MSG_EVENT_TYPES.CODE.eq("platform:iam:user:created")).fetchOne(MSG_EVENT_TYPES.ID);
-        assertThat(d.fetchCount(MSG_EVENT_TYPES)).isEqualTo(142 - added.size());
+        assertThat(d.fetchCount(MSG_EVENT_TYPES)).isEqualTo(150 - added.size());
 
         new Seeder(older, new EnvReader(Map.of())).run();
 
-        assertThat(d.fetchCount(MSG_EVENT_TYPES)).isEqualTo(142);
-        assertThat(d.fetchCount(MSG_EVENT_TYPE_SPEC_VERSIONS)).isEqualTo(142);
+        assertThat(d.fetchCount(MSG_EVENT_TYPES)).isEqualTo(150);
+        assertThat(d.fetchCount(MSG_EVENT_TYPE_SPEC_VERSIONS)).isEqualTo(150);
         for (String code : added) {
             var schema = d.select(MSG_EVENT_TYPE_SPEC_VERSIONS.VERSION, MSG_EVENT_TYPE_SPEC_VERSIONS.SCHEMA_CONTENT)
                     .from(MSG_EVENT_TYPE_SPEC_VERSIONS)
@@ -357,7 +357,7 @@ class SeederTest {
         assertThat(d.fetchCount(IAM_PRINCIPAL_ROLES)).isZero();
         // everything else is still seeded
         assertThat(d.fetchCount(IAM_ROLES)).isEqualTo(PlatformRoles.all().size());
-        assertThat(d.fetchCount(MSG_EVENT_TYPES)).isEqualTo(142);
+        assertThat(d.fetchCount(MSG_EVENT_TYPES)).isEqualTo(150);
         assertThat(d.fetchCount(APP_APPLICATIONS)).isEqualTo(1);
 
         // email only / password only → still skipped

@@ -9,15 +9,16 @@ runtime API.
 Source of the behaviour: the Go platform, `internal/platform/ingestion` at `88b1914e`, and its design
 `docs/ingestion-design.md`. The port is done in slices; the ledger
 `docs/go-mirror/2026-11-21-ingestion.md` lists every Go file and which slice takes it. **This spec
-covers slice 1: the schema, the definition model with its validation, and the definition
-repository.** Later slices extend it (§7). Rulings that hold for the whole port: ingestion is
+covers slice 1 (the schema, the definition model with its validation, and the definition
+repository, §1–§6) and slice 2 (the permissions, roles and events, reach and authoring, the
+resolver, the operations, the routes and `FC_INGESTION_ENABLED`, §8).** Later slices extend it (§7). Rulings that hold for the whole port: ingestion is
 internal (operators and applications' service accounts, no client users); vendor sources are
 build-time extensions of the ingestor, not built-in kinds; Java loaded into the ingestor runtime is
 our own code; an ingestion's secrets are platform-config `SECRET` values and may be external
 references (`docs/spec/platformconfig.md`, `docs/spec/secret-references.md`).
 
-Nothing of this slice is wired into `Platform`/`Server`: there are no routes, no permissions and no
-feature flag yet (`FC_INGESTION_ENABLED` comes with the routes). The tables exist either way.
+The routes are mounted only while `FC_INGESTION_ENABLED` is on (§8.13); the tables, permissions,
+roles and event types exist either way.
 
 ## 1. Parity is the contract
 
@@ -60,7 +61,7 @@ carries (`RuntimeKind`); `SourceKinds.carriedKinds(reported, builtin)`:
 `custom` and names the platform does not know never carry anything; each kind once, no blank.
 `runKind(src)` is the built-in kind, or a custom source's type (inline or by reference).
 `camel-route` needs `platform:ingestion:ingestion:route` whatever a runtime reports
-(`builtInRequirement`); the permission joins the catalogue with the routes.
+(`builtInRequirement`; §8.5, §8.6).
 
 **Single owner** (`BuiltInKind.singleOwner`): `http`, `sqs`, `rabbitmq` run on every runtime that
 carries them; `sftp`, `s3`, `database-poll`, `api-poll` and `custom` on one runtime at a time. A
@@ -106,8 +107,8 @@ them beyond §4.1's plainness check and §4.3's URL check.
 
 `Target {kind?, code, targetUrl?, pool?, connection?, serviceAccount?, mode?, batchSize, dataOnly?,
 wrapNonJson?}`. `kind` absent is a dispatch job (`effectiveKind`). The job's client is the
-ingestion's. `pool`, `connection`, `serviceAccount` are codes resolved at save by the resolver (a
-later slice). A secret is `SecretRef {name}`: `name` or `store:name`, never a value.
+ingestion's. `pool`, `connection`, `serviceAccount` are codes resolved at save by the resolver
+(§8.8). A secret is `SecretRef {name}`: `name` or `store:name`, never a value.
 
 ### 2.6 Durations
 
@@ -329,8 +330,254 @@ the same. Regenerate after a Go change to the model and see what moved.
 
 ## 7. Not here (later slices)
 
-The resolver (`resolver.go`: application, client, pool, connection, service account, event type,
-the delivery URL guard), the operations and routes with permissions and reach (`CheckReach`,
-`CheckAuthor`, `RequireKindPermission`), the definition file (YAML) and sets, config entries and the
-effective definition, the runtime API (poll, leases, fair share, report, state, jobs, secrets, tests),
-retention, traces, metrics, the pages, the SDKs and fcdev. Each will extend this spec.
+The definition file (YAML) and its export route, sets, config entries and the effective definition
+(with the secrets a resume checks and what the answer shows of an entry), the runtime API (poll,
+leases, fair share, report, state, jobs, secrets, tests, `FC_INGESTION_LEASE_SECONDS`), retention,
+traces, metrics and the unheld count (the other half of a runtime notice), the pages, the SDKs and
+`fcdev ingest`. Each will extend this spec.
+
+## 8. Slice 2: permissions, reach, authoring, the resolver, operations and routes
+
+Source: Go `resolver.go`, `reach.go`, `authoring.go` (`CheckAuthor`, `RequireKindPermission`,
+`HoldsKindPermission`), `kinds.go` (`LiveKinds`, `RequiredPermission`, `AnyLiveRuntimeCarries`),
+`failures.go` (the read half and the dismissal), `operations/{events,load,create,update,save,version,
+delete,pause,dismiss}.go`, `api/{api,dto}.go` (definition, versions, history, failures, source-kind
+routes), the seed catalogue, and Go `d061e387` (an application's type on update).
+
+### 8.1 Permissions
+
+Fourteen, exactly Go's codes (`Permission.INGESTION_*`, `seed.Permissions.INGESTION_*`):
+
+| Code | Gates |
+|---|---|
+| `platform:ingestion:ingestion:view` | every read route |
+| `platform:ingestion:ingestion:create` | create |
+| `platform:ingestion:ingestion:update` | update, save a version, pause, resume, dismiss a failure; and seeing what a config entry holds |
+| `platform:ingestion:ingestion:delete` | delete; also what makes a user an ingestion administrator for routes (§8.5) |
+| `platform:ingestion:ingestion:promote` | make a version live; save a version live; without it a create or update is a draft |
+| `platform:ingestion:ingestion:test` | the test connection (slice 5) |
+| `platform:ingestion:ingestion:route` | an ingestion of `camel-route` (§8.5) |
+| `platform:ingestion:ingestion:runtime-identity` | an SQS or S3 source without a credential (R4a) |
+| `platform:ingestion:ingestion:bind-secrets` | naming secrets and pointing them somewhere new (R4d) |
+| `platform:ingestion:set:apply` | sets (slice 3) |
+| `platform:ingestion:runtime:operate` | the runtime API (slice 5); no human role holds it |
+| `platform:ingestion:trace:manage`, `:view`, `:view-bodies` | traces (slice 6) |
+
+A refused route answers 403 `PERMISSION_REQUIRED` `permission required: <code>`. Anchor scope
+grants nothing (permissions from roles at every tier).
+
+### 8.2 Seeded roles
+
+Appended to the built-in roles, names, descriptions and grants verbatim from Go `seed/roles.go`:
+
+| Role | Grants |
+|---|---|
+| `platform:ingestion-admin` "Ingestion Administrator" | view, create, update, delete, promote, test, set:apply, route, runtime-identity, bind-secrets, trace:manage, trace:view, trace:view-bodies |
+| `platform:ingestion-operator` "Ingestion Operator" | view, update, test, trace:view |
+| `platform:ingestion-viewer` "Ingestion Viewer" | view |
+| `platform:ingestion-route-author` "Ingestion Route Author (pipeline)" | view, create, update, route, bind-secrets |
+| `platform:ingestion-runtime` "Ingestion Runtime" | runtime:operate |
+
+The seeder creates a built-in role that does not exist yet, whole, so no migration is needed and
+V45's trace grants (no-ops when V45 ran) are in effect for these roles. A database Go seeded keeps
+Go's rows (the seeder never rewrites an existing role).
+
+### 8.3 Events
+
+Source `platform:ingestion`, subject `platform.ingestion.<id>` (audit entity type `Ingestion`),
+message group `platform:ingestion:<id>`; data field for field Go's:
+
+| Type | Data | Emitted by |
+|---|---|---|
+| `…:ingestion:created` | `ingestionId, applicationId, clientId, code, version` (the live one, 0 for a draft) | create |
+| `…:ingestion:updated` | `ingestionId, code, version` | an update that saved and made live |
+| `…:ingestion:deleted` | `ingestionId, code` | delete |
+| `…:ingestion:paused`, `…:resumed` | `ingestionId, code` | pause, resume |
+| `…:ingestion:version-saved` | `ingestionId, code, version, live` | a saved version (and an update saved as a draft) |
+| `…:ingestion:version-live` | `ingestionId, code, version` | make live (and a save that matched a draft) |
+| `…:ingestion:failure-dismissed` | `ingestionId, code, failureId, category` | dismiss |
+
+Catalogued (event type and `1.0` schema) because they are emitted. Go also catalogues, and later
+slices will emit and catalogue: `platform:ingestion:ingestion:managed` (`ingestionId, code,
+managedBy?`), `:config-set` (`ingestionId, code, key, settings[], ingestions[]`; `secretsSet` is
+emitted but not in Go's schema), `:config-deleted` (`ingestionId, code, key, ingestions[]`),
+`platform:ingestion:set:applied` (`setId, name, applyId, goingBackTo?, created, changed, adopted,
+removed`), `platform:ingestion:set:released` (`setId, name, released`), `platform:ingestion:trace:enabled`
+(`ingestionId, code, windowId, windowSecs, sampleEverySecs, hardStop?`), `:trace:disabled`
+(`ingestionId, code, windowId`). Set events have subject `platform.ingestion-set.<id>` and group
+`platform:ingestion-set:<id>`.
+
+### 8.4 Reach (`IngestionReach`)
+
+Not authority; the route's permission is separate. `checkReach`: the client axis
+(`Checks.checkScopeAccess`: below anchor tier only the caller's clients, 403 `SCOPE_FORBIDDEN` "no
+access to this resource's client"; `UNAUTHENTICATED` without a caller), then the application axis
+(an application-scoped principal, even at anchor tier, only its applications: 403 `SCOPE_FORBIDDEN`
+"no access to this ingestion's application"). `listReach`: the caller's `Visibility` and
+`Applications.All | Only(applications)` (none reached when it has none). A missing id is 404
+`INGESTION_NOT_FOUND` "Ingestion not found: <id>" to anyone holding view; an existing one out of reach
+is 403, as Go (reach is checked after the read).
+
+### 8.5 Authoring (`IngestionAuthoring`)
+
+`checkAuthor(ac, Change{current, live, next, supplied}, kinds)`, on the effective definitions (§8.7):
+
+1. For the stored definition's source, then the new one's: a run kind that is not a built-in asks
+   `kinds.requiredPermission(kind)` and `requireKindPermission`.
+2. An SQS or S3 source without a credential, new or different from the live source (Go's JSON
+   compared): `runtime-identity`, else 403 `INGESTION_RUNTIME_IDENTITY_PERMISSION_REQUIRED`.
+3. Accepting any sftp host key when the live one did not: `bind-secrets`, else 403
+   `INGESTION_BIND_SECRETS_PERMISSION_REQUIRED` ("accepting any sftp host key …").
+4. Naming a secret not in `supplied`, when nothing is live or `steersSecretsExcept` (§2.9): `bind-secrets`.
+
+`requireKindPermission(ac, kind, perm)`: `""` asks nothing; not held: 403
+`INGESTION_KIND_PERMISSION_REQUIRED` `permission required for source kind <kind>: <perm>`. The route
+permission additionally counts only at anchor tier (R2, `INGESTION_ROUTE_ANCHOR_REQUIRED`) and only for
+a SERVICE principal or a holder of `delete` (owner ruling 2026-10-25, `INGESTION_ROUTE_PIPELINE_REQUIRED`).
+`holdsKindPermission` is the boolean form. Removing an ingestion of any kind needs only `delete`.
+
+### 8.6 What the live runtimes report (`IngestionRuntimeKinds`)
+
+Read side only. A runtime is live when `last_seen_at` is within the lease of now and it has not left
+since (`left_at` null or before `last_seen_at`); the lease is 3 minutes (Go `DefaultLease`) until the
+runtime API brings `FC_INGESTION_LEASE_SECONDS`. `kinds` is read as `encoding/json` reads
+`[]RuntimeKind` (keys ignoring case, unknown ignored, missing text `""`); a row that does not read is
+skipped with a throttled WARN. Rows are read in runtime id order (Go's query has none).
+
+- `liveKinds`: one entry per named kind, the first runtime's description and settings, a required
+  permission from any runtime kept, camel-route's built-in requirement imposed.
+- `requiredPermission(kind)`: the built-in requirement, else a live runtime's, else
+  `ing_kind_requirements` (the last runtime to report it), else `""`.
+- `anyLiveRuntimeCarries`: the union of `SourceKinds.carriedKinds(kinds, builtin_kinds)` over live runtimes.
+
+### 8.7 The config entry a source names (`Resolved`, `ConfigEntries`)
+
+`Resolved(key, status, definition, problems, updatedAt)`, `status` `INLINE | SET | MISSING |
+INVALID`; `runnable` is INLINE or SET; `redacted(reference)` keeps the status, problems and time and
+puts back the reference (INLINE unchanged); `warnings()` is `CONFIG_MISSING: the config entry is not
+set for this client in this environment; the ingestion does not run until it is (entry <key>)` for
+MISSING, then the runnable definition's own warnings. **This build reads no entry**:
+`ConfigEntries.resolve` answers INLINE for inline settings and MISSING (key `config.keyFor(code)`)
+for a reference, Go's answer when the entry is not there. A reference therefore saves with the
+warning, is judged by the authoring checks as the reference (it names no secret), and cannot be
+resumed. The config slice replaces `ConfigEntries` with the real read; nothing runs a definition
+before then (the runtime API comes after it).
+
+### 8.8 The resolver (`IngestionResolver`)
+
+All 400 validation errors with Go's words (`%q` quoting):
+
+| Call | Refusals, in order |
+|---|---|
+| `application(code)` | `INGESTION_APPLICATION_INVALID`: `no application with code "x"`, `application "x" is not of type INTEGRATION`, `… is not active` |
+| `applicationById(id)` | none (an existing ingestion's application is not checked for being active) |
+| `client(ref)` | a `clt_` id is looked up by id, anything else by identifier; `INGESTION_CLIENT_INVALID` `no client "x"` |
+| `clients()` | every client, by identifier (for sets) |
+| `target(app, client, t)`, event | `INGESTION_TARGET_INVALID`: `target.code: no event type with code "x"`, `… event type "x" is archived` |
+| `target`, dispatch job | the job code's application (before the first `:`) equals the ingestion's, Unicode case folded (`target.code: "c" belongs to application "a"; an ingestion of "b" makes jobs of its own application only`); not a connection and a service account (`target.serviceAccount may not be set with a connection: …`); the pool of the client, else of no client (`target.pool: no dispatch pool with code "x" usable by this client`), active (`… is suspended`/`archived`); the connection of this application and client, this application, this client, then shared (`target.connection: no connection with code "x" usable by this application and client`); the service account exists, is active, is bound to an application, to this one, and reaches the client (none linked: all) |
+
+**The delivery URL is not guarded here** (Java ruling, owner 2026-09-25, `docs/backlog.md` "SSRF
+policy for delivery URLs": "leave as is … the URLs come from a trusted author"). It is checked as
+`http(s)://` with a host by the definition's validation (§4.1). Go's resolver also applies
+`netguard.Default` and refuses, as `target.targetUrl …`: a URL with a login (`user:pw@`), a host
+`localhost` or `*.localhost`, and an IP literal that is unspecified, loopback, link-local (the cloud
+metadata address 169.254.169.254 included), multicast, or private/reserved (10/8, 172.16/12,
+192.168/16, fc00::/7 and the like) unless `FC_DELIVERY_ALLOW_PRIVATE` or `FC_DELIVERY_ALLOW_HOSTS`
+says otherwise. This port saves all of those; a decision for the owner (ledger, slice 2).
+
+### 8.9 Failures (`IngestionFailure`, `IngestionFailureRepository`)
+
+`category` is `payload` or `rejected` (`chk_ing_failures_category`; a stored other value is a
+`CorruptRowException`). `list(ingestionId, Filter{undismissed, category, after, limit})`: by id,
+newest first, `after` the previous page's last id, limit 50 by default, at most 200, `next` the last
+id of a full page. `noticesOf(ids)`: the undismissed `rejected` failures per ingestion, how many, the
+newest one's message and the newest `created_at`. `persist` writes a dismissal only where nobody has
+(409 `INGESTION_FAILURE_DISMISSED` otherwise); `delete` is refused (retention removes failures).
+
+### 8.10 Load and the checks every save makes (`operations/Access`)
+
+`load` = find or 404 `INGESTION_NOT_FOUND`, then reach. `loadEditable` = `load`, then 409
+`INGESTION_SET_OWNED` "the ingestion belongs to set <id> and is changed by applying the set, or after
+releasing it" while `managed_by` is set. `requireId`: 400 `ID_REQUIRED` "id is required".
+`checkAuthor`/`judge`: resolve the next definition (an INVALID entry is 400 `INGESTION_INVALID` with
+each problem prefixed `(config entry <key>) `), and the live one when a version is live (judged as a
+first save when it is not runnable), then §8.5. `requirePromote`: 403 `INGESTION_PROMOTE_REQUIRED`.
+`liveIfPermitted(requested)`: live only for a holder of promote.
+
+### 8.11 Operations and the version rules
+
+| Operation (audit command) | Validate | Authorize | Execute |
+|---|---|---|---|
+| `CreateIngestion` (`CreateCommand`) | code, definition, `application` required: every problem as one 400 `INGESTION_INVALID` | the client's reach; promote when live (`creating a live ingestion needs …`) | application (§8.8), its reach, authoring, target, code free (409 `INGESTION_CODE_EXISTS` "an ingestion with code 'c' already exists for this application and client"), save version 1, `created` |
+| `UpdateIngestion` (`UpdateCommand`) | id, definition | open | editable; `expectedVersion` is the live one (409 `INGESTION_VERSION_CONFLICT` "expected live version N but it is M; read the ingestion again and retry"); the table below |
+| `SaveVersion` (`SaveVersionCommand`) | id, definition | promote when live (`saving a version as live needs …; save it with live: false`) | editable; the table below (no expected version) |
+| `MakeVersionLive` (`MakeVersionLiveCommand`) | id | open | editable; the version (404 `INGESTION_VERSION_NOT_FOUND` "Ingestion <code> has no version N"); authoring judged against the version live now, no shape check; `version-live` |
+| `PauseIngestion`, `ResumeIngestion` (both `PauseCommand`) | id | open | load (a set-owned one too); resume refuses a reference whose entry is not set or valid (409 `INGESTION_CONFIG_NOT_SET` "the config entry <key> is not set for client <id>; set it before resuming"); `paused`/`resumed`, written again when already so |
+| `DeleteIngestion` (`DeleteCommand`) | id | open | editable; `deleted` |
+| `DismissFailure` (`DismissFailureCommand`) | id; `FAILURE_ID_REQUIRED` | open | load; the failure of this ingestion (404 `INGESTION_FAILURE_NOT_FOUND` "Ingestion <id> has no failure <fid>"); dismissed already: answered as it is, nothing written; else `failure-dismissed` |
+
+A save (update, or a saved version) of a definition, deduplicated by digest (owner ruling 2026-10-25):
+
+| The definition is | live asked and promote held | otherwise |
+|---|---|---|
+| the live version's (`sameAs`, or the same digest) | `UNCHANGED`, nothing written | `UNCHANGED` |
+| a saved version's that is not live | `MADE_LIVE`: that version made live, audited `MakeVersionLiveCommand`, `version-live` | `DRAFT_EXISTS`, nothing written |
+| new | `SAVED`: saved and live; an update emits `updated` (audited `UpdateCommand`), a saved version `version-saved` live true | `DRAFT`: saved not live, audited `SaveVersionCommand`, `version-saved` live false |
+
+An update asks for live always and gets it with promote; a saved version asks when `live` is true
+and is refused without promote. A draft never moves the live pointer; while nothing is live the row
+shows the newest draft. The outcome names the live version (UNCHANGED, SAVED, MADE_LIVE) or the draft
+(DRAFT, DRAFT_EXISTS), with Go's messages. A create's outcome is `SAVED` or `DRAFT` naming the live
+version, which is 0 for a draft (Go's answer; see the ledger).
+
+### 8.12 Routes
+
+| Method, path | Permission | Answer |
+|---|---|---|
+| `GET /api/ingestions` | view | 200 `IngestionListResponse` `{ingestions, nextCursor?, hasMore}`; filters `applicationCode`, `clientId` (id or identifier, 404 when unknown), `q`, `status` (`ACTIVE`/`PAUSED`), `kind`, `after`, `limit` (0..200); reach applied |
+| `POST /api/ingestions` | create | 201 `IngestionResponse` with `save`; `live` default true, a draft without promote; the client resolved after the permission (400 `CLIENT_REQUIRED`, 404 `CLIENT_NOT_FOUND` "Client not found: <ref>", the identifier lower-cased, trimmed) |
+| `GET /api/ingestions/{id}` | view | 200 `IngestionResponse` |
+| `PUT /api/ingestions/{id}` | update | 200 `IngestionResponse` with `save`, the saved definition's warnings added |
+| `DELETE /api/ingestions/{id}` | delete | 204 |
+| `POST /api/ingestions/{id}/pause`, `/resume` | update | 200 `IngestionResponse` |
+| `GET /api/ingestions/{id}/versions` | view | 200 `{versions}` newest first, `live` (= the live number), `draft` (above it), `digest` |
+| `POST /api/ingestions/{id}/versions` | update, and promote when `live` | 201 `IngestionVersionResponse` with `save` and `warnings` |
+| `POST /api/ingestions/{id}/versions/{version}/live` | promote | 200 `IngestionResponse` |
+| `GET /api/ingestions/{id}/history` | view | 200 `{entries: [{id, operation, principalId?, principalName?, details, performedAt}], hasMore}` from the audit log (entity `Ingestion`), newest first, `limit` (default 50, ≤ 200), `offset` |
+| `GET /api/ingestions/{id}/failures` | view | 200 `{failures, nextCursor?, hasMore}`; `after`, `limit`, `undismissed` (Go's `ParseBool`), `category` |
+| `POST /api/ingestions/{id}/failures/{failureId}/dismiss` | update | 200 `IngestionFailureResponse` |
+| `GET /api/ingestion-source-kinds` | view | 200 `{kinds}`: the seven built-ins (not `custom`) with `builtIn` and `singleOwner`, then each live runtime kind that is not built in (`singleOwner` true, `description?`, `requiredPermission?`, `settings?`); no reach |
+
+The lockfile's request validation applies (huma's checks; this port answers them 400 `VALIDATION`
+where huma answers 422): required fields, `Target` refusing other fields, the `status` and
+`category` enums, `limit` bounds, `version` ≥ 1. A definition is then read strictly from the body's
+`name`, `keepFailedPayloads`, `source`, `split`, `target` (400 `INGESTION_INVALID` with the reader's
+words). `IngestionResponse` field order and `omitempty` are Go's: `id, applicationId,
+applicationCode, clientId, clientIdentifier, code, status, version, latestVersion, name,
+keepFailedPayloads?, source, split, target, managedBy?, runtimeNotice?, save?, warnings?, config
+{key?, status, problems?, updatedAt?}, notices, latestNotice?, latestNoticeAt?, createdAt,
+updatedAt`. `config` shows an entry's settings only to a holder of update (§8.7). `runtimeNotice` is
+`no runtime carries this kind` for a live ingestion (active, a live version) whose run kind no live
+runtime carries; Go's second notice (a polled ingestion no runtime has held since a time) needs the
+unheld count (slice 7) and is never set here. `notices`/`latestNotice*` are §8.9's.
+
+Not here: `GET /api/ingestions/{id}/definition` (the YAML file, slice 3), `/config` and `/secrets`
+(slice 4), `/trace`, `/trace-log` (slice 6), `/api/ingestion-tests` (slice 5), `/api/ingestion-sets`
+(slice 3).
+
+### 8.13 `FC_INGESTION_ENABLED`
+
+Default false for fc-server, true for fcdev (unless set), Go's defaults. On, the routes of §8.12 are
+mounted; off, none is, so each answers 404 as an unknown route. `GET /api/config/platform` and
+`/api/public/platform` answer `features.ingestion` with the value (the console shows its ingestion
+pages only then). The permissions, roles, event types and tables exist either way.
+
+### 8.14 An application's type (Go `d061e387`)
+
+`PUT /api/applications/{id}` takes an optional `type` (`APPLICATION` or `INTEGRATION`, anything else
+400 `APPLICATION_TYPE_INVALID` "type must be APPLICATION or INTEGRATION"). To an integration is always
+allowed; to an application is refused with 409 `APPLICATION_TYPE_IN_USE` "application <code> owns N
+ingestion(s); delete them or move them to another application first" while it owns any, and then
+nothing else of the update is saved. `application:updated` keeps its data `{applicationId, name}`:
+Go also writes `type` and `previousType` there, which Go's own catalogue schema
+(`additionalProperties: false`) does not admit (ledger, slice 2).

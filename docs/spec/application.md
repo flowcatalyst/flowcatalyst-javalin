@@ -20,7 +20,7 @@ not exist — every gate is the handler's coarse permission (or anchor).
 | Field | Type | Notes |
 |---|---|---|
 | `id` | `app_` + 13-char TSID | generated on create |
-| `type` | `APPLICATION` \| `INTEGRATION` | default `APPLICATION`; immutable after create |
+| `type` | `APPLICATION` \| `INTEGRATION` | default `APPLICATION`; changed by an update (§3.1) |
 | `code` | string, unique | normalised (trimmed + lower-cased) at create; `^[a-z][a-z0-9_-]*$`; immutable |
 | `name` | string, required | trimmed at create and update |
 | `description`, `iconUrl`, `website`, `logo`, `logoMimeType`, `defaultBaseUrl` | strings, optional | stored verbatim — an explicit `""` is stored as `""` (it is how the SPA clears a field on update). **load-bearing or accident?** |
@@ -103,6 +103,18 @@ Also owned by this aggregate but reached from the **client** surface:
 `PUT /api/clients/{id}/applications` (registered by the client Api, which
 holds the coarse gate). Ported here as an operation; the route is the
 client unit's.
+
+### 3.1 The type on update (Go `d061e387`, 2026-11-21)
+
+`UpdateApplicationRequest.type` (`APPLICATION` or `INTEGRATION`; absent leaves it): any other value
+is 400 `APPLICATION_TYPE_INVALID` "type must be APPLICATION or INTEGRATION" (the stored reader stays
+lenient). To `INTEGRATION` is always allowed. To `APPLICATION` is refused with 409
+`APPLICATION_TYPE_IN_USE` "application <code> owns N ingestion(s); delete them or move them to
+another application first" while the application owns any ingestion (an ingestion may only belong
+to an integration; `UpdateApplication` reads the count through `IngestionCounter`, the ingestion
+repository's `countByApplication`), and nothing else of that update is saved. `application:updated`
+keeps `{applicationId, name}`; Go adds `type` and `previousType`, which its own seeded schema does not
+admit (`docs/go-mirror/2026-11-21-ingestion.md`, slice 2).
 
 ## 4. Validation (validate phase — pure)
 

@@ -58,7 +58,9 @@ public enum EntityType {
     FUNCTION_DOMAIN("fnd"),
     FUNCTION_ROUTE("fnr"),
     INGESTION("ing"),
-    INGESTION_VERSION("inv");
+    INGESTION_VERSION("inv"),
+    /// A failure a runtime reported (`ing_failures`); written by the runtime API.
+    INGESTION_FAILURE("ifl");
 
     private final String prefix;
 

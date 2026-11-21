@@ -80,7 +80,8 @@ class ApplicationApiTest {
             new ClientConfigRepository(TestPg.dataSource()), new RoleRepository(TestPg.dataSource()),
             new UnitOfWork(TestPg.dataSource(), new PlatformSink(Json.MAPPER)),
             new ServiceAccountRepository(TestPg.dataSource(), ENCRYPTION), new PrincipalRepository(TestPg.dataSource()),
-            OAUTH_CLIENTS, ENCRYPTION, new io.flowcatalyst.platform.function.FunctionRepository(TestPg.dataSource()));
+            OAUTH_CLIENTS, ENCRYPTION, new io.flowcatalyst.platform.function.FunctionRepository(TestPg.dataSource()),
+            new io.flowcatalyst.platform.ingestion.IngestionRepository(TestPg.dataSource())::countByApplication);
     private static TestHttp http;
 
     /// The seeded `platform:application-service` role's permissions: what a
@@ -208,6 +209,30 @@ class ApplicationApiTest {
         var bad = http.put("/api/applications/" + id, "{\"name\":\" \"}", ANCHOR);
         assertThat(bad.statusCode()).isEqualTo(400);
         assertThat(json(bad).get("error").asText()).isEqualTo("NAME_REQUIRED");
+    }
+
+    /// The type changes on update (spec §3.1, Go d061e387): either way while it
+    /// owns no ingestion; an unknown name is 400 `APPLICATION_TYPE_INVALID`; an
+    /// integration that owns an ingestion stays one (409 `APPLICATION_TYPE_IN_USE`).
+    @Test
+    void theTypeChangesOnUpdateUnlessAnIngestionNeedsIt() {
+        String id = create(code("type"), "Typed", "");
+        assertThat(json(http.get("/api/applications/" + id, ANCHOR)).get("type").asText()).isEqualTo("APPLICATION");
+        assertThat(http.put("/api/applications/" + id, "{\"type\":\"INTEGRATION\"}", ANCHOR).statusCode()).isEqualTo(204);
+        assertThat(json(http.get("/api/applications/" + id, ANCHOR)).get("type").asText()).isEqualTo("INTEGRATION");
+        var bad = http.put("/api/applications/" + id, "{\"type\":\"OTHER\"}", ANCHOR);
+        assertThat(bad.statusCode()).isEqualTo(400);
+        assertThat(json(bad).get("error").asText()).isEqualTo("APPLICATION_TYPE_INVALID");
+
+        String clientId = client("typed");
+        DB.execute("INSERT INTO ing_ingestions (id, application_id, client_id, code, name, active, version, latest_version, source, split, "
+                + "target, keep_failed_payloads, created_at, updated_at) VALUES (?, ?, ?, 'typed', 'Typed', true, 0, 0, "
+                + "'{\"kind\":\"sqs\",\"region\":\"eu-west-1\",\"queue\":\"q\"}'::jsonb, '{\"kind\":\"none\"}'::jsonb, "
+                + "'{\"code\":\"a:b:c:d\",\"batchSize\":1}'::jsonb, false, now(), now())", EntityType.INGESTION.generate(), id, clientId);
+        var inUse = http.put("/api/applications/" + id, "{\"type\":\"APPLICATION\"}", ANCHOR);
+        assertThat(inUse.statusCode()).as(inUse.body()).isEqualTo(409);
+        assertThat(json(inUse).get("error").asText()).isEqualTo("APPLICATION_TYPE_IN_USE");
+        assertThat(json(http.get("/api/applications/" + id, ANCHOR)).get("type").asText()).isEqualTo("INTEGRATION");
     }
 
     @Test

@@ -181,6 +181,15 @@ public final class PlatformEventTypes {
         b.groupAs("platform:function:policy", "Function Policy", "updated");
         b.groupAs("platform:function:domain", "Function Domain", "claimed", "released");
 
+        // ── platform:ingestion ──────────────────────────────────────────────
+        // The events the ingestion operations of this build emit (IngestionEvents; spec
+        // ingestion.md §8.3), named as Go names them. Go catalogues three more of the
+        // aggregate (managed, config-set, config-deleted) and the set and trace events;
+        // each joins here with the slice that emits it.
+        b.groupAs("platform:ingestion:ingestion", "Ingestion",
+                "created", "updated", "deleted", "paused", "resumed", "version-saved", "version-live",
+                "failure-dismissed");
+
         return List.copyOf(out);
     }
 

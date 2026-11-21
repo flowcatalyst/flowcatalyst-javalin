@@ -282,6 +282,27 @@ public final class Permissions {
     public static final String FUNCTION_SECRET_MANAGE = "platform:function:secret:manage";
     public static final String FUNCTION_DOMAIN_MANAGE = "platform:function:domain:manage";
 
+    // ── Ingestion context (spec ingestion.md §8.1; Go seed/permissions.go) ──
+    // update includes pause and resume; route gates creating or changing an ingestion of a
+    // source kind that declares it (camel-route); runtime:operate is the runtime API, held only
+    // by platform:ingestion-runtime, never by a human role. runtime-identity gates an SQS or S3
+    // source without a credential; bind-secrets a definition that names secrets and points
+    // them somewhere new.
+    public static final String INGESTION_VIEW = "platform:ingestion:ingestion:view";
+    public static final String INGESTION_CREATE = "platform:ingestion:ingestion:create";
+    public static final String INGESTION_UPDATE = "platform:ingestion:ingestion:update";
+    public static final String INGESTION_DELETE = "platform:ingestion:ingestion:delete";
+    public static final String INGESTION_PROMOTE = "platform:ingestion:ingestion:promote";
+    public static final String INGESTION_TEST = "platform:ingestion:ingestion:test";
+    public static final String INGESTION_ROUTE = "platform:ingestion:ingestion:route";
+    public static final String INGESTION_SET_APPLY = "platform:ingestion:set:apply";
+    public static final String INGESTION_RUNTIME_OPERATE = "platform:ingestion:runtime:operate";
+    public static final String INGESTION_RUNTIME_IDENTITY = "platform:ingestion:ingestion:runtime-identity";
+    public static final String INGESTION_BIND_SECRETS = "platform:ingestion:ingestion:bind-secrets";
+    public static final String INGESTION_TRACE_MANAGE = "platform:ingestion:trace:manage";
+    public static final String INGESTION_TRACE_VIEW = "platform:ingestion:trace:view";
+    public static final String INGESTION_TRACE_VIEW_BODIES = "platform:ingestion:trace:view-bodies";
+
     /// Wildcard.
     public static final String ADMIN_ALL = "platform:*:*:*";
 }

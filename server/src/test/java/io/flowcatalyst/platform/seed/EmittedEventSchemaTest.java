@@ -12,6 +12,7 @@ import io.flowcatalyst.platform.emaildomainmapping.operations.EmailDomainMapping
 import io.flowcatalyst.platform.eventtype.operations.EventTypeEvents;
 import io.flowcatalyst.platform.function.operations.FunctionEvents;
 import io.flowcatalyst.platform.identityprovider.operations.IdentityProviderEvents;
+import io.flowcatalyst.platform.ingestion.operations.IngestionEvents;
 import io.flowcatalyst.platform.oauthclient.operations.OAuthClientEvents;
 import io.flowcatalyst.platform.openapispecs.operations.OpenApiSpecEvents;
 import io.flowcatalyst.platform.passkey.operations.PasskeyEvents;
@@ -252,12 +253,21 @@ class EmittedEventSchemaTest {
         m.put("platform:function:policy:updated", FunctionEvents.PolicyUpdated.class);
         m.put("platform:function:domain:claimed", FunctionEvents.DomainClaimed.class);
         m.put("platform:function:domain:released", FunctionEvents.DomainReleased.class);
+        // The ingestion events of slice 2 (docs/go-mirror/2026-11-21-ingestion.md).
+        m.put(IngestionEvents.CREATED, IngestionEvents.IngestionCreated.class);
+        m.put(IngestionEvents.UPDATED, IngestionEvents.IngestionUpdated.class);
+        m.put(IngestionEvents.DELETED, IngestionEvents.IngestionDeleted.class);
+        m.put(IngestionEvents.PAUSED, IngestionEvents.IngestionPaused.class);
+        m.put(IngestionEvents.RESUMED, IngestionEvents.IngestionResumed.class);
+        m.put(IngestionEvents.VERSION_SAVED, IngestionEvents.IngestionVersionSaved.class);
+        m.put(IngestionEvents.VERSION_LIVE, IngestionEvents.IngestionVersionLive.class);
+        m.put(IngestionEvents.FAILURE_DISMISSED, IngestionEvents.IngestionFailureDismissed.class);
         return m;
     }
 
     @Test
     void everyCataloguedCodeIsSampled() {
-        assertThat(EMITTERS).hasSize(142);
+        assertThat(EMITTERS).hasSize(150);
         Set<String> catalogued = PlatformEventTypes.all().stream()
                 .map(PlatformEventTypes.Definition::code).collect(Collectors.toCollection(TreeSet::new));
         assertThat(new TreeSet<>(EMITTERS.keySet())).isEqualTo(catalogued);

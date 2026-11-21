@@ -2,6 +2,7 @@ package io.flowcatalyst.sdk.usecase.jdbc;
 
 import io.flowcatalyst.sdk.usecase.DomainEvent;
 import io.flowcatalyst.sdk.usecase.HasId;
+import io.flowcatalyst.sdk.usecase.UseCaseError;
 import io.flowcatalyst.sdk.usecase.UseCaseException;
 
 import java.sql.Connection;
@@ -123,6 +124,13 @@ public final class TxScopedUnitOfWork {
     /// 409, as if the check had seen it. Anything else stays internal, and
     /// names which aggregate failed.
     private static UseCaseException writeFailure(String code, String what, HasId aggregate, Exception e) {
+        // A repository that refuses the write itself (a guarded update that lost to a
+        // concurrent writer, a constraint it maps to its own code) has said what the caller
+        // is told: anything but an internal error passes through unchanged (Go
+        // usecasepgx `storeFailure`).
+        if (e instanceof UseCaseException refused && !(refused.error() instanceof UseCaseError.Internal)) {
+            return refused;
+        }
         String subject = aggregate.getClass().getSimpleName() + " " + aggregate.id();
         if (hasSqlState(e, UNIQUE_VIOLATION)) {
             return UseCaseException.conflict("DUPLICATE_KEY",

@@ -35,7 +35,7 @@ owner ruling — until ruled on, the behaviour is kept.
 
 | Method / path | Inputs | Success | Body |
 |---|---|---|---|
-| `GET /api/public/platform` | — | 200 | `PlatformResponse` `{features: {messagingEnabled}, platformName}` |
+| `GET /api/public/platform` | — | 200 | `PlatformResponse` `{features: {messagingEnabled, ingestion}, platformName}` |
 | `GET /api/config/platform` | — | 200 | the same `PlatformResponse`, same handler — the legacy path the SPA's `platformConfig` store fetches pre-login (§9 Q1, resolved) |
 | `GET /api/public/login-theme` | `clientId` query — **accepted and ignored** (§5) | 200 | `LoginThemeResponse` — every field optional, `{}` when nothing is configured |
 
@@ -56,6 +56,7 @@ excluded from lockfile drift in `LockfileCoverageTest` (§9 Q1).
 | Field | Type | Value |
 |---|---|---|
 | `features.messagingEnabled` | boolean | always `true` — static today ("future expansion adds env-driven flags") |
+| `features.ingestion` | boolean | `FC_INGESTION_ENABLED` (Go `WithIngestion`): the console shows its ingestion pages only while it is on (`docs/spec/ingestion.md` §8.13) |
 | `platformName` | string | the resolved platform name (§4); never absent, never blank |
 
 `LoginThemeResponse` — the stored theme document **echoed verbatim**: the

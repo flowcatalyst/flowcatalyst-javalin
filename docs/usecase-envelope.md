@@ -58,7 +58,7 @@ because a history with one but not the other is a history you cannot trust.
 | `usecase.DomainEvent` (12 methods) + `EventMetadata` | `interface DomainEvent { EventMetadata metadata(); Object data(); }` + defaults for the 11 accessors | Events are records; override an accessor only when the value is derived (e.g. `messageGroup()`). `data()` returns a record the sink serialises. |
 | `usecase.ExecutionContext` | `record ExecutionContext(principalId, correlationId, causationId, executionId, initiatedAt)` with `of / withCorrelation / fromParentEvent / withCausation` | UUID strings as in Go. |
 | `usecase.HasID.IDStr()` | `interface HasId { String id(); }` | Records with an `id` component satisfy it for free. |
-| `usecasepgx.UnitOfWork` + `Commit/CommitDelete/EmitEvent/CommitAll/CommitSync` | `UnitOfWork(DataSource, Sink)` with `commit / commitDelete / emitEvent / commitAll / commitSync` | Same error codes: `TX_BEGIN, PERSIST, PERSIST_BATCH, DELETE, DELETE_BATCH, EVENT_WRITE, AUDIT_WRITE, TX_COMMIT`. Same write order for sync: saves → deletes → rollup, one event + one audit per row. |
+| `usecasepgx.UnitOfWork` + `Commit/CommitDelete/EmitEvent/CommitAll/CommitSync` | `UnitOfWork(DataSource, Sink)` with `commit / commitDelete / emitEvent / commitAll / commitSync` | Same error codes: `TX_BEGIN, PERSIST, PERSIST_BATCH, DELETE, DELETE_BATCH, EVENT_WRITE, AUDIT_WRITE, TX_COMMIT`; a unique violation at persist is 409 `DUPLICATE_KEY`, and a repository's own non-internal `UseCaseException` (a guarded update that lost, `INGESTION_VERSION_CONFLICT`) passes through unchanged, as Go's `storeFailure` (2026-11-21). Same write order for sync: saves → deletes → rollup, one event + one audit per row. |
 | `usecasepgx.Run / RunErr` + `TxScopedUnitOfWork` + `CommitScoped/…` | `uow.inTransaction(scoped -> …)`; `scoped.commit / commitDelete / emitEvent / dbTx() / connection()` | Commits when the body returns, rolls back on any throwable, exception propagates unchanged. |
 | `usecasepgx.DbTx` (wraps `pgx.Tx`), `WrapTxForBootstrap` | `DbTx` (wraps `java.sql.Connection`), `DbTx.wrapForBootstrap` | Package-private constructor: holding a `DbTx` means "inside a use-case transaction". |
 | `usecasepgx.Persist[A]` | `interface Persist<A extends HasId> { persist(A, DbTx); delete(A, DbTx); }` | Implemented on the repository, never the aggregate. jOOQ or plain JDBC inside. |
@@ -190,6 +190,9 @@ What the single call to `run` guarantees: `event_types` row upserted,
   platform's one `ObjectMapper`.
 - `commitAll` / `commitSync` are not exposed on `TxScopedUnitOfWork` (Go
   doesn't expose scoped variants of them either).
-- A `Persist` that throws a `UseCaseException` is still wrapped as an internal
-  `PERSIST` error, exactly like Go. Repositories are CRUD; they don't make
-  domain decisions.
+- A `Persist` that throws a non-internal `UseCaseException` (a guarded update
+  that lost to a concurrent writer, a constraint it names, a caller's malformed
+  secret reference) is answered with that error; anything else it throws is an
+  internal `PERSIST` error. This follows Go's `usecasepgx.storeFailure` (Go
+  `9966a2fa`, 2026-10-09), mirrored 2026-11-21 with ingestion slice 2; before,
+  Java wrapped every throw as `PERSIST`.

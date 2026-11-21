@@ -72,8 +72,27 @@ class PublicApiTest {
         assertThat(r.headers().firstValue("Content-Type")).hasValueSatisfying(ct -> assertThat(ct).startsWith("application/json"));
         var body = json(r);
         assertThat(body.path("features").path("messagingEnabled").asBoolean()).isTrue();
+        assertThat(body.path("features").has("ingestion")).isTrue();
+        assertThat(body.path("features").path("ingestion").asBoolean()).as("FC_INGESTION_ENABLED off").isFalse();
         assertThat(body.path("platformName").asText()).isEqualTo("FlowCatalyst");
         assertThat(body.propertyNames()).containsExactly("features", "platformName");
+    }
+
+    /// `features.ingestion` is `FC_INGESTION_ENABLED` (docs/spec/ingestion.md §8.13): the
+    /// console shows its ingestion pages only while it is on.
+    @Test
+    void theIngestionFeatureFollowsTheSwitch() {
+        var on = TestHttp.routes(routes -> {
+            HttpError.install(routes);
+            PublicApi.register(routes, new PublicApi.State(new Branding(BrandingFixture.REPO), true));
+        });
+        try {
+            for (String path : new String[] {"/api/public/platform", "/api/config/platform"}) {
+                assertThat(json(on.get(path)).path("features").path("ingestion").asBoolean()).as(path).isTrue();
+            }
+        } finally {
+            on.close();
+        }
     }
 
     @Test

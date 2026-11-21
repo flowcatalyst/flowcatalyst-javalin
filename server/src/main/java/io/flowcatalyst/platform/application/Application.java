@@ -17,7 +17,7 @@ import java.util.Objects;
 /// whatever copy it is handed and stamps `updatedAt` itself.
 ///
 /// @param id               `app_…` TSID
-/// @param type             `APPLICATION` | `INTEGRATION`, immutable
+/// @param type             `APPLICATION` | `INTEGRATION`; changed only by an update (spec §3.1)
 /// @param code             normalised, unique, immutable (see [ApplicationCode])
 /// @param name             human-readable name, trimmed
 /// @param description      optional; `null` when absent
@@ -110,6 +110,12 @@ public record Application(
     }
 
     // ── Copies ─────────────────────────────────────────────────────────────
+
+    /// The same application of another type (spec §3.1: the update's guard is the operation's).
+    public Application withType(ApplicationType newType) {
+        return new Application(id, newType, code, name, description, iconUrl, website, logo, logoMimeType,
+                defaultBaseUrl, serviceAccountId, active, createdAt, updatedAt);
+    }
 
     /// Trimmed; the caller has already rejected a blank name.
     public Application withName(String newName) {

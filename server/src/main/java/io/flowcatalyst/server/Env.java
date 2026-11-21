@@ -124,6 +124,11 @@ public record Env(
         boolean outboxEnabled,
         // `FC_MCP_ENABLED`, default false.
         boolean mcpEnabled,
+        // `FC_INGESTION_ENABLED`, default false (fcdev: true): mounts the ingestion
+        // routes and tells the console through `GET /api/config/platform`
+        // (`features.ingestion`). Off, the routes answer 404; the permissions, roles and
+        // tables exist either way (`docs/spec/ingestion.md` §8.13).
+        boolean ingestionEnabled,
         // `FC_EXIT_AFTER_START`, default false: build-time only, the image's
         // AOT training run (`docs/spec/jvm-memory.md` §1a). When true,
         // [Main#main] starts every enabled subsystem exactly as normal, logs
@@ -515,6 +520,7 @@ public record Env(
                 e.boolAlias("FC_STREAM_PROCESSOR_ENABLED", "STREAM_PROCESSOR_ENABLED", false),
                 e.boolAlias("FC_OUTBOX_ENABLED", "OUTBOX_PROCESSOR_ENABLED", false),
                 e.bool("FC_MCP_ENABLED", false),
+                e.bool("FC_INGESTION_ENABLED", false),
                 e.bool("FC_EXIT_AFTER_START", false),
 
                 e.or("FC_ROUTER_HTTP_PREFIX", "/router"),

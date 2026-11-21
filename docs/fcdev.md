@@ -194,6 +194,7 @@ falls back to the built-in default), and an explicit flag wins. Booleans are
 | `--outbox` | `FC_OUTBOX_ENABLED` | `false` |
 | `--router` | `FC_ROUTER_ENABLED` | `true` |
 | `--mcp` | `FC_MCP_ENABLED` | `false` |
+| — | `FC_INGESTION_ENABLED` | `true` (fc-server: `false`); the ingestion routes, `docs/spec/ingestion.md` §8.13 |
 | `--pid-file` | `FC_DEV_PID_FILE` | `<userDataDir>/flowcatalyst/fcdev.pid` |
 
 What `start` does, in order (`StartCommand`):

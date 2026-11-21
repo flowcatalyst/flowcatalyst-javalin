@@ -1,0 +1,169 @@
+package io.flowcatalyst.platform.ingestion.operations;
+
+import io.flowcatalyst.platform.ingestion.Ingestion;
+import io.flowcatalyst.platform.ingestion.IngestionFailure;
+import io.flowcatalyst.sdk.usecase.DomainEvent;
+import io.flowcatalyst.sdk.usecase.EventMetadata;
+import io.flowcatalyst.sdk.usecase.ExecutionContext;
+
+/// The ingestion aggregate's domain events (`docs/spec/ingestion.md` §8.3), as
+/// Go names and shapes them: source `platform:ingestion`, subject
+/// `platform.ingestion.<id>` (so every event reads in the ingestion's history,
+/// a failure's dismissal included), message group `platform:ingestion:<id>`.
+/// The `data()` records are the wire payloads, field names verbatim.
+public final class IngestionEvents {
+
+    public static final String SOURCE = "platform:ingestion";
+
+    public static final String CREATED = "platform:ingestion:ingestion:created";
+    public static final String UPDATED = "platform:ingestion:ingestion:updated";
+    public static final String DELETED = "platform:ingestion:ingestion:deleted";
+    public static final String PAUSED = "platform:ingestion:ingestion:paused";
+    public static final String RESUMED = "platform:ingestion:ingestion:resumed";
+    public static final String VERSION_SAVED = "platform:ingestion:ingestion:version-saved";
+    public static final String VERSION_LIVE = "platform:ingestion:ingestion:version-live";
+    public static final String FAILURE_DISMISSED = "platform:ingestion:ingestion:failure-dismissed";
+
+    private IngestionEvents() {
+    }
+
+    /// `platform.ingestion.<id>`.
+    public static String subjectFor(String ingestionId) {
+        return "platform.ingestion." + ingestionId;
+    }
+
+    /// `platform:ingestion:<id>`.
+    public static String groupFor(String ingestionId) {
+        return "platform:ingestion:" + ingestionId;
+    }
+
+    private static EventMetadata metadataFor(ExecutionContext ec, String type, String ingestionId) {
+        return EventMetadata.of(ec, type, SOURCE, subjectFor(ingestionId)).withMessageGroup(groupFor(ingestionId));
+    }
+
+    /// An ingestion was created with its first version (live or waiting); `version` is the live one (0 for a draft).
+    public record IngestionCreated(EventMetadata metadata, String ingestionId, String applicationId, String clientId,
+                                   String code, int version) implements DomainEvent {
+
+        public static IngestionCreated of(ExecutionContext ec, Ingestion i) {
+            return new IngestionCreated(metadataFor(ec, CREATED, i.id()), i.id(), i.applicationId(), i.clientId(), i.code(), i.version());
+        }
+
+        @Override
+        public Object data() {
+            return new Data(ingestionId, applicationId, clientId, code, version);
+        }
+
+        private record Data(String ingestionId, String applicationId, String clientId, String code, int version) {
+        }
+    }
+
+    /// An update saved a new version and made it live; `version` is that version.
+    public record IngestionUpdated(EventMetadata metadata, String ingestionId, String code, int version) implements DomainEvent {
+
+        public static IngestionUpdated of(ExecutionContext ec, Ingestion i) {
+            return new IngestionUpdated(metadataFor(ec, UPDATED, i.id()), i.id(), i.code(), i.version());
+        }
+
+        @Override
+        public Object data() {
+            return new Data(ingestionId, code, version);
+        }
+
+        private record Data(String ingestionId, String code, int version) {
+        }
+    }
+
+    /// An ingestion was deleted.
+    public record IngestionDeleted(EventMetadata metadata, String ingestionId, String code) implements DomainEvent {
+
+        public static IngestionDeleted of(ExecutionContext ec, Ingestion i) {
+            return new IngestionDeleted(metadataFor(ec, DELETED, i.id()), i.id(), i.code());
+        }
+
+        @Override
+        public Object data() {
+            return new IdAndCode(ingestionId, code);
+        }
+    }
+
+    /// An ingestion was paused.
+    public record IngestionPaused(EventMetadata metadata, String ingestionId, String code) implements DomainEvent {
+
+        public static IngestionPaused of(ExecutionContext ec, Ingestion i) {
+            return new IngestionPaused(metadataFor(ec, PAUSED, i.id()), i.id(), i.code());
+        }
+
+        @Override
+        public Object data() {
+            return new IdAndCode(ingestionId, code);
+        }
+    }
+
+    /// A paused ingestion was resumed.
+    public record IngestionResumed(EventMetadata metadata, String ingestionId, String code) implements DomainEvent {
+
+        public static IngestionResumed of(ExecutionContext ec, Ingestion i) {
+            return new IngestionResumed(metadataFor(ec, RESUMED, i.id()), i.id(), i.code());
+        }
+
+        @Override
+        public Object data() {
+            return new IdAndCode(ingestionId, code);
+        }
+    }
+
+    private record IdAndCode(String ingestionId, String code) {
+    }
+
+    /// A definition was saved as the next version; `live` says whether it was also made live.
+    public record IngestionVersionSaved(EventMetadata metadata, String ingestionId, String code, int version, boolean live)
+            implements DomainEvent {
+
+        public static IngestionVersionSaved of(ExecutionContext ec, Ingestion i, int version, boolean live) {
+            return new IngestionVersionSaved(metadataFor(ec, VERSION_SAVED, i.id()), i.id(), i.code(), version, live);
+        }
+
+        @Override
+        public Object data() {
+            return new Data(ingestionId, code, version, live);
+        }
+
+        private record Data(String ingestionId, String code, int version, boolean live) {
+        }
+    }
+
+    /// A saved version was made the one runtimes receive.
+    public record IngestionVersionLive(EventMetadata metadata, String ingestionId, String code, int version) implements DomainEvent {
+
+        public static IngestionVersionLive of(ExecutionContext ec, Ingestion i, int version) {
+            return new IngestionVersionLive(metadataFor(ec, VERSION_LIVE, i.id()), i.id(), i.code(), version);
+        }
+
+        @Override
+        public Object data() {
+            return new Data(ingestionId, code, version);
+        }
+
+        private record Data(String ingestionId, String code, int version) {
+        }
+    }
+
+    /// Someone dismissed a failure a runtime reported, a notice included.
+    public record IngestionFailureDismissed(EventMetadata metadata, String ingestionId, String code, String failureId,
+                                            String category) implements DomainEvent {
+
+        public static IngestionFailureDismissed of(ExecutionContext ec, Ingestion i, IngestionFailure f) {
+            return new IngestionFailureDismissed(metadataFor(ec, FAILURE_DISMISSED, i.id()), i.id(), i.code(), f.id(),
+                    f.category().wire());
+        }
+
+        @Override
+        public Object data() {
+            return new Data(ingestionId, code, failureId, category);
+        }
+
+        private record Data(String ingestionId, String code, String failureId, String category) {
+        }
+    }
+}

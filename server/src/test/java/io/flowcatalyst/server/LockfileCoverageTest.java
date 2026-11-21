@@ -95,9 +95,35 @@ class LockfileCoverageTest {
     /// silently widening [#REQUIRED_COVERAGE]'s slack.
     private static final Set<String> KNOWN_MISSING = Set.of();
 
+    /// With `FC_INGESTION_ENABLED` off (the default) not one ingestion route is
+    /// mounted, so each answers 404 (`docs/spec/ingestion.md` §8.13); on, every
+    /// one of the lockfile's is (the coverage test below runs with it on, as
+    /// Go's spec generator always registers them).
+    @Test
+    void theIngestionRoutesAreMountedOnlyWhenTheSwitchIsOn() {
+        Env off = Env.load(Map.of("FC_API_PORT", "0", "FC_METRICS_PORT", "0", "FC_PLATFORM_ENABLED", "true"));
+        assertThat(off.ingestionEnabled()).isFalse();
+        var offServer = new Server(off, new Server.Mode.Platform(io.flowcatalyst.platform.shared.database.Pools.ofSingle(TestPg.dataSource())), Server.Spa.none(), new PrometheusRegistry());
+        assertThat(offServer.buildApi().registry().registrations())
+                .noneMatch(r -> r.path().startsWith("/api/ingestion"));
+
+        Env on = Env.load(Map.of("FC_API_PORT", "0", "FC_METRICS_PORT", "0", "FC_PLATFORM_ENABLED", "true",
+                "FC_INGESTION_ENABLED", "true"));
+        var onServer = new Server(on, new Server.Mode.Platform(io.flowcatalyst.platform.shared.database.Pools.ofSingle(TestPg.dataSource())), Server.Spa.none(), new PrometheusRegistry());
+        Set<String> mounted = new TreeSet<>();
+        for (var reg : onServer.buildApi().registry().registrations()) {
+            if (reg.path().startsWith("/api/ingestion")) mounted.add(reg.method() + " " + reg.path());
+        }
+        Set<String> contract = new TreeSet<>();
+        Lockfile.load(Json.MAPPER).operations().stream().filter(op -> op.path().startsWith("/api/ingestion"))
+                .forEach(op -> contract.add(op.method() + " " + op.path()));
+        assertThat(mounted).hasSize(14).isEqualTo(contract);
+    }
+
     @Test
     void registeredApiRoutesAreInTheLockfileAndCoverageIsReported() {
-        Env env = Env.load(Map.of("FC_API_PORT", "0", "FC_METRICS_PORT", "0", "FC_PLATFORM_ENABLED", "true"));
+        Env env = Env.load(Map.of("FC_API_PORT", "0", "FC_METRICS_PORT", "0", "FC_PLATFORM_ENABLED", "true",
+                "FC_INGESTION_ENABLED", "true"));
         var server = new Server(env, new Server.Mode.Platform(io.flowcatalyst.platform.shared.database.Pools.ofSingle(TestPg.dataSource())), Server.Spa.none(), new PrometheusRegistry());
         RouteRegistry registry = server.buildApi().registry();
 
