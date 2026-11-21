@@ -1332,7 +1332,7 @@ the same order.
 
 ## Slice 6: traces
 
-The Java commit is `INGESTION_SLICE_67_COMMIT_HASH`.
+The Java commit is `a7e97b11`.
 
 ### What Go this mirrors
 
@@ -1455,7 +1455,7 @@ ingestion; the traces call's 1 MiB limit; every answer against the lockfile's sc
 
 ## Slice 7: retention, the unheld count, the metrics
 
-The Java commit is `INGESTION_SLICE_67_COMMIT_HASH`.
+The Java commit is `a7e97b11`.
 
 ### What Go this mirrors
 
