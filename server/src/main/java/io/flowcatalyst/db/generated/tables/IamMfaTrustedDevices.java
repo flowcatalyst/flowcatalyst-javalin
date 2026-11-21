@@ -7,7 +7,6 @@ package io.flowcatalyst.db.generated.tables;
 import io.flowcatalyst.db.generated.Indexes;
 import io.flowcatalyst.db.generated.Keys;
 import io.flowcatalyst.db.generated.Public;
-import io.flowcatalyst.db.generated.tables.IamPrincipals.IamPrincipalsPath;
 import io.flowcatalyst.db.generated.tables.records.IamMfaTrustedDevicesRecord;
 
 import java.time.OffsetDateTime;
@@ -17,14 +16,10 @@ import java.util.List;
 
 import org.jooq.Condition;
 import org.jooq.Field;
-import org.jooq.ForeignKey;
 import org.jooq.Index;
-import org.jooq.InverseForeignKey;
 import org.jooq.Name;
-import org.jooq.Path;
 import org.jooq.PlainSQL;
 import org.jooq.QueryPart;
-import org.jooq.Record;
 import org.jooq.SQL;
 import org.jooq.Schema;
 import org.jooq.Stringly;
@@ -126,39 +121,6 @@ public class IamMfaTrustedDevices extends TableImpl<IamMfaTrustedDevicesRecord> 
         this(DSL.name("iam_mfa_trusted_devices"), null);
     }
 
-    public <O extends Record> IamMfaTrustedDevices(Table<O> path, ForeignKey<O, IamMfaTrustedDevicesRecord> childPath, InverseForeignKey<O, IamMfaTrustedDevicesRecord> parentPath) {
-        super(path, childPath, parentPath, IAM_MFA_TRUSTED_DEVICES);
-    }
-
-    /**
-     * A subtype implementing {@link Path} for simplified path-based joins.
-     */
-    public static class IamMfaTrustedDevicesPath extends IamMfaTrustedDevices implements Path<IamMfaTrustedDevicesRecord> {
-
-        private static final long serialVersionUID = 1L;
-        public <O extends Record> IamMfaTrustedDevicesPath(Table<O> path, ForeignKey<O, IamMfaTrustedDevicesRecord> childPath, InverseForeignKey<O, IamMfaTrustedDevicesRecord> parentPath) {
-            super(path, childPath, parentPath);
-        }
-        private IamMfaTrustedDevicesPath(Name alias, Table<IamMfaTrustedDevicesRecord> aliased) {
-            super(alias, aliased);
-        }
-
-        @Override
-        public IamMfaTrustedDevicesPath as(String alias) {
-            return new IamMfaTrustedDevicesPath(DSL.name(alias), this);
-        }
-
-        @Override
-        public IamMfaTrustedDevicesPath as(Name alias) {
-            return new IamMfaTrustedDevicesPath(alias, this);
-        }
-
-        @Override
-        public IamMfaTrustedDevicesPath as(Table<?> alias) {
-            return new IamMfaTrustedDevicesPath(alias.getQualifiedName(), this);
-        }
-    }
-
     @Override
     public Schema getSchema() {
         return aliased() ? null : Public.PUBLIC;
@@ -177,24 +139,6 @@ public class IamMfaTrustedDevices extends TableImpl<IamMfaTrustedDevicesRecord> 
     @Override
     public List<UniqueKey<IamMfaTrustedDevicesRecord>> getUniqueKeys() {
         return Arrays.asList(Keys.IAM_MFA_TRUSTED_DEVICES_TOKEN_HASH_KEY);
-    }
-
-    @Override
-    public List<ForeignKey<IamMfaTrustedDevicesRecord, ?>> getReferences() {
-        return Arrays.asList(Keys.IAM_MFA_TRUSTED_DEVICES__IAM_MFA_TRUSTED_DEVICES_PRINCIPAL_ID_FKEY);
-    }
-
-    private transient IamPrincipalsPath _iamPrincipals;
-
-    /**
-     * Get the implicit join path to the <code>public.iam_principals</code>
-     * table.
-     */
-    public IamPrincipalsPath iamPrincipals() {
-        if (_iamPrincipals == null)
-            _iamPrincipals = new IamPrincipalsPath(this, Keys.IAM_MFA_TRUSTED_DEVICES__IAM_MFA_TRUSTED_DEVICES_PRINCIPAL_ID_FKEY, null);
-
-        return _iamPrincipals;
     }
 
     @Override

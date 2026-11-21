@@ -21,7 +21,8 @@ import io.flowcatalyst.testpg.TestPg;
 class ForeignKeysTest {
 
     /// Every key kept, all on master/configuration tables. The Go list minus the tables this
-    /// schema lacks (field/ingestion/push), plus the Java-only function and IdP tables.
+    /// schema lacks (field/push), plus the Java-only function and IdP tables. The six ing_* keys
+    /// are Go's (V41 = Go 088): an ingestion and its versions, state and set are configuration.
     static final List<String> ALLOWED = List.of(
             "app_application_openapi_specs.app_application_openapi_specs_application_id_fkey -> app_applications",
             "app_applications.app_applications_service_account_fk -> iam_principals",
@@ -36,6 +37,12 @@ class ForeignKeysTest {
             "iam_role_permissions.iam_role_permissions_role_id_fkey -> iam_roles",
             "iam_user_mfa_methods.iam_user_mfa_methods_principal_id_fkey -> iam_principals",
             "iam_user_mfa_recovery_codes.iam_user_mfa_recovery_codes_principal_id_fkey -> iam_principals",
+            "ing_ingestions.ing_ingestions_application_id_fkey -> app_applications",
+            "ing_ingestions.ing_ingestions_client_id_fkey -> tnt_clients",
+            "ing_ingestions.ing_ingestions_managed_by_fkey -> ing_sets",
+            "ing_set_applies.ing_set_applies_set_id_fkey -> ing_sets",
+            "ing_state.ing_state_ingestion_id_fkey -> ing_ingestions",
+            "ing_versions.ing_versions_ingestion_id_fkey -> ing_ingestions",
             "oauth_client_allowed_origins.oauth_client_allowed_origins_oauth_client_id_fkey -> oauth_clients",
             "oauth_client_application_ids.oauth_client_application_ids_oauth_client_id_fkey -> oauth_clients",
             "oauth_client_grant_types.oauth_client_grant_types_oauth_client_id_fkey -> oauth_clients",
@@ -53,6 +60,13 @@ class ForeignKeysTest {
             "iam_mfa_email_pins.iam_mfa_email_pins_principal_id_fkey",
             "iam_mfa_trusted_devices.iam_mfa_trusted_devices_principal_id_fkey",
             "iam_reset_approval_requests.iam_reset_approval_requests_principal_id_fkey");
+
+    /// What V47 (Go 114, its ing_* statements) dropped: all `ON DELETE CASCADE` from
+    /// `ing_ingestions`, replaced by explicit deletes in `IngestionRepository.delete`.
+    static final List<String> DROPPED_BY_V47 = List.of(
+            "ing_leases.ing_leases_ingestion_id_fkey",
+            "ing_route_states.ing_route_states_ingestion_id_fkey",
+            "ing_secret_fetches.ing_secret_fetches_ingestion_id_fkey");
 
     private static List<String> foreignKeys(DataSource ds) throws Exception {
         var out = new ArrayList<String>();
@@ -79,7 +93,7 @@ class ForeignKeysTest {
     @Test
     void theTransactionalKeysAreGone() throws Exception {
         var present = foreignKeys(TestPg.dataSource());
-        for (var dropped : DROPPED_BY_V36) {
+        for (var dropped : java.util.stream.Stream.concat(DROPPED_BY_V36.stream(), DROPPED_BY_V47.stream()).toList()) {
             assertThat(present).as(dropped).noneMatch(fk -> fk.startsWith(dropped + " "));
         }
     }

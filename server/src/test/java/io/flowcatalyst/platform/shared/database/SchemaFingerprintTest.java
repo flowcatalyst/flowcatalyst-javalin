@@ -305,7 +305,16 @@ class SchemaFingerprintTest {
         assertThat(expected.lines().toList()).as("the fixture predates Go 122")
                 .doesNotContainAnyElementsOf(PAYLOAD_TABLE_LINES_GO_122);
 
+        // V41..V47's tables (Go 088 to 097 and 114), which the fixture predates: exactly the lines
+        // Go's own migrations make on the fixture (IngestionSchemaAdoptionTest), and no ing_ line in
+        // the fixture. Drop this when the fixture is next re-captured from a Go database at 114 or later.
+        assertThat(IngestionSchemaAdoptionTest.ingLines(String.join("\n", javaLines)))
+                .as("the ing_ tables as Go's migrations make them, exactly")
+                .containsExactlyInAnyOrderElementsOf(IngestionSchemaAdoptionTest.goIngestionLines());
+        assertThat(IngestionSchemaAdoptionTest.ingLines(expected)).as("the fixture predates Go 088").isEmpty();
+
         var javaLinesExceptDivergent = javaLines.stream().filter(l -> !isDivergentConstraintLine(l))
+                .filter(l -> !IngestionSchemaAdoptionTest.isIngLine(l))
                 .filter(l -> !isArchiveTableLine(l))
                 .filter(l -> !DISPATCH_JOB_CONNECTION_AND_KEYS_LINES_GO_082_099.contains(l))
                 .filter(l -> !PAYLOAD_TABLE_LINES_GO_122.contains(l))

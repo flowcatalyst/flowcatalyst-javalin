@@ -8,10 +8,7 @@ import io.flowcatalyst.db.generated.Indexes;
 import io.flowcatalyst.db.generated.Keys;
 import io.flowcatalyst.db.generated.Public;
 import io.flowcatalyst.db.generated.tables.AppApplications.AppApplicationsPath;
-import io.flowcatalyst.db.generated.tables.IamMfaEmailPins.IamMfaEmailPinsPath;
-import io.flowcatalyst.db.generated.tables.IamMfaTrustedDevices.IamMfaTrustedDevicesPath;
 import io.flowcatalyst.db.generated.tables.IamPrincipalRoles.IamPrincipalRolesPath;
-import io.flowcatalyst.db.generated.tables.IamResetApprovalRequests.IamResetApprovalRequestsPath;
 import io.flowcatalyst.db.generated.tables.IamUserMfaMethods.IamUserMfaMethodsPath;
 import io.flowcatalyst.db.generated.tables.IamUserMfaRecoveryCodes.IamUserMfaRecoveryCodesPath;
 import io.flowcatalyst.db.generated.tables.OauthClients.OauthClientsPath;
@@ -255,32 +252,6 @@ public class IamPrincipals extends TableImpl<IamPrincipalsRecord> {
         return _appApplications;
     }
 
-    private transient IamMfaEmailPinsPath _iamMfaEmailPins;
-
-    /**
-     * Get the implicit to-many join path to the
-     * <code>public.iam_mfa_email_pins</code> table
-     */
-    public IamMfaEmailPinsPath iamMfaEmailPins() {
-        if (_iamMfaEmailPins == null)
-            _iamMfaEmailPins = new IamMfaEmailPinsPath(this, null, Keys.IAM_MFA_EMAIL_PINS__IAM_MFA_EMAIL_PINS_PRINCIPAL_ID_FKEY.getInverseKey());
-
-        return _iamMfaEmailPins;
-    }
-
-    private transient IamMfaTrustedDevicesPath _iamMfaTrustedDevices;
-
-    /**
-     * Get the implicit to-many join path to the
-     * <code>public.iam_mfa_trusted_devices</code> table
-     */
-    public IamMfaTrustedDevicesPath iamMfaTrustedDevices() {
-        if (_iamMfaTrustedDevices == null)
-            _iamMfaTrustedDevices = new IamMfaTrustedDevicesPath(this, null, Keys.IAM_MFA_TRUSTED_DEVICES__IAM_MFA_TRUSTED_DEVICES_PRINCIPAL_ID_FKEY.getInverseKey());
-
-        return _iamMfaTrustedDevices;
-    }
-
     private transient IamPrincipalRolesPath _iamPrincipalRoles;
 
     /**
@@ -292,19 +263,6 @@ public class IamPrincipals extends TableImpl<IamPrincipalsRecord> {
             _iamPrincipalRoles = new IamPrincipalRolesPath(this, null, Keys.IAM_PRINCIPAL_ROLES__IAM_PRINCIPAL_ROLES_PRINCIPAL_ID_FKEY.getInverseKey());
 
         return _iamPrincipalRoles;
-    }
-
-    private transient IamResetApprovalRequestsPath _iamResetApprovalRequests;
-
-    /**
-     * Get the implicit to-many join path to the
-     * <code>public.iam_reset_approval_requests</code> table
-     */
-    public IamResetApprovalRequestsPath iamResetApprovalRequests() {
-        if (_iamResetApprovalRequests == null)
-            _iamResetApprovalRequests = new IamResetApprovalRequestsPath(this, null, Keys.IAM_RESET_APPROVAL_REQUESTS__IAM_RESET_APPROVAL_REQUESTS_PRINCIPAL_ID_FKEY.getInverseKey());
-
-        return _iamResetApprovalRequests;
     }
 
     private transient IamUserMfaMethodsPath _iamUserMfaMethods;

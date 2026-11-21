@@ -40,6 +40,22 @@ import io.flowcatalyst.db.generated.tables.IamRoles;
 import io.flowcatalyst.db.generated.tables.IamServiceAccounts;
 import io.flowcatalyst.db.generated.tables.IamUserMfaMethods;
 import io.flowcatalyst.db.generated.tables.IamUserMfaRecoveryCodes;
+import io.flowcatalyst.db.generated.tables.IngExchangeMetrics;
+import io.flowcatalyst.db.generated.tables.IngFailures;
+import io.flowcatalyst.db.generated.tables.IngIngestions;
+import io.flowcatalyst.db.generated.tables.IngJobKeys;
+import io.flowcatalyst.db.generated.tables.IngKindRequirements;
+import io.flowcatalyst.db.generated.tables.IngLeases;
+import io.flowcatalyst.db.generated.tables.IngRouteStates;
+import io.flowcatalyst.db.generated.tables.IngRuntimes;
+import io.flowcatalyst.db.generated.tables.IngSecretFetches;
+import io.flowcatalyst.db.generated.tables.IngSetApplies;
+import io.flowcatalyst.db.generated.tables.IngSets;
+import io.flowcatalyst.db.generated.tables.IngState;
+import io.flowcatalyst.db.generated.tables.IngTestRequests;
+import io.flowcatalyst.db.generated.tables.IngTraceLog;
+import io.flowcatalyst.db.generated.tables.IngTraceWindows;
+import io.flowcatalyst.db.generated.tables.IngVersions;
 import io.flowcatalyst.db.generated.tables.MailOutbox;
 import io.flowcatalyst.db.generated.tables.MsgConnections;
 import io.flowcatalyst.db.generated.tables.MsgDispatchJobAttempts;
@@ -291,6 +307,86 @@ public class Public extends SchemaImpl {
      * The table <code>public.iam_user_mfa_recovery_codes</code>.
      */
     public final IamUserMfaRecoveryCodes IAM_USER_MFA_RECOVERY_CODES = IamUserMfaRecoveryCodes.IAM_USER_MFA_RECOVERY_CODES;
+
+    /**
+     * The table <code>public.ing_exchange_metrics</code>.
+     */
+    public final IngExchangeMetrics ING_EXCHANGE_METRICS = IngExchangeMetrics.ING_EXCHANGE_METRICS;
+
+    /**
+     * The table <code>public.ing_failures</code>.
+     */
+    public final IngFailures ING_FAILURES = IngFailures.ING_FAILURES;
+
+    /**
+     * The table <code>public.ing_ingestions</code>.
+     */
+    public final IngIngestions ING_INGESTIONS = IngIngestions.ING_INGESTIONS;
+
+    /**
+     * The table <code>public.ing_job_keys</code>.
+     */
+    public final IngJobKeys ING_JOB_KEYS = IngJobKeys.ING_JOB_KEYS;
+
+    /**
+     * The table <code>public.ing_kind_requirements</code>.
+     */
+    public final IngKindRequirements ING_KIND_REQUIREMENTS = IngKindRequirements.ING_KIND_REQUIREMENTS;
+
+    /**
+     * The table <code>public.ing_leases</code>.
+     */
+    public final IngLeases ING_LEASES = IngLeases.ING_LEASES;
+
+    /**
+     * The table <code>public.ing_route_states</code>.
+     */
+    public final IngRouteStates ING_ROUTE_STATES = IngRouteStates.ING_ROUTE_STATES;
+
+    /**
+     * The table <code>public.ing_runtimes</code>.
+     */
+    public final IngRuntimes ING_RUNTIMES = IngRuntimes.ING_RUNTIMES;
+
+    /**
+     * The table <code>public.ing_secret_fetches</code>.
+     */
+    public final IngSecretFetches ING_SECRET_FETCHES = IngSecretFetches.ING_SECRET_FETCHES;
+
+    /**
+     * The table <code>public.ing_set_applies</code>.
+     */
+    public final IngSetApplies ING_SET_APPLIES = IngSetApplies.ING_SET_APPLIES;
+
+    /**
+     * The table <code>public.ing_sets</code>.
+     */
+    public final IngSets ING_SETS = IngSets.ING_SETS;
+
+    /**
+     * The table <code>public.ing_state</code>.
+     */
+    public final IngState ING_STATE = IngState.ING_STATE;
+
+    /**
+     * The table <code>public.ing_test_requests</code>.
+     */
+    public final IngTestRequests ING_TEST_REQUESTS = IngTestRequests.ING_TEST_REQUESTS;
+
+    /**
+     * The table <code>public.ing_trace_log</code>.
+     */
+    public final IngTraceLog ING_TRACE_LOG = IngTraceLog.ING_TRACE_LOG;
+
+    /**
+     * The table <code>public.ing_trace_windows</code>.
+     */
+    public final IngTraceWindows ING_TRACE_WINDOWS = IngTraceWindows.ING_TRACE_WINDOWS;
+
+    /**
+     * The table <code>public.ing_versions</code>.
+     */
+    public final IngVersions ING_VERSIONS = IngVersions.ING_VERSIONS;
 
     /**
      * The table <code>public.mail_outbox</code>.
@@ -590,6 +686,22 @@ public class Public extends SchemaImpl {
             IamServiceAccounts.IAM_SERVICE_ACCOUNTS,
             IamUserMfaMethods.IAM_USER_MFA_METHODS,
             IamUserMfaRecoveryCodes.IAM_USER_MFA_RECOVERY_CODES,
+            IngExchangeMetrics.ING_EXCHANGE_METRICS,
+            IngFailures.ING_FAILURES,
+            IngIngestions.ING_INGESTIONS,
+            IngJobKeys.ING_JOB_KEYS,
+            IngKindRequirements.ING_KIND_REQUIREMENTS,
+            IngLeases.ING_LEASES,
+            IngRouteStates.ING_ROUTE_STATES,
+            IngRuntimes.ING_RUNTIMES,
+            IngSecretFetches.ING_SECRET_FETCHES,
+            IngSetApplies.ING_SET_APPLIES,
+            IngSets.ING_SETS,
+            IngState.ING_STATE,
+            IngTestRequests.ING_TEST_REQUESTS,
+            IngTraceLog.ING_TRACE_LOG,
+            IngTraceWindows.ING_TRACE_WINDOWS,
+            IngVersions.ING_VERSIONS,
             MailOutbox.MAIL_OUTBOX,
             MsgConnections.MSG_CONNECTIONS,
             MsgDispatchJobAttempts.MSG_DISPATCH_JOB_ATTEMPTS,

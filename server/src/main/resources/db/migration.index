@@ -38,3 +38,10 @@ V37__payload_table.sql
 V38__dispatch_job_write_permissions.sql
 V39__payload_edited_payload_ids.sql
 V40__application_service_config_permissions.sql
+V41__ingestion_tables.sql
+V42__ingestion_job_keys.sql
+V43__ingestion_runtime_hardening.sql
+V44__ingestion_drafts_and_secret_fetches.sql
+V45__ingestion_trace.sql
+V46__ingestion_runtime_instance.sql
+V47__drop_ingestion_transactional_foreign_keys.sql

@@ -94,13 +94,16 @@ class GoAdoptionTest {
         // V38 (Go 085, the dispatch-job write grants to every role holding view) and V39 (Go 123,
         // the payload-edited schema with its two payload ids) are data-only and no-ops here: this
         // fixture has no roles and no event types. V40 (the application-service role's config
-        // permissions, Java-first) is data-only and a no-op here for the same reason.
-        assertThat(result.migrationsExecuted).isEqualTo(39);
+        // permissions, Java-first) is data-only and a no-op here for the same reason. V41..V47 (Go 088,
+        // 089, 090, 093, 094, 097 and the ing_* statements of 114, the ingestion tables) are real changes
+        // here: this goose-57 database predates them all; IngestionSchemaAdoptionTest shows they change
+        // nothing on a database Go took past 114.
+        assertThat(result.migrationsExecuted).isEqualTo(46);
         assertThat(result.migrations).extracting(m -> m.version)
-                .containsExactly("2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31", "32", "33", "34", "35", "36", "37", "38", "39", "40");
+                .containsExactly("2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31", "32", "33", "34", "35", "36", "37", "38", "39", "40", "41", "42", "43", "44", "45", "46", "47");
 
         MigrationInfo[] applied = Migrator.flyway(ds).info().applied();
-        assertThat(applied).hasSize(40);
+        assertThat(applied).hasSize(47);
         assertThat(applied[0].getVersion().getVersion()).isEqualTo("1");
         assertThat(applied[0].getState()).isEqualTo(MigrationState.BASELINE);
         for (int i = 1; i < applied.length; i++) {
@@ -120,7 +123,7 @@ class GoAdoptionTest {
                 assertThat(rs.getString(1)).isEqualTo("BASELINE");
                 assertThat(rs.getString(2)).isEqualTo("1");
                 assertThat(rs.getBoolean(3)).isTrue();
-                for (int v = 2; v <= 40; v++) {
+                for (int v = 2; v <= 47; v++) {
                     assertThat(rs.next()).isTrue();
                     assertThat(rs.getString(2)).isEqualTo(String.valueOf(v));
                     assertThat(rs.getBoolean(3)).isTrue();
@@ -327,7 +330,12 @@ class GoAdoptionTest {
         // V37 (Go 122) creates msg_payloads and the three payload_id columns: exactly Go's lines arrive.
         assertThat(before.lines().toList()).doesNotContainAnyElementsOf(SchemaFingerprintTest.PAYLOAD_TABLE_LINES_GO_122);
         assertThat(afterLines).containsAll(SchemaFingerprintTest.PAYLOAD_TABLE_LINES_GO_122);
+        // V41..V47 create the ing_* tables: exactly the lines Go's own migrations make.
+        assertThat(IngestionSchemaAdoptionTest.ingLines(before)).isEmpty();
+        assertThat(IngestionSchemaAdoptionTest.ingLines(String.join("\n", afterLines)))
+                .containsExactlyInAnyOrderElementsOf(IngestionSchemaAdoptionTest.goIngestionLines());
         List<String> afterWithoutNewLines = afterLines.stream()
+                .filter(l -> !IngestionSchemaAdoptionTest.isIngLine(l))
                 .filter(l -> !javaOnlyTableLines.contains(l))
                 .filter(l -> !SchemaFingerprintTest.DISPATCH_JOB_CONNECTION_AND_KEYS_LINES_GO_082_099.contains(l))
                 .filter(l -> !SchemaFingerprintTest.PAYLOAD_TABLE_LINES_GO_122.contains(l))
@@ -343,7 +351,7 @@ class GoAdoptionTest {
                 .filter(l -> !SchemaFingerprintTest.FOREIGN_KEYS_DROPPED_GO_114.contains(l))
                 .toList();
         assertThat(afterWithoutNewLines)
-                .as("V2..V7, V9, V10, V12 and V14 change nothing beyond V8's/V13's new Java-only tables, the one named divergent constraint, V18's one widened column, V20/V22's three replaced indexes and one new one, V26's archive table, V30's, V34/V35's and V37's Go-adopted lines, V36's three dropped foreign keys, and V23 leaves no queue table")
+                .as("V2..V7, V9, V10, V12 and V14 change nothing beyond V8's/V13's new Java-only tables, the one named divergent constraint, V18's one widened column, V20/V22's three replaced indexes and one new one, V26's archive table, V30's, V34/V35's, V37's and V41..V47's Go-adopted lines, V36's three dropped foreign keys, and V23 leaves no queue table")
                 .containsExactlyInAnyOrderElementsOf(beforeWithoutDivergent);
         assertThat(javaOnlyTableLines).as("V8 adds mail_outbox and V13 adds the fn_ tables").isNotEmpty();
 

@@ -7,7 +7,6 @@ package io.flowcatalyst.db.generated.tables;
 import io.flowcatalyst.db.generated.Indexes;
 import io.flowcatalyst.db.generated.Keys;
 import io.flowcatalyst.db.generated.Public;
-import io.flowcatalyst.db.generated.tables.IamPrincipals.IamPrincipalsPath;
 import io.flowcatalyst.db.generated.tables.records.IamResetApprovalRequestsRecord;
 
 import java.time.OffsetDateTime;
@@ -17,14 +16,10 @@ import java.util.List;
 
 import org.jooq.Condition;
 import org.jooq.Field;
-import org.jooq.ForeignKey;
 import org.jooq.Index;
-import org.jooq.InverseForeignKey;
 import org.jooq.Name;
-import org.jooq.Path;
 import org.jooq.PlainSQL;
 import org.jooq.QueryPart;
-import org.jooq.Record;
 import org.jooq.SQL;
 import org.jooq.Schema;
 import org.jooq.Stringly;
@@ -141,39 +136,6 @@ public class IamResetApprovalRequests extends TableImpl<IamResetApprovalRequests
         this(DSL.name("iam_reset_approval_requests"), null);
     }
 
-    public <O extends Record> IamResetApprovalRequests(Table<O> path, ForeignKey<O, IamResetApprovalRequestsRecord> childPath, InverseForeignKey<O, IamResetApprovalRequestsRecord> parentPath) {
-        super(path, childPath, parentPath, IAM_RESET_APPROVAL_REQUESTS);
-    }
-
-    /**
-     * A subtype implementing {@link Path} for simplified path-based joins.
-     */
-    public static class IamResetApprovalRequestsPath extends IamResetApprovalRequests implements Path<IamResetApprovalRequestsRecord> {
-
-        private static final long serialVersionUID = 1L;
-        public <O extends Record> IamResetApprovalRequestsPath(Table<O> path, ForeignKey<O, IamResetApprovalRequestsRecord> childPath, InverseForeignKey<O, IamResetApprovalRequestsRecord> parentPath) {
-            super(path, childPath, parentPath);
-        }
-        private IamResetApprovalRequestsPath(Name alias, Table<IamResetApprovalRequestsRecord> aliased) {
-            super(alias, aliased);
-        }
-
-        @Override
-        public IamResetApprovalRequestsPath as(String alias) {
-            return new IamResetApprovalRequestsPath(DSL.name(alias), this);
-        }
-
-        @Override
-        public IamResetApprovalRequestsPath as(Name alias) {
-            return new IamResetApprovalRequestsPath(alias, this);
-        }
-
-        @Override
-        public IamResetApprovalRequestsPath as(Table<?> alias) {
-            return new IamResetApprovalRequestsPath(alias.getQualifiedName(), this);
-        }
-    }
-
     @Override
     public Schema getSchema() {
         return aliased() ? null : Public.PUBLIC;
@@ -187,24 +149,6 @@ public class IamResetApprovalRequests extends TableImpl<IamResetApprovalRequests
     @Override
     public UniqueKey<IamResetApprovalRequestsRecord> getPrimaryKey() {
         return Keys.IAM_RESET_APPROVAL_REQUESTS_PKEY;
-    }
-
-    @Override
-    public List<ForeignKey<IamResetApprovalRequestsRecord, ?>> getReferences() {
-        return Arrays.asList(Keys.IAM_RESET_APPROVAL_REQUESTS__IAM_RESET_APPROVAL_REQUESTS_PRINCIPAL_ID_FKEY);
-    }
-
-    private transient IamPrincipalsPath _iamPrincipals;
-
-    /**
-     * Get the implicit join path to the <code>public.iam_principals</code>
-     * table.
-     */
-    public IamPrincipalsPath iamPrincipals() {
-        if (_iamPrincipals == null)
-            _iamPrincipals = new IamPrincipalsPath(this, Keys.IAM_RESET_APPROVAL_REQUESTS__IAM_RESET_APPROVAL_REQUESTS_PRINCIPAL_ID_FKEY, null);
-
-        return _iamPrincipals;
     }
 
     @Override

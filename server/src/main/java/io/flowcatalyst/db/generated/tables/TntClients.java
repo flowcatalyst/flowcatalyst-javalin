@@ -7,6 +7,7 @@ package io.flowcatalyst.db.generated.tables;
 import io.flowcatalyst.db.generated.Indexes;
 import io.flowcatalyst.db.generated.Keys;
 import io.flowcatalyst.db.generated.Public;
+import io.flowcatalyst.db.generated.tables.IngIngestions.IngIngestionsPath;
 import io.flowcatalyst.db.generated.tables.records.TntClientsRecord;
 
 import java.time.OffsetDateTime;
@@ -17,11 +18,15 @@ import java.util.List;
 import org.jooq.Check;
 import org.jooq.Condition;
 import org.jooq.Field;
+import org.jooq.ForeignKey;
 import org.jooq.Index;
+import org.jooq.InverseForeignKey;
 import org.jooq.JSONB;
 import org.jooq.Name;
+import org.jooq.Path;
 import org.jooq.PlainSQL;
 import org.jooq.QueryPart;
+import org.jooq.Record;
 import org.jooq.SQL;
 import org.jooq.Schema;
 import org.jooq.Stringly;
@@ -131,6 +136,39 @@ public class TntClients extends TableImpl<TntClientsRecord> {
         this(DSL.name("tnt_clients"), null);
     }
 
+    public <O extends Record> TntClients(Table<O> path, ForeignKey<O, TntClientsRecord> childPath, InverseForeignKey<O, TntClientsRecord> parentPath) {
+        super(path, childPath, parentPath, TNT_CLIENTS);
+    }
+
+    /**
+     * A subtype implementing {@link Path} for simplified path-based joins.
+     */
+    public static class TntClientsPath extends TntClients implements Path<TntClientsRecord> {
+
+        private static final long serialVersionUID = 1L;
+        public <O extends Record> TntClientsPath(Table<O> path, ForeignKey<O, TntClientsRecord> childPath, InverseForeignKey<O, TntClientsRecord> parentPath) {
+            super(path, childPath, parentPath);
+        }
+        private TntClientsPath(Name alias, Table<TntClientsRecord> aliased) {
+            super(alias, aliased);
+        }
+
+        @Override
+        public TntClientsPath as(String alias) {
+            return new TntClientsPath(DSL.name(alias), this);
+        }
+
+        @Override
+        public TntClientsPath as(Name alias) {
+            return new TntClientsPath(alias, this);
+        }
+
+        @Override
+        public TntClientsPath as(Table<?> alias) {
+            return new TntClientsPath(alias.getQualifiedName(), this);
+        }
+    }
+
     @Override
     public Schema getSchema() {
         return aliased() ? null : Public.PUBLIC;
@@ -149,6 +187,19 @@ public class TntClients extends TableImpl<TntClientsRecord> {
     @Override
     public List<UniqueKey<TntClientsRecord>> getUniqueKeys() {
         return Arrays.asList(Keys.TNT_CLIENTS_IDENTIFIER_KEY);
+    }
+
+    private transient IngIngestionsPath _ingIngestions;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.ing_ingestions</code> table
+     */
+    public IngIngestionsPath ingIngestions() {
+        if (_ingIngestions == null)
+            _ingIngestions = new IngIngestionsPath(this, null, Keys.ING_INGESTIONS__ING_INGESTIONS_CLIENT_ID_FKEY.getInverseKey());
+
+        return _ingIngestions;
     }
 
     @Override

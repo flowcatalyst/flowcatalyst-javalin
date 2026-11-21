@@ -1,0 +1,148 @@
+package io.flowcatalyst.platform.ingestion;
+
+import tools.jackson.databind.JsonNode;
+
+import java.math.BigDecimal;
+import java.util.Map;
+
+/// Writes a JSON tree byte for byte as Go's `encoding/json` writes the same
+/// value (`docs/spec/ingestion.md` §3.2): compact, object members in the
+/// tree's own order (the codec builds them in Go's struct order and sorts
+/// map keys), strings escaped as Go escapes them (`<`, `>` and `&` as Unicode
+/// escapes, U+2028 and U+2029 always, `\b \f \n \r \t`
+/// by name, other controls as Unicode escapes), and a floating-point number in
+/// Go's shortest form (`1`, `0.5`, `1e+21`, `1e-7`), never Java's `1.0`.
+///
+/// Why it matters: a version's digest is the database's own hash of the
+/// stored `jsonb`, and `jsonb` keeps a number's scale (`1.0` is not `1`).
+/// A definition this port writes must hash as the same definition Go wrote,
+/// or a save would not find the version it repeats.
+final class GoJson {
+
+    private static final char[] HEX = "0123456789abcdef".toCharArray();
+
+    private GoJson() {
+    }
+
+    static String write(JsonNode node) {
+        StringBuilder b = new StringBuilder();
+        write(node, b);
+        return b.toString();
+    }
+
+    private static void write(JsonNode node, StringBuilder b) {
+        if (node == null || node.isNull() || node.isMissingNode()) {
+            b.append("null");
+        } else if (node.isObject()) {
+            b.append('{');
+            boolean first = true;
+            for (Map.Entry<String, JsonNode> e : node.properties()) {
+                if (!first) b.append(',');
+                first = false;
+                string(e.getKey(), b);
+                b.append(':');
+                write(e.getValue(), b);
+            }
+            b.append('}');
+        } else if (node.isArray()) {
+            b.append('[');
+            boolean first = true;
+            for (JsonNode child : node) {
+                if (!first) b.append(',');
+                first = false;
+                write(child, b);
+            }
+            b.append(']');
+        } else if (node.isString()) {
+            string(node.asString(), b);
+        } else if (node.isBoolean()) {
+            b.append(node.booleanValue());
+        } else if (node.isIntegralNumber()) {
+            b.append(node.bigIntegerValue());
+        } else if (node.isNumber()) {
+            b.append(formatFloat(node.doubleValue()));
+        } else {
+            throw new IllegalArgumentException("not a JSON value: " + node.getNodeType());
+        }
+    }
+
+    /// A string as Go's `encoding/json` writes it (HTML-safe escaping on). A
+    /// lone surrogate, which Go cannot hold, is written as Go writes invalid
+    /// UTF-8: `�`.
+    static void string(String s, StringBuilder b) {
+        b.append('"');
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            switch (c) {
+                case '\\', '"' -> b.append('\\').append(c);
+                case '\b' -> b.append("\\b");
+                case '\f' -> b.append("\\f");
+                case '\n' -> b.append("\\n");
+                case '\r' -> b.append("\\r");
+                case '\t' -> b.append("\\t");
+                case '<', '>', '&' -> unicodeEscape(c, b);
+                case ' ', ' ' -> unicodeEscape(c, b);
+                default -> {
+                    if (c < 0x20) {
+                        unicodeEscape(c, b);
+                    } else if (Character.isHighSurrogate(c) && i + 1 < s.length() && Character.isLowSurrogate(s.charAt(i + 1))) {
+                        b.append(c).append(s.charAt(++i));
+                    } else if (Character.isSurrogate(c)) {
+                        b.append("\\ufffd");
+                    } else {
+                        b.append(c);
+                    }
+                }
+            }
+        }
+        b.append('"');
+    }
+
+    private static void unicodeEscape(char c, StringBuilder b) {
+        b.append("\\u").append(HEX[(c >> 12) & 0xF]).append(HEX[(c >> 8) & 0xF]).append(HEX[(c >> 4) & 0xF]).append(HEX[c & 0xF]);
+    }
+
+    /// The shortest decimal that reads back as `f`, the one nearest `f` where
+    /// several are as short: what Go's `strconv` writes with precision -1.
+    /// Not [Double#toString], which writes at least two digits and so picks
+    /// `4.9E-324` where one digit, `5e-324`, reads back as the same double.
+    static BigDecimal shortest(double f) {
+        BigDecimal exact = new BigDecimal(f);
+        for (int digits = 1; digits <= 17; digits++) {
+            BigDecimal candidate = exact.round(new java.math.MathContext(digits, java.math.RoundingMode.HALF_EVEN));
+            if (candidate.doubleValue() == f) return candidate.stripTrailingZeros();
+        }
+        return exact.stripTrailingZeros();
+    }
+
+    /// A float64 as Go's `encoding/json` writes it: the shortest decimal that
+    /// reads back as the same double, in plain notation unless its magnitude is
+    /// below 1e-6 or at least 1e21, then `d.ddde±N` with no padding of the
+    /// exponent. Negative zero is `-0`.
+    static String formatFloat(double f) {
+        if (Double.isNaN(f) || Double.isInfinite(f)) {
+            throw new IllegalArgumentException("json: unsupported value: " + f);
+        }
+        if (f == 0) {
+            return (Double.doubleToRawLongBits(f) < 0) ? "-0" : "0";
+        }
+        BigDecimal shortest = shortest(f);
+        double abs = Math.abs(f);
+        if (abs >= 1e-6 && abs < 1e21) {
+            return shortest.toPlainString();
+        }
+        String digits = shortest.unscaledValue().abs().toString();
+        int exponent = digits.length() - 1 - shortest.scale();
+        StringBuilder b = new StringBuilder();
+        if (f < 0) b.append('-');
+        b.append(digits.charAt(0));
+        if (digits.length() > 1) b.append('.').append(digits, 1, digits.length());
+        b.append('e').append(exponent < 0 ? '-' : '+');
+        int e = Math.abs(exponent);
+        // strconv pads the exponent to two digits; encoding/json then strips the
+        // padding of a negative one ("e-07" -> "e-7") but never of a positive one,
+        // which here is always at least 21.
+        b.append(exponent < 0 || e >= 10 ? Integer.toString(e) : "0" + e);
+        return b.toString();
+    }
+}

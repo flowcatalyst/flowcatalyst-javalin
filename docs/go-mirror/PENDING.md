@@ -85,16 +85,28 @@ The pause still holds for everything in the sections below this one.
   `56c43d68`, security-scan M18, item M), Go's console administrator reveal that answers the
   reference, fcdev's help text and `ingest config set --secrets-file`, the SPA and the SDKs.
   Nothing else on this page was resumed by it.
+- **Ingestion, slice 1 of about 7: the schema, the definition model with its validation, and the
+  definition repository**, started 2026-11-21 as a seventh explicit exception (Go
+  `internal/platform/ingestion` at `88b1914e`; Go 088, 089, 090, 093, 094, 097 and the `ing_*`
+  statements of 114 = Java V41..V47): `2026-11-21-ingestion.md`, spec `docs/spec/ingestion.md`. Every
+  `ing_*` table as Go has them; the definition model (sources, split, target, config references,
+  secret slots), its strict JSON form and every shape check with Go's codes and words, the source
+  address guard, and `IngestionRepository`; held to Go's own answers by a vector file Go's code writes.
+  Not wired into the server: no routes, permissions or feature flag yet. The ledger lists every Go file
+  of the four ingestion packages and which later slice takes it (resolver and routes; definition files
+  and sets; config entries; the runtime API; traces; retention). Nothing else on this page was resumed
+  by it.
 - Earlier, also outside the batches below: dispatch-job `connectionId` and idempotency keys (Go
   `c33249ee`, migrations 082 and 099 = Java V34, V35), `2026-11-06-dispatch-job-connection-idempotency.md`;
   Go's 2026-11-10 fixes (`FLOWCATALYST_APP_KEY_PREVIOUS` a list; the three statements of Go 114
   that apply here = Java V36), commit `6d0d4337`.
 
-**Migrations: Java is at V40.** V34 = Go 082, V35 = Go 099, V36 = three statements of Go 114,
+**Migrations: Java is at V47.** V34 = Go 082, V35 = Go 099, V36 = three statements of Go 114,
 V37 = Go 122, V38 = Go 085, V39 = Go 123, V40 = Java-first (the application-service role's
-config permissions; Go has no migration for them). The next free number is **V41**, whatever Go
-number it mirrors; the V34 the sections below reserve for A1 (Go 080) is taken, so A1 becomes V41
-or later.
+config permissions; Go has no migration for them), V41..V46 = Go 088, 089, 090, 093, 094, 097 (the
+ingestion tables), V47 = the three `ing_*` statements of Go 114. The next free number is **V48**,
+whatever Go number it mirrors; the V34 the sections below reserve for A1 (Go 080) is taken, so A1
+becomes V48 or later.
 
 ## How to resume
 
@@ -111,9 +123,9 @@ or later.
    `server/src/main/resources/openapi/openapi.lock.json`), read the wire shapes from Go
    `docs/wire-contract.md`, and update `docs/spec/*.md` (`event.md`, `dispatchjob.md`, `role.md`,
    `application.md`, `app-managed-invitations.md`) where behaviour changes.
-5. Migrations: Java is at `V40` (corrected 2026-11-21; this said `V33` when it was written, and
-   V34 to V40 were since taken by the exceptions above). The next is **V41**: Go `080` -> Java
-   `V41` or the next free number when A1 lands (Go numbering runs ahead because Go 070-074 are
+5. Migrations: Java is at `V47` (corrected 2026-11-21; this said `V33` when it was written, and
+   V34 to V47 were since taken by the exceptions above). The next is **V48**: Go `080` -> Java
+   `V48` or the next free number when A1 lands (Go numbering runs ahead because Go 070-074 are
    event-type catalogue migrations Java did in earlier batches). Bump the counts in
    `MigratorTest`, `GoAdoptionTest`, `SchemaFingerprintTest`.
 6. Re-run `tools/frontend-drift.sh` and `tools/sdk-drift.sh` at the end of any batch that touches the

@@ -56,7 +56,9 @@ public enum EntityType {
     FUNCTION("fnc"),
     FUNCTION_VERSION("fnv"),
     FUNCTION_DOMAIN("fnd"),
-    FUNCTION_ROUTE("fnr");
+    FUNCTION_ROUTE("fnr"),
+    INGESTION("ing"),
+    INGESTION_VERSION("inv");
 
     private final String prefix;
 

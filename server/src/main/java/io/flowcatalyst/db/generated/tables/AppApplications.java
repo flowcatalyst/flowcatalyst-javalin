@@ -9,6 +9,7 @@ import io.flowcatalyst.db.generated.Keys;
 import io.flowcatalyst.db.generated.Public;
 import io.flowcatalyst.db.generated.tables.AppApplicationOpenapiSpecs.AppApplicationOpenapiSpecsPath;
 import io.flowcatalyst.db.generated.tables.IamPrincipals.IamPrincipalsPath;
+import io.flowcatalyst.db.generated.tables.IngIngestions.IngIngestionsPath;
 import io.flowcatalyst.db.generated.tables.records.AppApplicationsRecord;
 
 import java.time.OffsetDateTime;
@@ -243,6 +244,19 @@ public class AppApplications extends TableImpl<AppApplicationsRecord> {
             _appApplicationOpenapiSpecs = new AppApplicationOpenapiSpecsPath(this, null, Keys.APP_APPLICATION_OPENAPI_SPECS__APP_APPLICATION_OPENAPI_SPECS_APPLICATION_ID_FKEY.getInverseKey());
 
         return _appApplicationOpenapiSpecs;
+    }
+
+    private transient IngIngestionsPath _ingIngestions;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.ing_ingestions</code> table
+     */
+    public IngIngestionsPath ingIngestions() {
+        if (_ingIngestions == null)
+            _ingIngestions = new IngIngestionsPath(this, null, Keys.ING_INGESTIONS__ING_INGESTIONS_APPLICATION_ID_FKEY.getInverseKey());
+
+        return _ingIngestions;
     }
 
     @Override

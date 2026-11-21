@@ -7,7 +7,6 @@ package io.flowcatalyst.db.generated.tables;
 import io.flowcatalyst.db.generated.Indexes;
 import io.flowcatalyst.db.generated.Keys;
 import io.flowcatalyst.db.generated.Public;
-import io.flowcatalyst.db.generated.tables.IamPrincipals.IamPrincipalsPath;
 import io.flowcatalyst.db.generated.tables.records.IamMfaEmailPinsRecord;
 
 import java.time.OffsetDateTime;
@@ -17,14 +16,10 @@ import java.util.List;
 
 import org.jooq.Condition;
 import org.jooq.Field;
-import org.jooq.ForeignKey;
 import org.jooq.Index;
-import org.jooq.InverseForeignKey;
 import org.jooq.Name;
-import org.jooq.Path;
 import org.jooq.PlainSQL;
 import org.jooq.QueryPart;
-import org.jooq.Record;
 import org.jooq.SQL;
 import org.jooq.Schema;
 import org.jooq.Stringly;
@@ -124,39 +119,6 @@ public class IamMfaEmailPins extends TableImpl<IamMfaEmailPinsRecord> {
         this(DSL.name("iam_mfa_email_pins"), null);
     }
 
-    public <O extends Record> IamMfaEmailPins(Table<O> path, ForeignKey<O, IamMfaEmailPinsRecord> childPath, InverseForeignKey<O, IamMfaEmailPinsRecord> parentPath) {
-        super(path, childPath, parentPath, IAM_MFA_EMAIL_PINS);
-    }
-
-    /**
-     * A subtype implementing {@link Path} for simplified path-based joins.
-     */
-    public static class IamMfaEmailPinsPath extends IamMfaEmailPins implements Path<IamMfaEmailPinsRecord> {
-
-        private static final long serialVersionUID = 1L;
-        public <O extends Record> IamMfaEmailPinsPath(Table<O> path, ForeignKey<O, IamMfaEmailPinsRecord> childPath, InverseForeignKey<O, IamMfaEmailPinsRecord> parentPath) {
-            super(path, childPath, parentPath);
-        }
-        private IamMfaEmailPinsPath(Name alias, Table<IamMfaEmailPinsRecord> aliased) {
-            super(alias, aliased);
-        }
-
-        @Override
-        public IamMfaEmailPinsPath as(String alias) {
-            return new IamMfaEmailPinsPath(DSL.name(alias), this);
-        }
-
-        @Override
-        public IamMfaEmailPinsPath as(Name alias) {
-            return new IamMfaEmailPinsPath(alias, this);
-        }
-
-        @Override
-        public IamMfaEmailPinsPath as(Table<?> alias) {
-            return new IamMfaEmailPinsPath(alias.getQualifiedName(), this);
-        }
-    }
-
     @Override
     public Schema getSchema() {
         return aliased() ? null : Public.PUBLIC;
@@ -170,24 +132,6 @@ public class IamMfaEmailPins extends TableImpl<IamMfaEmailPinsRecord> {
     @Override
     public UniqueKey<IamMfaEmailPinsRecord> getPrimaryKey() {
         return Keys.IAM_MFA_EMAIL_PINS_PKEY;
-    }
-
-    @Override
-    public List<ForeignKey<IamMfaEmailPinsRecord, ?>> getReferences() {
-        return Arrays.asList(Keys.IAM_MFA_EMAIL_PINS__IAM_MFA_EMAIL_PINS_PRINCIPAL_ID_FKEY);
-    }
-
-    private transient IamPrincipalsPath _iamPrincipals;
-
-    /**
-     * Get the implicit join path to the <code>public.iam_principals</code>
-     * table.
-     */
-    public IamPrincipalsPath iamPrincipals() {
-        if (_iamPrincipals == null)
-            _iamPrincipals = new IamPrincipalsPath(this, Keys.IAM_MFA_EMAIL_PINS__IAM_MFA_EMAIL_PINS_PRINCIPAL_ID_FKEY, null);
-
-        return _iamPrincipals;
     }
 
     @Override

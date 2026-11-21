@@ -6,12 +6,27 @@
 > fcdev, `x-sdk`, requeue-by-filter) and how to resume are in `docs/go-mirror/PENDING.md`.
 > Read it before assuming Java matches Go `main`. The payload table (below) was mirrored as the
 > owner's exception, and after it the stale-claim takeover, the payload edit, a function's
-> `dispatch.create`, the platform-config secrets and external secret references (below); the rest
-> stays paused.
+> `dispatch.create`, the platform-config secrets, external secret references and the first slice of
+> ingestion (below); the rest stays paused.
 
 Updated whenever a unit lands. A fresh session (human or agent) should be
 able to resume from this file + `CONVENTIONS.md` + `docs/backlog.md` +
 `docs/process/agent-prompts.md` without re-deriving anything.
+
+## Ingestion, slice 1: schema, definition model, validation, repository (2026-11-21)
+
+Spec `docs/spec/ingestion.md`; ledger `docs/go-mirror/2026-11-21-ingestion.md` (which also lists every
+Go file of the ingestion packages and the later slice that takes it). V41..V47 adopt Go 088, 089, 090,
+093, 094, 097 and the `ing_*` statements of 114: the sixteen `ing_*` tables exactly as Go has them
+(checked line by line against Go's own statements, and a no-op on a database Go migrated). In
+`platform.ingestion`: the definition (eight built-in source kinds, an extension's as `custom`, config
+references, split, dispatch-job or event target), its strict JSON form read and written as Go's
+`encoding/json` does, every shape check with Go's codes and words, the source address guard (Go's
+rules; this port had none to reuse), secret slots, the facts of what a save steers, the aggregate with
+versions and drafts, and `IngestionRepository` (guarded update, digest by the database, list with
+reach). `IngestionGoVectorsTest` holds all of it to Go's own answers (5,072 definitions, 131 hosts,
+URLs, durations, floats; `tools/ingestion-go-vectors/gen.sh`). Not wired: no routes, permissions or
+`FC_INGESTION_ENABLED` yet (slice 2).
 
 ## External secret references (`aws-sm://`, `aws-ps://`), mirrored from Go (2026-11-21)
 
