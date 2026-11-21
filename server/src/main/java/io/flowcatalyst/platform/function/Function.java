@@ -1,5 +1,6 @@
 package io.flowcatalyst.platform.function;
 
+import io.flowcatalyst.platform.shared.secretref.SecretOwner;
 import io.flowcatalyst.platform.shared.tsid.EntityType;
 import io.flowcatalyst.sdk.usecase.HasId;
 import io.flowcatalyst.sdk.usecase.UseCaseException;
@@ -65,6 +66,16 @@ public record Function(
         aliases = List.copyOf(aliases);
         Objects.requireNonNull(createdAt, "createdAt");
         Objects.requireNonNull(updatedAt, "updatedAt");
+    }
+
+    /// The owner a scoped `FC_SECRET_REFERENCE_ALLOW` entry is matched against
+    /// for this function's secret references (`docs/spec/secret-references.md`
+    /// §2): the application's **code**, which is the address's first label (an
+    /// application code is immutable and must be a DNS label to own a function,
+    /// `CreateFunction`), and the owning client's id, `null` for a
+    /// platform-owned function.
+    public SecretOwner secretOwner() {
+        return new SecretOwner(address.application().value(), owner.clientIdOrNull());
     }
 
     /// A named pointer from a function to one of its versions (spec §6.1).

@@ -204,6 +204,19 @@
       </exclusions>
     </dependency>
     <dependency>
+      <!-- Parameter Store, for aws-ps:// secret references (docs/spec/secret-references.md). -->
+      <groupId>software.amazon.awssdk</groupId>
+      <artifactId>ssm</artifactId>
+      <exclusions>
+        <!-- Only the sync clients are used (apache5-client); the async Netty client and
+             its 3 MB of Netty were dead weight in both the jar and the native image. -->
+        <exclusion>
+          <groupId>software.amazon.awssdk</groupId>
+          <artifactId>netty-nio-client</artifactId>
+        </exclusion>
+      </exclusions>
+    </dependency>
+    <dependency>
       <!-- The payload store zstd codec (Go docs/java-handoff-2026-11-20-payload-table.md section 4.3): the pure-Java
            implementation only. The jar also carries native libraries for its FFM codecs,
            which this module never loads; the fc-server shade below leaves them out. -->

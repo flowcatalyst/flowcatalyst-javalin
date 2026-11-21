@@ -27,8 +27,8 @@ Routes (`FunctionApi`; reach as every by-address route; outside the lockfile; `p
 |---|---|---|
 | `GET /api/functions/{address}/config` | `FUNCTION_VIEW` | `{values: {k: v}, declared, missing, declaredBy}` — see "declared over the candidate" below |
 | `PUT /api/functions/{address}/config` | `FUNCTION_MANAGE` | full replacement `{values: {k: v}}`; ≤ 100 keys, value ≤ 8 KiB (`SETTING_TOO_LARGE`); 200 with the GET shape (same `?version=` handling). `SetFunctionConfig`; event `platform:function:config:updated` with **keys only** |
-| `GET /api/functions/{address}/secrets` | `FUNCTION_VIEW` | `{keys: [{key, updatedAt, updatedBy}], declared, missing, declaredBy}` — **never a value, in any response, log, event, audit row or `toString`** |
-| `PUT /api/functions/{address}/secrets/{key}` | `FUNCTION_SECRET_MANAGE` (`platform:function:secret:manage`, new; to `messaging-admin` and `function-publisher`) | `{value}`; value ≤ 8 KiB, non-empty; 204. `SetFunctionSecret`; event `…:secret:set` (key only). The audit command's `toString`/JSON masks `value` — check how `aud_logs` serialises the command and prove the value is not in the row |
+| `GET /api/functions/{address}/secrets` | `FUNCTION_VIEW` | `{keys: [{key, updatedAt, updatedBy, reference?}], declared, missing, declaredBy}` — **never a value, in any response, log, event, audit row or `toString`**; `reference` is the stored `aws-sm://` / `aws-ps://` reference of a secret that is one (a reference is not a secret, 2026-11-21), omitted otherwise |
+| `PUT /api/functions/{address}/secrets/{key}` | `FUNCTION_SECRET_MANAGE` (`platform:function:secret:manage`, new; to `messaging-admin` and `function-publisher`) | `{value}`; value ≤ 8 KiB, non-empty; 204. `SetFunctionSecret`; event `…:secret:set` (key only). The audit command's `toString`/JSON masks `value` — check how `aud_logs` serialises the command and prove the value is not in the row. An external secret reference is checked (`secret-references.md` §2): 400 `SECRET_REFERENCE_UNSUPPORTED` for `gcp-sm://`, `vault://`, `env://`; 400 `SECRET_REFERENCE_NOT_ALLOWED` outside `FC_SECRET_REFERENCE_ALLOW` (in validate for what no owner could be admitted for, in execute for the function's own application code and client id); an allowed `aws-sm://` / `aws-ps://` reference is stored verbatim, not sealed |
 | `DELETE …/secrets/{key}` | same | 204; `…:secret:deleted`. 404 when absent |
 
 `FLOWCATALYST_APP_KEY` unconfigured ⇒ the secret routes are `503 ENCRYPTION_UNCONFIGURED` and
@@ -64,6 +64,17 @@ check (values are often set between publish and promote).
 that entry's own manifest declares** — a host never receives a secret the version did not ask for —
 plus `missingSettings: [keys]` when any declared key is unset (a candidate may be missing some). Same
 masking discipline as `webhookSigningSecret`; they are in the hashed bytes, so a change moves the ETag.
+
+**A secret that is an external reference** (2026-11-21, `secret-references.md` §3): the stored value is
+tested with `SecretReferences.isReference` **before** decryption and, when it is one, resolved for the
+function's owner (its address's application label, which is its application's code, and its client id)
+through the resolver's cache, so the document's bytes (and ETag) are steady across polls and a failed
+refresh serves the last value rather than flipping it. One that does not resolve is **left out** of
+`secrets` (so it is in `missingSettings` and the guest's `secret(...)` answers not-set), the function
+stays in the document, and `DesiredState` logs ERROR once per (function, key, code) per resolver TTL
+with the address, key, reference and code — never a value, never the reference in place of the value.
+A legacy row under a scheme nothing resolves (`gcp-sm://…`) is dropped as before. Without an app key
+nothing is read, references included (this section's rule).
 
 ## 2. Host: the context (slice D4b)
 

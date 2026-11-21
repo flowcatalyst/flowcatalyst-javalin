@@ -503,7 +503,9 @@ public final class FunctionApi {
     }
 
     /// spec §1 (S1): `GET .../secrets` — `{keys, declared, missing, declaredBy}`.
-    /// **Never a value** — [FunctionSettingsRepository.SecretInfo] carries none.
+    /// **Never a value** — [FunctionSettingsRepository.SecretInfo] carries none;
+    /// a secret stored as an external reference shows the reference
+    /// (`docs/spec/secret-references.md` §7: a reference is not a secret).
     private static void getSecrets(Exchange ctx, State s) {
         Checks.require(Auth.current(), FUNCTION_VIEW);
         if (!encryptionConfigured(ctx, s)) {
@@ -512,7 +514,7 @@ public final class FunctionApi {
         Function f = functionByAddress(s, parseAddress(ctx.pathParam("address")), Auth.current());
         List<FunctionSettingsRepository.SecretInfo> infos = s.settings().listSecrets(f.id());
         List<SecretKeyResponse> keys = infos.stream()
-                .map(i -> new SecretKeyResponse(i.key(), i.updatedAt(), i.updatedBy())).toList();
+                .map(i -> new SecretKeyResponse(i.key(), i.updatedAt(), i.updatedBy(), i.reference())).toList();
         Declared declared = declared(s, f, queryParam(ctx, "version"), Manifest::secrets);
         Set<String> present = infos.stream().map(FunctionSettingsRepository.SecretInfo::key)
                 .collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new));
@@ -1126,8 +1128,9 @@ public final class FunctionApi {
     }
 
     /// One entry of [SecretListResponse#keys] — key, `updatedAt`, `updatedBy`,
-    /// never a value (spec §1).
-    public record SecretKeyResponse(String key, Instant updatedAt, String updatedBy) {
+    /// never a value (spec §1). `reference` is the stored `aws-sm://` /
+    /// `aws-ps://` reference when the secret is one, omitted otherwise.
+    public record SecretKeyResponse(String key, Instant updatedAt, String updatedBy, String reference) {
     }
 
     /// Body of `PUT /api/functions/{address}/secrets/{key}` (spec §1).

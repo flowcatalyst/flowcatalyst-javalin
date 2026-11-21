@@ -9,7 +9,12 @@ import io.flowcatalyst.platform.shared.auth.Permission;
 import io.flowcatalyst.platform.shared.auth.PrincipalType;
 import io.flowcatalyst.platform.shared.httperror.HttpError;
 import io.flowcatalyst.platform.shared.json.Json;
+import io.flowcatalyst.platform.shared.secretref.ResolvedSecret;
+import io.flowcatalyst.platform.shared.secretref.SecretOwner;
+import io.flowcatalyst.platform.shared.secretref.SecretReferenceError;
+import io.flowcatalyst.platform.shared.secretref.SecretReferences;
 import io.flowcatalyst.platform.shared.tsid.EntityType;
+import io.flowcatalyst.sdk.result.Result;
 import io.flowcatalyst.sdk.usecase.UseCaseException;
 import tools.jackson.databind.node.ObjectNode;
 
@@ -52,19 +57,56 @@ public final class PlatformConfigRules {
     private final ClientRepository clients;
     private final Optional<AuditLogRepository> audit;
     private final Clock clock;
+    private final SecretReferences references;
 
-    /// `audit` empty: every reveal is refused (a reveal that cannot be
-    /// recorded is not made).
+    /// With secret references off ([SecretReferences#disabled]).
     public PlatformConfigRules(PlatformConfigRepository configs, ClientRepository clients,
                                Optional<AuditLogRepository> audit, Clock clock) {
+        this(configs, clients, audit, clock, SecretReferences.disabled());
+    }
+
+    /// `audit` empty: every reveal is refused (a reveal that cannot be
+    /// recorded is not made). `references` resolves a `SECRET` that is an
+    /// external secret reference when it is revealed, and checks one when it
+    /// is written.
+    public PlatformConfigRules(PlatformConfigRepository configs, ClientRepository clients,
+                               Optional<AuditLogRepository> audit, Clock clock, SecretReferences references) {
         this.configs = Objects.requireNonNull(configs, "configs");
         this.clients = Objects.requireNonNull(clients, "clients");
         this.audit = Objects.requireNonNull(audit, "audit");
         this.clock = Objects.requireNonNull(clock, "clock");
+        this.references = Objects.requireNonNull(references, "references");
     }
 
     public PlatformConfigRepository configs() {
         return configs;
+    }
+
+    /// The resolver a `SECRET`'s reference is resolved and checked through.
+    public SecretReferences secretReferences() {
+        return references;
+    }
+
+    /// The owner a scoped `FC_SECRET_REFERENCE_ALLOW` entry is matched against
+    /// for the value at `c`: its application's code and its client's id
+    /// (`null` for the application-wide value).
+    public static SecretOwner ownerOf(ConfigCoordinate c) {
+        return new SecretOwner(c.applicationCode(), c.clientId());
+    }
+
+    /// What a list, get or PUT answer shows as `c`'s value (spec §4): a
+    /// `PLAIN` value as it is; a `SECRET` as [PlatformConfig#MASKED_VALUE],
+    /// unless its plaintext is an external secret reference, which is shown
+    /// (a reference is not a secret). A `SECRET` that cannot be opened here
+    /// (no key, no key opens it) stays masked; the reveal says why.
+    public String shownValue(PlatformConfig c) {
+        if (!c.isSecret()) return c.value();
+        return switch (configs.readSecret(c)) {
+            case PlatformConfigRepository.SecretRead.Plaintext(var value, _) ->
+                    SecretReferences.isReference(value) ? value : PlatformConfig.MASKED_VALUE;
+            case PlatformConfigRepository.SecretRead.NoKey _, PlatformConfigRepository.SecretRead.Unreadable _ ->
+                    PlatformConfig.MASKED_VALUE;
+        };
     }
 
     // ── The application half (spec §3.1) ─────────────────────────────────
@@ -324,6 +366,12 @@ public final class PlatformConfigRules {
     /// config id, `SECRET_REVEALED`, the principal, the client; never the
     /// value). A reveal whose audit row cannot be written is refused (500
     /// `AUDIT`). `onBehalfOf` is what [#onBehalfOf] accepted, or `null`.
+    ///
+    /// A `SECRET` whose plaintext is an external secret reference is resolved
+    /// ([#handedOut]) before the audit row: one that does not resolve revealed
+    /// nothing, so it writes no row and is refused with
+    /// [SecretReferenceError#toUseCase] (`409` with the code, or the
+    /// `SECRET_REFERENCE_UNAVAILABLE` the route answers `503`).
     public Revealed reveal(AuthContext ac, String app, String section, String property, String clientRef,
                            String onBehalfOf) {
         String clientId = authorizeReveal(ac, app, clientRef);
@@ -359,11 +407,18 @@ public final class PlatformConfigRules {
 
     /// The value a caller is handed for the `SECRET` `c` whose stored
     /// plaintext is `plaintext`. **The one place a decrypted secret leaves
-    /// this package**: today the plaintext itself; an external secret
-    /// reference (`aws-sm://`, `aws-ps://`) is resolved here when that slice
-    /// lands, so every consumer gets the secret it points at.
-    private static String handedOut(PlatformConfig c, String plaintext) {
-        return plaintext;
+    /// this package**: the plaintext itself, or, for an external secret
+    /// reference (`aws-sm://`, `aws-ps://`), the secret it points at, resolved
+    /// for `c`'s own application and client (resolution after decryption: a
+    /// config secret is sealed at rest whatever its value).
+    ///
+    /// @throws UseCaseException [SecretReferenceError#toUseCase] when the reference does not resolve
+    private String handedOut(PlatformConfig c, String plaintext) {
+        if (!SecretReferences.isReference(plaintext)) return plaintext;
+        return switch (references.resolve(plaintext, ownerOf(c.coordinate()))) {
+            case Result.Ok<ResolvedSecret, SecretReferenceError>(var secret) -> secret.value();
+            case Result.Err<ResolvedSecret, SecretReferenceError>(var e) -> throw e.toUseCase();
+        };
     }
 
     // ── X-On-Behalf-Of ─────────────────────────────────────────────────────

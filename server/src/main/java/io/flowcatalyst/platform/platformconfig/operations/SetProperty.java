@@ -7,6 +7,7 @@ import io.flowcatalyst.platform.platformconfig.PlatformConfigRules;
 import io.flowcatalyst.platform.platformconfig.operations.PlatformConfigEvents.PropertySet;
 import io.flowcatalyst.platform.shared.auth.Auth;
 import io.flowcatalyst.platform.shared.httperror.HttpError;
+import io.flowcatalyst.platform.shared.secretref.SecretReferences;
 import io.flowcatalyst.sdk.usecase.UseCaseException;
 import io.flowcatalyst.sdk.usecase.op.Operation;
 import io.flowcatalyst.sdk.usecase.op.Plan;
@@ -20,7 +21,8 @@ import io.flowcatalyst.sdk.usecase.op.Plan;
 /// application-bound service account) and the client confinement. Then a
 /// value for an application code that names no application is 404
 /// `Application_NOT_FOUND`, a `SECRET`'s value may be neither the mask
-/// `***` nor empty ([#validSecretValue]), and a `SECRET` with no
+/// `***` nor empty, nor an external secret reference the platform does not
+/// resolve or does not allow for the row ([#validSecretValue]), and a `SECRET` with no
 /// encryption key configured is refused (`ENCRYPTION_NOT_CONFIGURED`),
 /// never stored in plaintext.
 public final class SetProperty {
@@ -30,6 +32,7 @@ public final class SetProperty {
 
     public static Operation<SetPropertyCommand, PropertySet> of(PlatformConfigRules rules) {
         var configs = rules.configs();
+        var references = rules.secretReferences();
         return Operation.<SetPropertyCommand, PropertySet>named("SetProperty")
                 .validate(cmd -> {
                     UseCaseException.requireNonBlank(cmd.applicationCode(), "FIELD_REQUIRED", "applicationCode is required");
@@ -40,7 +43,7 @@ public final class SetProperty {
                     }
                     // INVALID_VALUE_TYPE before any read (Go's order); a named SECRET's value checked here.
                     if (cmd.valueType() != null && ConfigValueType.parseWire(cmd.valueType()) == ConfigValueType.SECRET) {
-                        validSecretValue(cmd.value(), cmd.coordinate());
+                        validSecretValue(cmd.value(), cmd.coordinate(), references);
                     }
                 })
                 .authorize(cmd -> rules.authorizeSet(Auth.current(), cmd.applicationCode(), cmd.clientId()))
@@ -53,7 +56,7 @@ public final class SetProperty {
                             .set(cmd.value(), valueType, cmd.description());
                     if (c.isSecret()) {
                         // A SECRET kept by leaving valueType out is checked here, where the stored type is known.
-                        validSecretValue(cmd.value(), coordinate);
+                        validSecretValue(cmd.value(), coordinate, references);
                         if (!configs.storesSecrets()) {
                             throw HttpError.badRequest("ENCRYPTION_NOT_CONFIGURED",
                                     "a SECRET value cannot be stored: no encryption key is configured (FLOWCATALYST_APP_KEY)");
@@ -67,10 +70,13 @@ public final class SetProperty {
     /// place a secret's new value is validated** (`owner` is the row it is
     /// written to). Refuses the mask every read answers (`SECRET_VALUE_MASKED`
     /// — written back, it would replace the secret with `***`) and an empty
-    /// value (`SECRET_VALUE_REQUIRED`). The external-reference checks
-    /// (`aws-sm://`, `aws-ps://`: a scheme nothing resolves, an allow-list
-    /// that does not permit it for `owner`) belong here when that slice lands.
-    public static void validSecretValue(String value, ConfigCoordinate owner) {
+    /// value (`SECRET_VALUE_REQUIRED`); then the external-reference check
+    /// ([SecretReferences#checkWrite], `docs/spec/secret-references.md` §2):
+    /// `gcp-sm://`, `vault://`, `env://` are `SECRET_REFERENCE_UNSUPPORTED`, and
+    /// an `aws-sm://` / `aws-ps://` reference the allow-list does not admit for
+    /// `owner`'s application and client is `SECRET_REFERENCE_NOT_ALLOWED`. The
+    /// ingestion configuration's secrets, when that is ported, pass it too.
+    public static void validSecretValue(String value, ConfigCoordinate owner, SecretReferences references) {
         switch (value.strip()) {
             case PlatformConfig.MASKED_VALUE -> throw UseCaseException.validation("SECRET_VALUE_MASKED",
                     "\"***\" is the mask a read returns for a secret, not its value; send the new secret value, "
@@ -80,5 +86,6 @@ public final class SetProperty {
                 // any other value is a secret the caller means to store
             }
         }
+        references.checkWrite(value, PlatformConfigRules.ownerOf(owner));
     }
 }

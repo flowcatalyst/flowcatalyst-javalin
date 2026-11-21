@@ -36,6 +36,8 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 
 /// Builds the `/control/functions/desired-state` document (spec
 /// `function-api.md` §6.1). NOT a use case — reads never go through
@@ -53,6 +55,11 @@ public final class DesiredState {
     private final ServiceAccountRepository serviceAccounts;
     private final FunctionSettingsRepository settings;
     private final FunctionRouteRepository routes;
+    /// When each (function, key, code) of a secret reference that did not
+    /// resolve was last logged: once per resolver TTL, as the document is
+    /// rebuilt on every poll. Entries are never removed; there is at most one
+    /// per stored reference and failure code.
+    private final ConcurrentMap<String, Instant> unresolvedLogged = new ConcurrentHashMap<>();
 
     /// `serviceAccounts` feeds [OutboundCredentials#resolve] — the SAME
     /// resolver chain the dispatch processor uses (spec §6, R9): "the
@@ -127,7 +134,7 @@ public final class DesiredState {
             FunctionVersion live = f.liveVersionId().map(liveVersions::get).orElse(null);
             if (live != null && live.manifest().pool().equals(pool)) {
                 entries.add(FunctionEntry.of(f, live, "live", signingSecretFor(f, live, secretByApplication),
-                        configAndSecretsFor(f, live), namedAliasesFor(f, live)));
+                        configAndSecretsFor(f, live, now), namedAliasesFor(f, live)));
                 liveInPool.add(f);
             }
             FunctionVersion candidate = candidates.get(f.id());
@@ -135,7 +142,7 @@ public final class DesiredState {
                     && (live == null || candidate.version() > live.version())
                     && candidate.manifest().pool().equals(pool)) {
                 entries.add(FunctionEntry.of(f, candidate, "candidate",
-                        signingSecretFor(f, candidate, secretByApplication), configAndSecretsFor(f, candidate),
+                        signingSecretFor(f, candidate, secretByApplication), configAndSecretsFor(f, candidate, now),
                         namedAliasesFor(f, candidate)));
             }
             for (String versionId : aliasOnlyVersionIdsByFunction.getOrDefault(f.id(), Set.of())) {
@@ -144,7 +151,7 @@ public final class DesiredState {
                     continue; // corrupt (already logged above) or a different pool's document
                 }
                 entries.add(FunctionEntry.of(f, aliased, "alias",
-                        signingSecretFor(f, aliased, secretByApplication), configAndSecretsFor(f, aliased),
+                        signingSecretFor(f, aliased, secretByApplication), configAndSecretsFor(f, aliased, now),
                         namedAliasesFor(f, aliased)));
             }
         }
@@ -308,10 +315,17 @@ public final class DesiredState {
     /// a `db` connection's DSN is itself a secret, named by `secretRef`, so
     /// it travels in the SAME `secrets` map [FunctionContext]'s `dataSource`
     /// reads from) that has no value. Sorted keys both ways
-    /// ([FunctionSettingsRepository#configMap]/[FunctionSettingsRepository#decryptSecrets]
+    /// ([FunctionSettingsRepository#configMap]/[FunctionSettingsRepository#resolveSecrets]
     /// already return a `TreeMap`) so the document's bytes are deterministic
     /// (spec §8 P14) — a settings change always moves the ETag.
-    private Settings configAndSecretsFor(Function f, FunctionVersion v) {
+    ///
+    /// A secret that is an external reference (`docs/spec/secret-references.md`
+    /// §3) is resolved for the function's own application and client; one that
+    /// does not resolve is left out (so it is in `missingSettings`, and the
+    /// guest's `secret(...)` answers not-set), the function stays in the
+    /// document, and [#logUnresolved] says why. The resolver's cache keeps the
+    /// value (and so the ETag) steady across polls.
+    private Settings configAndSecretsFor(Function f, FunctionVersion v, Instant now) {
         Manifest manifest = v.manifest();
         Map<String, String> allConfig = settings.configMap(f.id());
         Map<String, String> config = new TreeMap<>();
@@ -325,7 +339,10 @@ public final class DesiredState {
         for (Manifest.DbRef ref : manifest.db()) {
             declaredSecretKeys.add(ref.secretRef());
         }
-        Map<String, String> secrets = settings.decryptSecrets(f.id(), declaredSecretKeys);
+        FunctionSettingsRepository.ResolvedSecrets resolved =
+                settings.resolveSecrets(f.id(), declaredSecretKeys, f.secretOwner());
+        logUnresolved(f, resolved.unresolved(), now);
+        Map<String, String> secrets = resolved.values();
 
         List<String> missing = new ArrayList<>();
         for (String key : manifest.config()) {
@@ -339,6 +356,27 @@ public final class DesiredState {
             }
         }
         return new Settings(config, secrets, List.copyOf(missing));
+    }
+
+    /// Logs at ERROR each secret whose reference did not resolve: its key is
+    /// left out of the document and the operator needs to know why. Once per
+    /// (function, key, code) per resolver TTL, as the document is rebuilt on
+    /// every poll. The reference is logged, never a value.
+    private void logUnresolved(Function f, List<FunctionSettingsRepository.UnresolvedSecret> unresolved, Instant now) {
+        for (FunctionSettingsRepository.UnresolvedSecret u : unresolved) {
+            String key = f.id() + "|" + u.key() + "|" + u.code();
+            Instant last = unresolvedLogged.get(key);
+            if (last != null && now.isBefore(last.plus(settings.secretReferences().ttl()))) {
+                continue;
+            }
+            unresolvedLogged.put(key, now);
+            LOG.atError().setMessage("function secret left out of the desired document: its secret reference did not resolve")
+                    .addKeyValue("address", f.address().render())
+                    .addKeyValue("key", u.key())
+                    .addKeyValue("reference", u.reference())
+                    .addKeyValue("code", u.code())
+                    .log();
+        }
     }
 
     /// The three settings fields one [FunctionEntry] carries (spec §1);

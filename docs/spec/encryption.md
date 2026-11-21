@@ -160,7 +160,7 @@ stripping surrounding whitespace:
 | `encrypted:<base64 envelope>` | `Encrypted` | inline ciphertext — the canonical at-rest form; what the TS SDK and `EncryptSecretRef` write |
 | `hashed:v1:<base64 MAC>` | `Hashed` | keyed-hash MAC (§3.1) — the at-rest form of a **verify-only** secret (OAuth client secrets, self-service developer client secrets); never decryptable, only verified |
 | `<base64 envelope>` (no prefix) | *no claim* → `Plain`, **but `decrypt` tries it as an envelope** | rows written by Go `Encrypt` directly (`mfa`, service-account credentials, `fcdev init`, MCP bootstrap) and TS-era `client_secret_ref` rows; developer-credential rows were this shape too until the §3.1 migration started writing `hashed:v1:` |
-| `aws-sm://…`, `aws-ps://…`, `gcp-sm://…`, `vault://…`, `env://…` | `External(scheme, ref)` | lives in a secret manager; stored verbatim, resolved at read time by a provider (none is in-process in Java yet) |
+| `aws-sm://…`, `aws-ps://…`, `gcp-sm://…`, `vault://…`, `env://…` | `External(scheme, ref)` | lives in a secret manager; stored verbatim. Only `aws-sm://` and `aws-ps://` are **resolvable**, and only on the paths of `secret-references.md` (function secrets, platform-config `SECRET`s), through `shared.secretref.SecretReferences`; there a write of `gcp-sm://`, `vault://` or `env://` is refused (`SECRET_REFERENCE_UNSUPPORTED`) and `env://` never resolves (2026-11-21). Every other holder (IdP client secrets, service-account credentials) keeps reading them as `External`, unresolved |
 | `literal:<value>` | `Literal(value)` | dev bypass: the value *is* the plaintext; stored verbatim |
 | `encrypt:<plaintext>` | `Plain(plaintext)` | the SPA's "encrypt on save" directive; the directive is stripped, never stored |
 | anything else | `Plain(value)` | plaintext |
@@ -297,7 +297,7 @@ Returns the sealed `Decryption`, never throws for bad data:
 | `Plain` that is strict base64 of ≥ 28 bytes | treated as a bare envelope → as above |
 | `Plain` that is not base64 / too short | `Failed(NOT_ENCRYPTED)` |
 | `None` | `Failed(EMPTY)` (Go: "empty ciphertext") |
-| `External` | `External(ref)` — the caller resolves it elsewhere (Go `Decrypt` errors "invalid base64"; the intent is plainly "not inline") |
+| `External` | `External(ref)` — the caller resolves it elsewhere (Go `Decrypt` errors "invalid base64"; the intent is plainly "not inline"). A caller that resolves references tests `SecretReferences.isReference` on the stored value **before** decrypting (`secret-references.md` §3); a platform-config `SECRET` is sealed whatever its value, so there the test is on the plaintext, after decryption |
 | `Literal` | `Plaintext(value)`. **Ruled 2026-09-08: keep Java's** — one shape, one meaning, wherever it is read. Go's `Decrypt` rejected it (only `secrets.Service.Resolve` honoured `literal:`), an artefact of where the prefix was introduced; mirrored in Go with the 2026-09-08 encryption rulings (`docs/go-mirror/README.md`). |
 | `Hashed` | `Failed(HASHED)` — one-way by design; there is no plaintext to recover. Verify it with `verifySecret` (§3.1) instead |
 

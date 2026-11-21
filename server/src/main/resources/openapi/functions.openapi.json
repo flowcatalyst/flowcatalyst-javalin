@@ -1518,7 +1518,7 @@
             "description": "Set"
           },
           "400": {
-            "description": "SETTING_KEY_INVALID, SETTING_VALUE_REQUIRED, SETTING_TOO_LARGE",
+            "description": "SETTING_KEY_INVALID, SETTING_VALUE_REQUIRED, SETTING_TOO_LARGE, SECRET_REFERENCE_UNSUPPORTED, SECRET_REFERENCE_NOT_ALLOWED",
             "content": {
               "application/json": {
                 "schema": {
@@ -4089,6 +4089,10 @@
           },
           "updatedBy": {
             "type": "string"
+          },
+          "reference": {
+            "type": "string",
+            "description": "the stored aws-sm:// or aws-ps:// secret reference, when the secret is one (a reference is not a secret); absent for every other secret"
           }
         },
         "required": [

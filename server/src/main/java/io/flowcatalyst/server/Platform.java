@@ -1,6 +1,7 @@
 package io.flowcatalyst.server;
 
 import io.flowcatalyst.platform.client.ClientRepository;
+import io.flowcatalyst.platform.shared.secretref.SecretReferences;
 import io.flowcatalyst.platform.shared.payloadstore.PayloadService;
 import io.flowcatalyst.platform.client.api.ClientApi;
 import io.flowcatalyst.platform.application.ApplicationRepository;
@@ -218,14 +219,19 @@ public final class Platform {
     /// resolve offloaded payloads through it; the writers (event ingest, the platform sink,
     /// directly created jobs) follow its switch, `FC_PAYLOAD_TABLE_WRITES`.
     private final PayloadService payloads;
+    /// The external secret reference resolver (`docs/spec/secret-references.md`), built once by
+    /// [Server]: the function secrets' desired document and the config secret reveal resolve
+    /// through it, and their writes are checked against its allow-list.
+    private final SecretReferences secretReferences;
 
     public Platform(Env env, io.flowcatalyst.platform.shared.database.Pools pools, SigningKeys signingKeys,
-                    PayloadService payloads) {
+                    PayloadService payloads, SecretReferences secretReferences) {
         this.env = Objects.requireNonNull(env, "env");
         this.pools = Objects.requireNonNull(pools, "pools");
         this.pool = pools.routed();
         this.signingKeys = Objects.requireNonNull(signingKeys, "signingKeys");
         this.payloads = Objects.requireNonNull(payloads, "payloads");
+        this.secretReferences = Objects.requireNonNull(secretReferences, "secretReferences");
         // The platform's own events follow the writers' switch (payload rows held in the
         // database, never the store, inside a use case's transaction).
         this.uow = new UnitOfWork(pool, new PlatformSink(Json.MAPPER, payloads));
@@ -451,7 +457,7 @@ public final class Platform {
         }
         PlatformConfigApi.register(routes, new PlatformConfigApi.State(
                 new PlatformConfigRules(platformConfigRepo, clientRepo, java.util.Optional.of(new AuditLogRepository(pool)),
-                        Clock.systemUTC()), uow));
+                        Clock.systemUTC(), secretReferences), uow));
         var processRepo = new ProcessRepository(pool);
         ProcessApi.register(routes, new ProcessApi.State(processRepo, uow));
         CorsOriginApi.register(routes, new CorsOriginApi.State(corsOriginRepo, uow, corsAllowlist::invalidate));
@@ -740,7 +746,7 @@ public final class Platform {
         // FLOWCATALYST_APP_KEY is unset, never a fallback to plaintext. Built ahead of
         // functionTriggerSync below — its plan() needs it too (function-manifest-authoring.md M2.1).
         var functionSettingsRepo = new io.flowcatalyst.platform.function.FunctionSettingsRepository(
-                pool, Encryption.fromKeys(env.appKey(), env.appKeyPrevious()));
+                pool, Encryption.fromKeys(env.appKey(), env.appKeyPrevious()), secretReferences);
         var functionTriggerSync = new io.flowcatalyst.platform.function.operations.FunctionTriggerSync(
                 subscriptionRepo, dispatchPoolRepo, scheduledJobRepo, eventTypeRepo, triggerObjectRepo,
                 applicationRepo, serviceAccountRepo, functionVersionRepo, env.functionLimits(),

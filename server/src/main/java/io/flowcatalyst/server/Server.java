@@ -37,6 +37,8 @@ import io.flowcatalyst.router.standby.RedisLockStore;
 import io.flowcatalyst.stream.StreamProcessor;
 import io.flowcatalyst.platform.shared.payloadstore.PayloadConfig;
 import io.flowcatalyst.platform.shared.payloadstore.PayloadHealthRoute;
+import io.flowcatalyst.platform.shared.secretref.SecretReferenceConfig;
+import io.flowcatalyst.platform.shared.secretref.SecretReferences;
 import io.flowcatalyst.platform.shared.payloadstore.PayloadService;
 import io.prometheus.metrics.model.registry.PrometheusRegistry;
 import org.slf4j.Logger;
@@ -788,11 +790,18 @@ public record Server(Env env, Mode mode, Spa spa, PrometheusRegistry registry) {
         // not (its start-up check is recorded for health). Only a process that runs the
         // platform API has one; Platform holds it for the readers and writers.
         PayloadService payloads = null;
+        // External secret references (docs/spec/secret-references.md): one resolver per process,
+        // its allow-list and cache from FC_SECRET_REFERENCE_*; no AWS client is built until a
+        // reference is resolved. Only a process that runs the platform API resolves any.
+        SecretReferences secretReferences = null;
         if (mode instanceof Mode.Platform) {
             payloads = PayloadService.open(PayloadConfig.fromEnv(env.reader()), Clock.systemUTC());
             registry.register(payloads.metrics().collector());
+            secretReferences = SecretReferences.open(SecretReferenceConfig.fromEnv(env.reader()));
+            registry.register(secretReferences.metrics().collector());
         }
         PayloadService platformPayloads = payloads;
+        SecretReferences platformSecretReferences = secretReferences;
         Consumer<Routes> configure = routes -> {
 
             routes.get("/health", health(mode)::handle);
@@ -801,7 +810,8 @@ public record Server(Env env, Mode mode, Spa spa, PrometheusRegistry registry) {
                 case Mode.Platform(var pools) -> {
                     // Beside /health: the payload store's health, no credentials, always 200.
                     PayloadHealthRoute.register(routes, platformPayloads);
-                    reaperHolder[0] = new Platform(env, pools, loadSigningKeys(), platformPayloads).register(routes);
+                    reaperHolder[0] = new Platform(env, pools, loadSigningKeys(), platformPayloads,
+                            platformSecretReferences).register(routes);
                 }
                 case Mode.Worker _, Mode.RouterOnly _ -> {
                     // no platform API on this instance

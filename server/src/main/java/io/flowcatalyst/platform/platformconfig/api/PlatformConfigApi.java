@@ -12,12 +12,17 @@ import io.flowcatalyst.platform.platformconfig.operations.SetPropertyCommand;
 import io.flowcatalyst.platform.shared.auth.Auth;
 import io.flowcatalyst.platform.shared.auth.AuthContext;
 import io.flowcatalyst.platform.shared.httperror.HttpError;
+import io.flowcatalyst.platform.shared.secretref.SecretReferenceError;
 import io.flowcatalyst.sdk.usecase.UseCaseError;
 import io.flowcatalyst.sdk.usecase.UseCaseException;
 import io.flowcatalyst.sdk.usecase.jdbc.UnitOfWork;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 /// The platform-config surface (`docs/spec/platformconfig.md` §4): the
@@ -37,8 +42,12 @@ import java.util.Objects;
 /// | DELETE | `/api/config/{app}/{section}/{property}` | 204 | config manage |
 ///
 /// A `SECRET`'s value is `***` in every list, get and PUT answer, for every
-/// caller; the reveal is the only route that answers its plaintext.
+/// caller, unless it is an external secret reference, which is shown
+/// ([PlatformConfigRules#shownValue]); the reveal is the only route that
+/// answers its plaintext (a reference resolved to the secret it points at).
 public final class PlatformConfigApi {
+
+    private static final Logger LOG = LoggerFactory.getLogger(PlatformConfigApi.class);
 
     /// The header a service account names who it acts for with (spec §4).
     public static final String ON_BEHALF_OF = "X-On-Behalf-Of";
@@ -73,14 +82,15 @@ public final class PlatformConfigApi {
         var rows = s.rules().list(Auth.current(), ctx.pathParam("app"));
         var identifiers = s.rules().clientIdentifiers(rows.stream().map(PlatformConfig::clientId).toList());
         ctx.json(new ConfigListResponse(rows.stream()
-                .map(c -> ConfigResponse.from(c, c.clientId() == null ? null : identifiers.get(c.clientId())))
+                .map(c -> ConfigResponse.from(c, c.clientId() == null ? null : identifiers.get(c.clientId()),
+                        s.rules().shownValue(c)))
                 .toList()));
     }
 
     private static void get(Exchange ctx, State s) {
         var c = s.rules().get(Auth.current(), ctx.pathParam("app"), ctx.pathParam("section"), ctx.pathParam("property"),
                 ctx.queryParam("clientId"));
-        ctx.json(ConfigResponse.from(c, null));
+        ctx.json(ConfigResponse.from(c, null, s.rules().shownValue(c)));
     }
 
     /// The application rule runs before the client is resolved (no
@@ -100,7 +110,7 @@ public final class PlatformConfigApi {
         SetProperty.of(s.rules()).run(s.uow(), cmd, Auth.executionContext());
         var written = s.rules().configs().findByCoordinate(cmd.coordinate())
                 .orElseThrow(() -> HttpError.internal("REPO", "config missing after set", null));
-        ctx.json(ConfigResponse.from(written, null));
+        ctx.json(ConfigResponse.from(written, null, s.rules().shownValue(written)));
     }
 
     /// An audited use case ([DeleteProperty]); a value that is not there is
@@ -123,12 +133,26 @@ public final class PlatformConfigApi {
 
     /// The plaintext of one `SECRET` ([PlatformConfigRules#reveal]: the
     /// permission, the confinement, the audit row or a refusal), never cached.
+    /// A secret reference whose store cannot be reached is `503
+    /// SECRET_REFERENCE_UNAVAILABLE` (retryable, not a refusal); the other
+    /// reference failures are `409` with their code.
     private static void reveal(Exchange ctx, State s) {
         ctx.header("Cache-Control", "no-store");
         AuthContext ac = Auth.current();
         String onBehalfOf = PlatformConfigRules.onBehalfOf(ac, ctx.header(ON_BEHALF_OF));
-        var r = s.rules().reveal(ac, ctx.pathParam("app"), ctx.pathParam("section"), ctx.pathParam("property"),
-                ctx.queryParam("clientId"), onBehalfOf);
+        PlatformConfigRules.Revealed r;
+        try {
+            r = s.rules().reveal(ac, ctx.pathParam("app"), ctx.pathParam("section"), ctx.pathParam("property"),
+                    ctx.queryParam("clientId"), onBehalfOf);
+        } catch (UseCaseException e) {
+            if (!SecretReferenceError.isUnavailable(e)) throw e;
+            LOG.atWarn().setMessage("secret reveal: the secret store behind a reference could not be reached")
+                    .addKeyValue("code", e.error().code())
+                    .addKeyValue("reason", e.error().message())
+                    .log();
+            HttpError.write(ctx, 503, e.error().code(), e.error().message(), Map.of());
+            return;
+        }
         ctx.json(SecretResponse.from(r));
     }
 
@@ -153,7 +177,8 @@ public final class PlatformConfigApi {
 
     /// One config value on the wire; `clientId`, `clientIdentifier` (list
     /// answers only) and `description` are omitted when `null`. A `SECRET`'s
-    /// `value` is always [PlatformConfig#MASKED_VALUE].
+    /// `value` is [PlatformConfig#MASKED_VALUE], or the external secret
+    /// reference it holds ([PlatformConfigRules#shownValue]).
     public record ConfigResponse(
             String id,
             String applicationCode,
@@ -168,11 +193,12 @@ public final class PlatformConfigApi {
             Instant createdAt,
             Instant updatedAt) {
 
-        /// `c` on the wire, a `SECRET` masked whoever asks; `clientIdentifier` may be `null`.
-        public static ConfigResponse from(PlatformConfig c, String clientIdentifier) {
+        /// `c` on the wire with `shown` as its value ([PlatformConfigRules#shownValue]:
+        /// a `SECRET` masked whoever asks, or the reference it holds); `clientIdentifier` may be `null`.
+        public static ConfigResponse from(PlatformConfig c, String clientIdentifier, String shown) {
             return new ConfigResponse(c.id(), c.applicationCode(), c.section(), c.property(), c.scope().name(),
-                    c.clientId(), clientIdentifier, c.valueType().name(),
-                    c.isSecret() ? PlatformConfig.MASKED_VALUE : c.value(), c.description(), c.createdAt(), c.updatedAt());
+                    c.clientId(), clientIdentifier, c.valueType().name(), shown, c.description(), c.createdAt(),
+                    c.updatedAt());
         }
     }
 

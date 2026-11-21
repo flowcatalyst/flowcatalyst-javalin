@@ -6,11 +6,28 @@
 > fcdev, `x-sdk`, requeue-by-filter) and how to resume are in `docs/go-mirror/PENDING.md`.
 > Read it before assuming Java matches Go `main`. The payload table (below) was mirrored as the
 > owner's exception, and after it the stale-claim takeover, the payload edit, a function's
-> `dispatch.create` and the platform-config secrets (below); the rest stays paused.
+> `dispatch.create`, the platform-config secrets and external secret references (below); the rest
+> stays paused.
 
 Updated whenever a unit lands. A fresh session (human or agent) should be
 able to resume from this file + `CONVENTIONS.md` + `docs/backlog.md` +
 `docs/process/agent-prompts.md` without re-deriving anything.
+
+## External secret references (`aws-sm://`, `aws-ps://`), mirrored from Go (2026-11-21)
+
+Spec `docs/spec/secret-references.md`; ledger `docs/go-mirror/2026-11-21-external-secret-references.md`.
+A function secret or a platform-config `SECRET` may be a reference to AWS Secrets Manager
+(`aws-sm://name-or-arn[#key]`) or Parameter Store (`aws-ps://name`); the platform stores the
+reference and resolves it when it hands the secret out (the function host's desired document,
+the config secret reveal) through `shared.secretref.SecretReferences`: an allow-list
+(`FC_SECRET_REFERENCE_ALLOW`, empty = off, `{app}`/`{client}` scoped entries) checked at the write
+and at every resolve, a cache (`FC_SECRET_REFERENCE_TTL` 5m, shared fetches, stale on error up to
+`FC_SECRET_REFERENCE_MAX_STALE` 1h, failures remembered 30 s), the `SECRET_REFERENCE_*` codes (409,
+503 for `UNAVAILABLE`) and two Prometheus series. A reference is shown where a secret is masked.
+New dependency `software.amazon.awssdk:ssm`. The platform's task role needs
+`secretsmanager:GetSecretValue`, `ssm:GetParameter` and `kms:Decrypt` on the allowed prefixes before
+a reference can resolve in a deployment. Not done: the ingestion runtime's fetch (no ingestion
+runtime here yet), the console, the SDKs, fcdev's help text.
 
 ## Platform-config secrets and the config gates, mirrored from Go (2026-11-21)
 
@@ -26,7 +43,7 @@ application-service counterparts and confined by application and client; a clien
 or identifier; the delete is an audited use case (`property-deleted`); list rows carry
 `clientIdentifier`; `X-On-Behalf-Of` is recorded. V40 grants the application-service role its
 three config permissions (`:manage`, not Go's `:update`). Not done: the application delete
-cascading its config (Go 091), external secret references (next slice), the SPA and SDKs.
+cascading its config (Go 091), external secret references (since mirrored, above), the SPA and SDKs.
 
 ## A function creates dispatch jobs, mirrored from Go (2026-11-21)
 

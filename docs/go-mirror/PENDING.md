@@ -72,6 +72,19 @@ The pause still holds for everything in the sections below this one.
   cascaded), the reserved `ingest` section and the ingestion runtime's fetch, the reveal's
   same-origin rule (security-scan L13, item M), the SPA and the SDKs. Nothing else on this page
   was resumed by it.
+- **External secret references (`aws-sm://`, `aws-ps://`)**, mirrored 2026-11-21 as a sixth
+  explicit exception, the second of the two security prerequisites for the ingestion runtime (Go
+  `98ade61c`, `56c43d68` as they stand at `88b1914e`, its secret-reference half only):
+  `2026-11-21-external-secret-references.md`, spec `docs/spec/secret-references.md`. The resolver
+  (`shared.secretref`), `FC_SECRET_REFERENCE_ALLOW` / `_TTL` / `_MAX_STALE` with the `{app}`/`{client}`
+  scoped entries, the cache, the codes, the write checks on function secrets and platform-config
+  `SECRET`s, the two read points that exist here (the desired document, the config reveal), the
+  409/503 mapping, the display and the metrics; dependency `software.amazon.awssdk:ssm`. No
+  migration. Not mirrored with it: the ingestion runtime's fetch (the runtime is not ported), the
+  refusal of a stored ciphertext as secret input (`SECRET_VALUE_INVALID`, the other half of
+  `56c43d68`, security-scan M18, item M), Go's console administrator reveal that answers the
+  reference, fcdev's help text and `ingest config set --secrets-file`, the SPA and the SDKs.
+  Nothing else on this page was resumed by it.
 - Earlier, also outside the batches below: dispatch-job `connectionId` and idempotency keys (Go
   `c33249ee`, migrations 082 and 099 = Java V34, V35), `2026-11-06-dispatch-job-connection-idempotency.md`;
   Go's 2026-11-10 fixes (`FLOWCATALYST_APP_KEY_PREVIOUS` a list; the three statements of Go 114
@@ -394,6 +407,9 @@ application confinement, read confinement, and new throttles. The per-finding ru
 new settings and a suggested batch order are in `2026-11-12-security-scan-fixes.md`. Until it is
 mirrored, an operator running Java instead of Go has every finding in
 `../flowcatalyst-go/docs/security-scan-2026-11-12.md` that is present in the Java code.
+**M6 is mirrored** (2026-11-21, with the external secret references: the `{app}`/`{client}` scoped
+allow-list entries, `2026-11-21-external-secret-references.md`); **M18**, its companion in the same
+Go commit (`SECRET_VALUE_INVALID` for a stored ciphertext given as secret input), is not.
 
 ## Known behavioural divergences today (an operator running Java instead of Go)
 

@@ -21,6 +21,13 @@ sentence, which this supersedes (§4). The access-grant aggregate the original
 version of this spec described was withdrawn by `config-permissions.md` §A.3;
 its sections are gone from here.
 
+**2026-11-21: external secret references** (Go `98ade61c`, `56c43d68`; ledger
+`docs/go-mirror/2026-11-21-external-secret-references.md`; the resolver is
+`secret-references.md`). A `SECRET` whose value is `aws-sm://…` or `aws-ps://…`
+is checked at the write (§5), sealed like any secret (§1.2), shown as the
+reference where a secret is masked (§4), and revealed as the secret it points
+at, resolved after decryption (§3.4, §4).
+
 ## 1. Aggregate
 
 **Platform config** (`app_platform_configs`) — one system-wide setting per
@@ -154,6 +161,16 @@ Refusal codes: non-anchor without either permission 403 `ANCHOR_REQUIRED`,
 anchor without either 403 `PERMISSION_REQUIRED`, an all-applications holder of
 the application-service permission 403 `FORBIDDEN`.
 
+A `SECRET` whose plaintext is an external secret reference is resolved after
+decryption, for the row's owner (its application code and client id), before
+the audit row (`PlatformConfigRules.handedOut`). One that does not resolve
+revealed nothing: no audit row, and 409 with the reference's code
+(`SECRET_REFERENCE_NOT_FOUND`, `_DENIED`, `_KEY_MISSING`, `_NOT_ALLOWED`) or
+503 `SECRET_REFERENCE_UNAVAILABLE` (retryable; logged at WARN with the
+reference). Java has one reveal (the API's); it resolves. Go also has an
+administrator's reveal for its console that answers the stored reference;
+Java has no console page for config secrets.
+
 ### 3.5 Seeded roles
 
 | Role | config view | manage | reveal | application-service config view / manage / reveal |
@@ -173,7 +190,7 @@ envelope. The SPA passes `clientId` as a **query** parameter.
 |---|---|---|---|
 | `GET /api/platform-config/{app}` | §3.1 view | 200 `ConfigListResponse` `{items}` | reachable rows (§3.3) by `section, property`; a client row carries `clientIdentifier` beside `clientId` |
 | `GET /api/config/{app}/{section}/{property}?clientId=` | §3.1 view, §3.3 | 200 `ConfigResponse` | 404 `Config_NOT_FOUND` (`Config not found: app/section/property`) |
-| `GET /api/config/{app}/{section}/{property}/secret?clientId=` | §3.4 | 200 `SecretResponse`, `Cache-Control: no-store` | 404 `Config_NOT_FOUND`; 400 `NOT_A_SECRET` for a `PLAIN` value; one audit row per reveal, or a refusal |
+| `GET /api/config/{app}/{section}/{property}/secret?clientId=` | §3.4 | 200 `SecretResponse`, `Cache-Control: no-store` | 404 `Config_NOT_FOUND`; 400 `NOT_A_SECRET` for a `PLAIN` value; a reference that does not resolve 409 with its code or 503 `SECRET_REFERENCE_UNAVAILABLE`; one audit row per reveal, or a refusal |
 | `PUT /api/config/{app}/{section}/{property}?clientId=` | §3.1 manage (before the client is resolved), then the use case's §3.1 + §3.3 | 200 `ConfigResponse` (re-read after the write) | `X-On-Behalf-Of` |
 | `DELETE /api/config/{app}/{section}/{property}?clientId=` | as PUT | 204 | **idempotent**: absent ⇒ 204; `X-On-Behalf-Of` |
 
@@ -181,7 +198,11 @@ envelope. The SPA passes `clientId` as a **query** parameter.
 PUT answer, **for every caller** (Go `4d4c6c8c`). This supersedes
 `config-permissions.md` §A.2's "unmasked only to a holder of `manage`" and §4
 open question 5 (the PUT answered the value as written): the plaintext now
-leaves only through the reveal.
+leaves only through the reveal. **Except a reference:** a `SECRET` whose
+plaintext is an `aws-sm://` / `aws-ps://` reference shows the reference (a
+reference is not a secret; `PlatformConfigRules.shownValue`). The read
+decrypts each `SECRET` to know; one that cannot be opened (no key, no key opens
+it) stays `***`.
 
 **The reveal's audit row** (`aud_logs`): `entity_type` `PLATFORM_CONFIG`,
 `entity_id` the config id, `operation` `SECRET_REVEALED`, `operation_json`
@@ -214,9 +235,12 @@ Wire shapes:
 | `valueType` `PLAIN` or `SECRET` when given | `INVALID_VALUE_TYPE` | `valueType must be PLAIN or SECRET` |
 | a `SECRET`'s value is not `***` (trimmed) — checked here when the type is named, in the execute phase when it is kept | `SECRET_VALUE_MASKED` | the mask written back would replace the secret |
 | a `SECRET`'s value is not empty (same two places) | `SECRET_VALUE_REQUIRED` | `a secret's value is required` |
+| a `SECRET`'s value (trimmed) does not start `gcp-sm://`, `vault://` or `env://` (same two places) | `SECRET_REFERENCE_UNSUPPORTED` | names the scheme and the two that work |
+| a `SECRET`'s `aws-sm://` / `aws-ps://` value is admitted by `FC_SECRET_REFERENCE_ALLOW` for the row's application code and client id (same two places) | `SECRET_REFERENCE_NOT_ALLOWED` | names the allowed entries, or says the platform allows none |
 
-`SetProperty.validSecretValue` is the one place a secret's new value is
-checked; the external-reference checks (a later slice) belong there. After
+`SetProperty.validSecretValue(value, owner, references)` is the one place a
+secret's new value is checked (`secret-references.md` §2). A `PLAIN` value is
+never checked. After
 authorization, in execute: 404 `Application_NOT_FOUND`, then 400
 `ENCRYPTION_NOT_CONFIGURED` for a `SECRET` with no key. Malformed JSON body →
 400 `INVALID_JSON` (transport).
