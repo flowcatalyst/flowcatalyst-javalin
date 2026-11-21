@@ -279,7 +279,7 @@ The four equivalent survivors:
 
 ## Slice 2: catalogue, reach, authoring, resolver, operations, routes, the switch
 
-The Java commit is `INGESTION_SLICE_2_COMMIT_HASH`.
+The Java commit is `fe969951`.
 
 ### What Go this mirrors
 
