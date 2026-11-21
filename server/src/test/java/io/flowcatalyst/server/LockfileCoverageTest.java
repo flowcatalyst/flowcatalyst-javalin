@@ -117,7 +117,7 @@ class LockfileCoverageTest {
         Set<String> contract = new TreeSet<>();
         Lockfile.load(Json.MAPPER).operations().stream().filter(op -> op.path().startsWith("/api/ingestion"))
                 .forEach(op -> contract.add(op.method() + " " + op.path()));
-        assertThat(mounted).hasSize(14).isEqualTo(contract);
+        assertThat(mounted).hasSize(21).isEqualTo(contract);
     }
 
     @Test

@@ -23,6 +23,9 @@ public final class IngestionEvents {
     public static final String VERSION_SAVED = "platform:ingestion:ingestion:version-saved";
     public static final String VERSION_LIVE = "platform:ingestion:ingestion:version-live";
     public static final String FAILURE_DISMISSED = "platform:ingestion:ingestion:failure-dismissed";
+    public static final String MANAGED = "platform:ingestion:ingestion:managed";
+    public static final String SET_APPLIED = "platform:ingestion:set:applied";
+    public static final String SET_RELEASED = "platform:ingestion:set:released";
 
     private IngestionEvents() {
     }
@@ -164,6 +167,71 @@ public final class IngestionEvents {
         }
 
         private record Data(String ingestionId, String code, String failureId, String category) {
+        }
+    }
+
+    /// An ingestion changed owner without its definition changing: taken into a
+    /// set, or let go of by it. `managedBy` is the owning set's id, absent once
+    /// released (Go writes `null`; this port leaves a null out, as for every
+    /// event, and the catalogued schema admits both).
+    public record IngestionManaged(EventMetadata metadata, String ingestionId, String code, String managedBy) implements DomainEvent {
+
+        public static IngestionManaged of(ExecutionContext ec, Ingestion i) {
+            return new IngestionManaged(metadataFor(ec, MANAGED, i.id()), i.id(), i.code(), i.managedBy());
+        }
+
+        @Override
+        public Object data() {
+            return new Data(ingestionId, code, managedBy);
+        }
+
+        private record Data(String ingestionId, String code, String managedBy) {
+        }
+    }
+
+    /// `platform.ingestion-set.<id>`: a set's events read in its own history.
+    public static String setSubjectFor(String setId) {
+        return "platform.ingestion-set." + setId;
+    }
+
+    private static EventMetadata setMetadataFor(ExecutionContext ec, String type, String setId) {
+        return EventMetadata.of(ec, type, SOURCE, setSubjectFor(setId)).withMessageGroup("platform:ingestion-set:" + setId);
+    }
+
+    /// Emitted once for an apply that changed something, after the events of
+    /// the ingestions it created, changed and removed.
+    public record IngestionSetApplied(EventMetadata metadata, String setId, String name, String applyId, String goingBackTo,
+                                      int created, int changed, int adopted, int removed) implements DomainEvent {
+
+        public static IngestionSetApplied of(ExecutionContext ec, String setId, String name, String applyId, String goingBackTo,
+                                             int created, int changed, int adopted, int removed) {
+            return new IngestionSetApplied(setMetadataFor(ec, SET_APPLIED, setId), setId, name, applyId, goingBackTo,
+                    created, changed, adopted, removed);
+        }
+
+        @Override
+        public Object data() {
+            return new Data(setId, name, applyId, goingBackTo, created, changed, adopted, removed);
+        }
+
+        private record Data(String setId, String name, String applyId, String goingBackTo, int created, int changed,
+                            int adopted, int removed) {
+        }
+    }
+
+    /// Emitted when a set lets go of its ingestions.
+    public record IngestionSetReleased(EventMetadata metadata, String setId, String name, int released) implements DomainEvent {
+
+        public static IngestionSetReleased of(ExecutionContext ec, String setId, String name, int released) {
+            return new IngestionSetReleased(setMetadataFor(ec, SET_RELEASED, setId), setId, name, released);
+        }
+
+        @Override
+        public Object data() {
+            return new Data(setId, name, released);
+        }
+
+        private record Data(String setId, String name, int released) {
         }
     }
 }

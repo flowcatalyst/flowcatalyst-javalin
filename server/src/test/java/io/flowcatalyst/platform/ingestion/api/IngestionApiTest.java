@@ -279,12 +279,13 @@ class IngestionApiTest {
                 new RouteCase("save version", "POST", "/api/ingestions/" + id + "/versions", e.definitionOf("c", "q-save"), UPDATE, List.of(IDENTITY)),
                 new RouteCase("list versions", "GET", "/api/ingestions/" + id + "/versions", null, VIEW, List.of()),
                 new RouteCase("make live", "POST", "/api/ingestions/" + id + "/versions/1/live", null, PROMOTE, List.of(IDENTITY)),
+                new RouteCase("definition", "GET", "/api/ingestions/" + id + "/definition", null, VIEW, List.of()),
                 new RouteCase("history", "GET", "/api/ingestions/" + id + "/history", null, VIEW, List.of()),
                 new RouteCase("failures", "GET", "/api/ingestions/" + id + "/failures", null, VIEW, List.of()),
                 new RouteCase("dismiss", "POST", "/api/ingestions/" + id + "/failures/" + failure + "/dismiss", null, UPDATE, List.of()),
                 new RouteCase("source kinds", "GET", "/api/ingestion-source-kinds", null, VIEW, List.of()),
                 new RouteCase("delete", "DELETE", "/api/ingestions/" + id, null, DELETE, List.of()));
-        assertThat(routes).extracting(RouteCase::method, RouteCase::path).hasSize(14);
+        assertThat(routes).extracting(RouteCase::method, RouteCase::path).hasSize(15);
         for (RouteCase rt : routes) {
             var r = send(rt.method(), rt.path(), rt.body(), anchor(without(ADMIN, rt.perm())));
             assertThat(r.statusCode()).as(rt.name() + " without " + rt.perm() + ": " + r.body()).isEqualTo(403);
@@ -328,7 +329,8 @@ class IngestionApiTest {
         for (String[] c : new String[][] {
                 {"GET", "/api/ingestions/" + theirs}, {"POST", "/api/ingestions/" + theirs + "/pause"},
                 {"DELETE", "/api/ingestions/" + theirs}, {"GET", "/api/ingestions/" + theirs + "/versions"},
-                {"GET", "/api/ingestions/" + theirs + "/history"}, {"GET", "/api/ingestions/" + theirs + "/failures"}}) {
+                {"GET", "/api/ingestions/" + theirs + "/history"}, {"GET", "/api/ingestions/" + theirs + "/failures"},
+                {"GET", "/api/ingestions/" + theirs + "/definition"}}) {
             var refused = send(c[0], c[1], null, caller);
             assertThat(refused.statusCode()).as(c[0] + " " + c[1] + ": " + refused.body()).isEqualTo(403);
             assertThat(error(refused)).isEqualTo("SCOPE_FORBIDDEN");
@@ -360,6 +362,8 @@ class IngestionApiTest {
 
         assertThat(get("/api/ingestions/" + inA, caller).statusCode()).isEqualTo(200);
         assertThat(get("/api/ingestions/" + inB, caller).statusCode()).isEqualTo(403);
+        assertThat(get("/api/ingestions/" + inB + "/definition", caller).statusCode()).isEqualTo(403);
+        assertThat(get("/api/ingestions/" + inA + "/definition", caller).statusCode()).isEqualTo(200);
         assertThat(post("/api/ingestions/" + inB + "/pause", null, caller).statusCode()).isEqualTo(403);
         assertThat(delete("/api/ingestions/" + inB, caller).statusCode()).isEqualTo(403);
         r = post("/api/ingestions", e.body(e.appB(), e.clientA().identifier(), "sneak-" + unique()), caller);
@@ -687,7 +691,7 @@ class IngestionApiTest {
         }
     }
 
-    // ── Go TestDefinitionHistoryAndFailures (its history and failures half) ─
+    // ── Go TestDefinitionHistoryAndFailures ────────────────────────────────
 
     @Test
     void historyAndFailures() {
@@ -697,6 +701,39 @@ class IngestionApiTest {
         ObjectNode upd = e.definitionOf(code, "q-two");
         upd.put("expectedVersion", 1);
         assertThat(put("/api/ingestions/" + id, upd, anchor(ADMIN)).statusCode()).isEqualTo(200);
+
+        var def = get("/api/ingestions/" + id + "/definition", anchor(ADMIN));
+        assertThat(def.statusCode()).as(def.body()).isEqualTo(200);
+        assertThat(def.headers().firstValue("Content-Type").orElse("")).isEqualTo("application/yaml");
+        var files = io.flowcatalyst.platform.ingestion.IngestionFile.parseFiles(def.body());
+        assertThat(files).isInstanceOf(io.flowcatalyst.sdk.result.Result.Ok.class);
+        var file = ((io.flowcatalyst.sdk.result.Result.Ok<java.util.List<io.flowcatalyst.platform.ingestion.IngestionFile>, String>) files).value();
+        assertThat(file).hasSize(1);
+        assertThat(file.getFirst().application()).isEqualTo(e.appA().code());
+        assertThat(file.getFirst().client()).as("a file names its client by identifier").isEqualTo(e.clientA().identifier());
+        assertThat(file.getFirst().code()).isEqualTo(code);
+        assertThat(file.getFirst().active()).as("the state it is in").isTrue();
+        assertThat(file.getFirst().definition().source())
+                .isEqualTo(new io.flowcatalyst.platform.ingestion.Source.Sqs("eu-west-1", "q-two", null));
+        assertThat(def.body()).as("Go's file, byte for byte").isEqualTo("application: " + e.appA().code() + "\nclient: " + e.clientA().identifier()
+                + "\ncode: " + code + "\nname: Orders " + code + "\nactive: true\nsource:\n  kind: sqs\n  region: eu-west-1\n  queue: q-two\n"
+                + "split:\n  kind: none\ntarget:\n  code: " + e.appA().code() + ":orders:order:received\n  targetUrl: https://hooks.example.com/orders\n"
+                + "  pool: " + e.pool() + "\n  mode: IMMEDIATE\n  batchSize: 100\n");
+        String paused = e.create("paused-" + unique());
+        assertThat(post("/api/ingestions/" + paused + "/pause", null, anchor(ADMIN)).statusCode()).isEqualTo(200);
+        assertThat(get("/api/ingestions/" + paused + "/definition", anchor(ADMIN)).body()).contains("\nactive: false\n");
+        assertThat(get("/api/ingestions/ing_nosuchid00000/definition", anchor(ADMIN)).statusCode()).isEqualTo(404);
+
+        // An extension's source with no settings does not render (Go holds none as a missing
+        // map, which its flat form cannot write): Go answers 500, and so does this port.
+        ObjectNode bare = e.body(e.appA(), e.clientA().identifier(), "bare-" + unique());
+        bare.set("source", obj("{\"kind\":\"custom\",\"type\":\"mix\"}"));
+        var created = post("/api/ingestions", bare, anchor(ADMIN));
+        assertThat(created.statusCode()).as(created.body()).isEqualTo(201);
+        var refused = get("/api/ingestions/" + json(created).get("id").asString() + "/definition", anchor(ADMIN));
+        assertThat(refused.statusCode()).isEqualTo(500);
+        assertThat(error(refused)).isEqualTo("MARSHAL");
+        assertThat(json(refused).get("message").asString()).isEqualTo("definition does not render");
 
         var h = get("/api/ingestions/" + id + "/history", anchor(ADMIN));
         assertThat(h.statusCode()).as(h.body()).isEqualTo(200);

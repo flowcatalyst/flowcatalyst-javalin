@@ -659,6 +659,11 @@ class FunctionArtifactUploadApiTest {
         }
 
         @Override
+        public void delete(String functionId, Digest digest) throws ArtifactException {
+            delegate.delete(functionId, digest);
+        }
+
+        @Override
         public void deleteAll(String functionId) throws ArtifactException {
             throw new ArtifactException(new ArtifactException.Transport(new IOException("simulated deleteAll failure")));
         }

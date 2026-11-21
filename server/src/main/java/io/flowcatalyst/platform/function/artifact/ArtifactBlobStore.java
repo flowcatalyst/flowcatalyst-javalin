@@ -29,6 +29,10 @@ public interface ArtifactBlobStore {
 
     long size(String functionId, Digest digest) throws ArtifactException;
 
+    /// Removes one blob; not an error when it is not there. (The ingestion
+    /// set archive forgets the archives of the applies it no longer keeps.)
+    void delete(String functionId, Digest digest) throws ArtifactException;
+
     /// Every blob of a function. Best-effort callers only (spec §5:
     /// "a failure is a WARN, never a failed [function] delete").
     void deleteAll(String functionId) throws ArtifactException;

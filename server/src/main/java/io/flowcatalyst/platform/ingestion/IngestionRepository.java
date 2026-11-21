@@ -83,6 +83,12 @@ public final class IngestionRepository implements Persist<Ingestion> {
         return findOne(I.APPLICATION_ID.eq(applicationId).and(I.CLIENT_ID.eq(clientId)).and(I.CODE.eq(code)));
     }
 
+    /// The ingestions a set owns, by client and code.
+    public List<Ingestion> listManagedBy(String setId) {
+        return List.copyOf(dsl.selectFrom(I).where(I.MANAGED_BY.eq(setId)).orderBy(I.CLIENT_ID, I.CODE).fetch()
+                .map(IngestionRepository::toEntity));
+    }
+
     /// How many ingestions an application owns, across all clients (an
     /// integration application that owns any may not stop being one).
     public int countByApplication(String applicationId) {

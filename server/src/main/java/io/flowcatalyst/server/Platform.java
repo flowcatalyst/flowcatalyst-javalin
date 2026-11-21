@@ -448,9 +448,19 @@ public final class Platform {
         // Ingestions (docs/spec/ingestion.md §8.13): mounted only while FC_INGESTION_ENABLED
         // is on, so off they answer 404. The permissions, roles and tables exist either way.
         if (env.ingestionEnabled()) {
-            IngestionApi.register(routes, ingestionState(pool, uow, applicationRepo, clientRepo, dispatchPoolRepo,
+            var ingestions = ingestionState(pool, uow, applicationRepo, clientRepo, dispatchPoolRepo,
                     connectionRepo, new ServiceAccountRepository(pool, Encryption.fromKeys(env.appKey(), env.appKeyPrevious())),
-                    eventTypeRepo));
+                    eventTypeRepo);
+            IngestionApi.register(routes, ingestions);
+            // A set keeps what each apply was given in the artifact store (FC_FN_ARTIFACT_STORE,
+            // beside the function artifacts; spec ingestion.md §10.4). Without one, an apply that
+            // would record itself and every read of an archive answer 500
+            // INGESTION_SET_ARCHIVE_UNAVAILABLE; a dry run still works.
+            var setArchive = io.flowcatalyst.platform.function.artifact.ArtifactBlobStores.configure(env.fnArtifactStore())
+                    .map(io.flowcatalyst.platform.ingestion.SetArchiveStore::over)
+                    .orElseGet(io.flowcatalyst.platform.ingestion.SetArchiveStore::none);
+            io.flowcatalyst.platform.ingestion.api.IngestionSetApi.register(routes, new io.flowcatalyst.platform.ingestion.api.IngestionSetApi.State(
+                    ingestions.services(), new io.flowcatalyst.platform.ingestion.IngestionSetRepository(pool), setArchive, uow));
         }
         // SECRET values are encrypted at rest under the app key (docs/spec/platformconfig.md §1.2);
         // rows written before that, or sealed before a secret was bound to its row, are brought

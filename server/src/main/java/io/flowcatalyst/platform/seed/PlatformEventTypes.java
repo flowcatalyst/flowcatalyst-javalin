@@ -183,12 +183,13 @@ public final class PlatformEventTypes {
 
         // ── platform:ingestion ──────────────────────────────────────────────
         // The events the ingestion operations of this build emit (IngestionEvents; spec
-        // ingestion.md §8.3), named as Go names them. Go catalogues three more of the
-        // aggregate (managed, config-set, config-deleted) and the set and trace events;
-        // each joins here with the slice that emits it.
+        // ingestion.md §8.3), named and ordered as Go names them. Go catalogues two more of
+        // the aggregate (config-set, config-deleted) and the trace events; each joins here
+        // with the slice that emits it.
         b.groupAs("platform:ingestion:ingestion", "Ingestion",
-                "created", "updated", "deleted", "paused", "resumed", "version-saved", "version-live",
+                "created", "updated", "deleted", "paused", "resumed", "version-saved", "version-live", "managed",
                 "failure-dismissed");
+        b.groupAs("platform:ingestion:set", "Ingestion Set", "applied", "released");
 
         return List.copyOf(out);
     }

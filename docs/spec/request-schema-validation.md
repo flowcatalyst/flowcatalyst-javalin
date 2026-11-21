@@ -70,6 +70,10 @@ Messages, exactly (huma `validation/messages.go`, `schema.go`):
 | `minProperties` / `maxProperties` | `expected object with at least N properties` / `at most N properties` |
 | `dependentRequired` | `expected property <a> to be present when <b> is present` |
 
+`maxItems` is checked (before the array's items, as huma checks it) since ingestion slice 3, whose
+`ApplyIngestionSetRequest.files` is the first lockfile array to carry one; `minItems`, `uniqueItems`
+and the others above the line are still refused at startup should the lockfile gain one.
+
 Numbers in messages render the way Go's `%v` renders the schema value
 (`3`, not `3.0`, for an integer schema; `0.5` for a float).
 

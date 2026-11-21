@@ -60,7 +60,11 @@ public enum EntityType {
     INGESTION("ing"),
     INGESTION_VERSION("inv"),
     /// A failure a runtime reported (`ing_failures`); written by the runtime API.
-    INGESTION_FAILURE("ifl");
+    INGESTION_FAILURE("ifl"),
+    /// A named group of ingestions applied together (`ing_sets`).
+    INGESTION_SET("ins"),
+    /// One recorded apply of a set (`ing_set_applies`).
+    INGESTION_SET_APPLY("isa");
 
     private final String prefix;
 

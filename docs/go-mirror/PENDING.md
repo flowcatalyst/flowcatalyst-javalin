@@ -108,6 +108,14 @@ The pause still holds for everything in the sections below this one.
   runtime writes (slice 5), the unheld half of `runtimeNotice` (slice 7), the definition export (slice
   3). Open with the owner: the delivery URL guard Go's resolver has and Java's ruling leaves out, and
   Go's `application:updated` data that its own schema refuses. Nothing else on this page was resumed by it.
+- **Ingestion, slice 3: the definition file, the export route and sets** (Go `file.go`, `set.go`,
+  `set_repository.go`, `operations/set_apply.go`, `operations/set_release.go`, `api/sets.go`, the set
+  shapes of `api/dto.go`, `getIngestionDefinition`, the events `managed`, `set:applied`,
+  `set:released`), `2026-11-21-ingestion.md` §"Slice 3". The YAML file read and written as go-yaml
+  v3.0.6 does (held to Go's own answers by a second vector file); six set routes and the export copied
+  from Go's lock (`LockfileTest` 207 paths, 277 operations); three event types (153 in all); no
+  migration. Left for the later slices: config entries (slice 4: an item naming one still answers
+  MISSING), `fcdev ingest` and the pages. Nothing else on this page was resumed by it.
 - Earlier, also outside the batches below: dispatch-job `connectionId` and idempotency keys (Go
   `c33249ee`, migrations 082 and 099 = Java V34, V35), `2026-11-06-dispatch-job-connection-idempotency.md`;
   Go's 2026-11-10 fixes (`FLOWCATALYST_APP_KEY_PREVIOUS` a list; the three statements of Go 114

@@ -529,6 +529,39 @@
         ],
         "type": "object"
       },
+      "ApplyIngestionSetRequest": {
+        "additionalProperties": true,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/ApplyIngestionSetRequest.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "files": {
+            "description": "The files the items were read from, as they are in the repository; kept with the apply (at most 2 MB in all)",
+            "items": {
+              "$ref": "#/components/schemas/SetFile"
+            },
+            "maxItems": 500,
+            "type": "array"
+          },
+          "items": {
+            "description": "The set's ingestions, no two of the same application, client and code",
+            "items": {
+              "$ref": "#/components/schemas/IngestionSetItem"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "AssignApplicationAccessRequest": {
         "additionalProperties": true,
         "properties": {
@@ -4887,6 +4920,292 @@
         ],
         "type": "object"
       },
+      "IngestionSetApplyListResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/IngestionSetApplyListResponse.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "applies": {
+            "items": {
+              "$ref": "#/components/schemas/IngestionSetApplyResponse"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "applies"
+        ],
+        "type": "object"
+      },
+      "IngestionSetApplyResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "appliedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "appliedBy": {
+            "type": "string"
+          },
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/SetChange"
+            },
+            "type": "array"
+          },
+          "files": {
+            "description": "How many files they were read from",
+            "format": "int64",
+            "type": "integer"
+          },
+          "goingBackTo": {
+            "description": "The earlier apply it applied again",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "items": {
+            "description": "How many items it was given",
+            "format": "int64",
+            "type": "integer"
+          },
+          "set": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "set",
+          "appliedAt",
+          "items",
+          "files",
+          "changes"
+        ],
+        "type": "object"
+      },
+      "IngestionSetArchiveResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/IngestionSetArchiveResponse.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "appliedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "appliedBy": {
+            "type": "string"
+          },
+          "applyId": {
+            "type": "string"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/SetFile"
+            },
+            "type": "array"
+          },
+          "goingBackTo": {
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/IngestionSetItem"
+            },
+            "type": "array"
+          },
+          "set": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "set",
+          "applyId",
+          "appliedAt",
+          "appliedBy",
+          "items",
+          "files"
+        ],
+        "type": "object"
+      },
+      "IngestionSetItem": {
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "description": "Whether the ingestion runs. When omitted: a new ingestion whose source names a config entry is created paused (set the entry and its secrets, then resume), any other is created active, and one that exists keeps its state, so a pause made since stays. When given, an apply enforces it.",
+            "type": "boolean"
+          },
+          "application": {
+            "description": "Code of the owning application, which must be of type INTEGRATION",
+            "type": "string"
+          },
+          "client": {
+            "description": "The client's id (clt_...) or identifier, or * for every client: one ingestion per client there is when the set is applied (needs a caller that reaches every client)",
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "keepFailedPayloads": {
+            "description": "Keep the first 2 KB of a payload that failed. Off unless the client has agreed.",
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "source": {
+            "description": "Where the data comes from: {kind: http|sftp|s3|sqs|rabbitmq|database-poll|api-poll|custom, ...}"
+          },
+          "split": {
+            "description": "How a payload becomes records: {kind: none|csv|json|xml, ...}"
+          },
+          "target": {
+            "$ref": "#/components/schemas/Target"
+          }
+        },
+        "required": [
+          "application",
+          "client",
+          "code",
+          "name",
+          "source",
+          "split",
+          "target"
+        ],
+        "type": "object"
+      },
+      "IngestionSetListResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/IngestionSetListResponse.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "sets": {
+            "items": {
+              "$ref": "#/components/schemas/IngestionSetResponse"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "sets"
+        ],
+        "type": "object"
+      },
+      "IngestionSetPlanResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/IngestionSetPlanResponse.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "applyId": {
+            "description": "The recorded apply; absent for a dry run and for an apply that changed nothing",
+            "type": "string"
+          },
+          "changes": {
+            "description": "Each item of the set, then each ingestion removed from it",
+            "items": {
+              "$ref": "#/components/schemas/SetChange"
+            },
+            "type": "array"
+          },
+          "dryRun": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "dryRun",
+          "changes"
+        ],
+        "type": "object"
+      },
+      "IngestionSetReleaseResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/IngestionSetReleaseResponse.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "released": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "released"
+        ],
+        "type": "object"
+      },
+      "IngestionSetResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "ingestions": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "ingestions",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
       "IngestionSourceKindListResponse": {
         "additionalProperties": false,
         "properties": {
@@ -7945,6 +8264,53 @@
         ],
         "type": "object"
       },
+      "SetChange": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "CREATE",
+              "CHANGE",
+              "ADOPT",
+              "UNCHANGED",
+              "REMOVE"
+            ],
+            "type": "string"
+          },
+          "application": {
+            "type": "string"
+          },
+          "changed": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "client": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "ingestionId": {
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "application",
+          "client",
+          "code",
+          "action",
+          "changed"
+        ],
+        "type": "object"
+      },
       "SetDeveloperCredentialResponse": {
         "additionalProperties": false,
         "properties": {
@@ -7966,6 +8332,22 @@
         },
         "required": [
           "id"
+        ],
+        "type": "object"
+      },
+      "SetFile": {
+        "additionalProperties": false,
+        "properties": {
+          "content": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "content"
         ],
         "type": "object"
       },
@@ -16596,6 +16978,294 @@
         ]
       }
     },
+    "/api/ingestion-sets": {
+      "get": {
+        "operationId": "listIngestionSets",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestionSetListResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "List the sets that own ingestions",
+        "tags": [
+          "ingestion-sets"
+        ]
+      }
+    },
+    "/api/ingestion-sets/{name}": {
+      "put": {
+        "operationId": "applyIngestionSet",
+        "parameters": [
+          {
+            "description": "The set's name: lowercase letters, digits and hyphens",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "description": "The set's name: lowercase letters, digits and hyphens",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Do all the checks and say what would be done, writing nothing",
+            "explode": false,
+            "in": "query",
+            "name": "dryRun",
+            "schema": {
+              "description": "Do all the checks and say what would be done, writing nothing",
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApplyIngestionSetRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestionSetPlanResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Make a set's ingestions what its items say: create, change, take in ones made by hand, and delete what it no longer lists",
+        "tags": [
+          "ingestion-sets"
+        ]
+      }
+    },
+    "/api/ingestion-sets/{name}/applies": {
+      "get": {
+        "operationId": "listIngestionSetApplies",
+        "parameters": [
+          {
+            "description": "The set's name: lowercase letters, digits and hyphens",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "description": "The set's name: lowercase letters, digits and hyphens",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestionSetApplyListResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "List a set's kept applies, newest first",
+        "tags": [
+          "ingestion-sets"
+        ]
+      }
+    },
+    "/api/ingestion-sets/{name}/applies/{applyId}": {
+      "get": {
+        "operationId": "getIngestionSetApply",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "applyId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestionSetArchiveResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Get what one apply of a set was given",
+        "tags": [
+          "ingestion-sets"
+        ]
+      }
+    },
+    "/api/ingestion-sets/{name}/applies/{applyId}/reapply": {
+      "post": {
+        "operationId": "reapplyIngestionSet",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "applyId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Do all the checks and say what would be done, writing nothing",
+            "explode": false,
+            "in": "query",
+            "name": "dryRun",
+            "schema": {
+              "description": "Do all the checks and say what would be done, writing nothing",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestionSetPlanResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Go back to an earlier apply: apply the set again with the items that apply was given, as a new apply",
+        "tags": [
+          "ingestion-sets"
+        ]
+      }
+    },
+    "/api/ingestion-sets/{name}/release": {
+      "post": {
+        "operationId": "releaseIngestionSet",
+        "parameters": [
+          {
+            "description": "The set's name: lowercase letters, digits and hyphens",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "description": "The set's name: lowercase letters, digits and hyphens",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestionSetReleaseResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Let go of a set: its ingestions stay as they are and are edited one at a time again",
+        "tags": [
+          "ingestion-sets"
+        ]
+      }
+    },
     "/api/ingestion-source-kinds": {
       "get": {
         "operationId": "listIngestionSourceKinds",
@@ -16891,6 +17561,54 @@
           }
         },
         "summary": "Save a definition as the next version: made live with promote, a draft awaiting promote without it; a definition an existing version says is not saved again",
+        "tags": [
+          "ingestions"
+        ]
+      }
+    },
+    "/api/ingestions/{id}/definition": {
+      "get": {
+        "operationId": "getIngestionDefinition",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/yaml": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The definition file `fcdev ingest apply` reads back",
+            "headers": {
+              "Content-Type": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Get an ingestion as a definition file (YAML)",
         "tags": [
           "ingestions"
         ]

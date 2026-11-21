@@ -57,9 +57,9 @@ files and sets; **4** config entries and the secrets an ingestion binds; **5** t
 | `repository.go` | 412 | partly, slice 1: `FindByID`, `FindByCode`, `CountByApplication`, `List` with `ListFilter`/`ListItem`/`Page`, `Persist`, `Delete`, `FindVersion`, `FindVersionByDefinition`, `ListVersions` (`IngestionRepository`). `WithLease`/`Lease` → slice 5 |
 | `reach.go` | 42 | **ported, slice 2** (`IngestionReach`) |
 | `resolver.go` | 269 | **ported, slice 2** (`IngestionResolver`), without the target URL guard (Java ruling; slice 2 "Decisions for the owner") |
-| `file.go` | 331 | slice 3 (the definition file: YAML and its JSON form, `clients` lists, `clients: "*"`; used by sets, the export route and fcdev only) |
-| `set.go` | 165 | slice 3 |
-| `set_repository.go` | 162 | slice 3 |
+| `file.go` | 331 | **ported, slice 3** (`IngestionFile`; the YAML through `GoYaml` and `GoYamlEmitter`, go-yaml v3.0.6's decoding, resolution and emitter) |
+| `set.go` | 165 | **ported, slice 3** (`IngestionSet` with `Action`, `Change`, `ApplySummary`, `Apply`, `SetFile`, `Archive`; `Definition#changedFields`; the store as `SetArchiveStore`) |
+| `set_repository.go` | 162 | **ported, slice 3** (`IngestionSetRepository`; `IngestionRepository#listManagedBy`) |
 | `config.go` | 395 | partly, slice 2: `ConfigStatus`, `Resolved` with `Runnable`, `Redacted`, `Warnings` (`Resolved`), and `Resolve`'s answer for an entry that is not there (`ConfigEntries`, which reads no entry). The entries, `ApplyConfig`, the effective definition, `ResolveOf`'s read, `MissingSecrets`, `NamingConfig`, `ConfigNamed`, `resolveListed` → slice 4 |
 | `activity.go` | 86 | slice 5 (route states and activity; no route of slice 2 reads it: Go's pages do) |
 | `runtime.go` | 520 | slice 5 (contract versions, poll, fair share, leases, the instance guard, health-aware placement) |
@@ -83,8 +83,8 @@ Tests of package `ingestion`:
 | `validate_test.go` | **ported, slice 1** (`DefinitionValidationTest`, `IngestionFixtures.SOURCE_CASES` case for case) |
 | `wire_test.go` | **ported, slice 1** (`DefinitionCodecTest`) |
 | `secretslots_test.go`, `secrets_test.go` | **ported, slice 1** (`SecretSlotsTest`) |
-| `event_target_test.go` | partly, slice 1: every validation test (`DefinitionValidationTest`). `TestFileRoundTripOfTheNewFields`, `TestFileRefusesAnUnknownTargetField` → slice 3; `TestEventTargetIgnoresTheEntrysTargetURL` → slice 4 |
-| `config_test.go` | partly, slice 1: the reference tests (`TestReference*` but the file-form ones, `TestDeliveryUrlMayBeLeftOutOnlyByAReference`). `TestReferenceInTheFlatFileForm`, `TestReferenceInTheFileFormForBuiltInKindsAndOwnCode`, `TestFlatFileRefusesSettingsBesideConfig` → slice 3; the effective-definition tests (`TestInlineDefinitionIsItsOwnEffectiveDefinition` onward) → slice 4 |
+| `event_target_test.go` | partly, slice 1: every validation test (`DefinitionValidationTest`). **Slice 3:** `TestFileRoundTripOfTheNewFields`, `TestFileRefusesAnUnknownTargetField` (`IngestionFileTest#theNewFieldsRoundTrip`). `TestEventTargetIgnoresTheEntrysTargetURL` → slice 4 |
+| `config_test.go` | partly, slice 1: the reference tests (`TestReference*` but the file-form ones, `TestDeliveryUrlMayBeLeftOutOnlyByAReference`). **Slice 3:** `TestReferenceInTheFlatFileForm`, `TestReferenceInTheFileFormForBuiltInKindsAndOwnCode`, `TestFlatFileRefusesSettingsBesideConfig` (`IngestionFileTest#aReferenceInTheFlatForm`); the effective-definition tests (`TestInlineDefinitionIsItsOwnEffectiveDefinition` onward) → slice 4 |
 | `hardening_test.go` | partly, slice 1: `TestCheckSourceHost`, `TestValidate_SourceAddresses` (`SourceAddressGuardTest`), `TestSteersSecrets_ExtensionSettings`, `TestSteersSecretsExcept_ExtensionSettings`, `TestUsesRuntimeIdentity`, the validation half of `TestSftpHostKey` (`SecretSteeringTest`), `TestCarriedKinds` (`SourceKindsTest`). **Slice 2:** `TestCheckAuthor`, `TestCheckAuthor_SuppliedSecrets`, `TestRequireKindPermission_*`, the authoring half of `TestSftpHostKey` (`IngestionAuthoringTest`). `TestStripNUL` → slice 5 |
 | `runtime_test.go` | partly, slice 1: `TestCarries`, `TestRunKind` (`SourceKindsTest`). `TestSupportedContract`, `TestTestRequest_EffectiveStatus` → slice 5 |
 | `repository_pg_test.go` | **ported**: slice 1 every `TestRepository_*` (`IngestionRepositoryTest`); slice 2 every `TestResolver_*` (`IngestionResolverTest`) |
@@ -92,7 +92,7 @@ Tests of package `ingestion`:
 | `application_type_pg_test.go` | **ported, slice 2** (`ApplicationTypeGuardTest`; with Go `d061e387`'s type on update, which Java did not have) |
 | `reach_test.go` | **ported, slice 2** (`IngestionReachTest`) |
 | `config_schema_test.go` | partly, slice 1: `TestParseSettingFieldsOfWhatARuntimeReports` (in `SecretSlotsTest`). The `TestCheckSettings*` tests → slice 4 |
-| `file_test.go`, `set_test.go` | slice 3 |
+| `file_test.go`, `set_test.go` | **ported, slice 3** (`IngestionFileTest`, test for test; `IngestionFileGoVectorsTest` holds the reader and writer to Go's answers) |
 | `config_pg_test.go` | slice 4 |
 | `runtime_pg_test.go`, `fairshare_pg_test.go`, `fairshare_test.go`, `hardening_pg_test.go`, `robustness_pg_test.go` | slice 5 |
 | `trace_test.go`, `trace_pg_test.go` | slice 6 |
@@ -101,11 +101,11 @@ Tests of package `ingestion`:
 
 | File | Lines | Slice |
 |---|---|---|
-| `events.go` | 371 | **partly, slice 2**: the eight events of its operations (`IngestionEvents`); `IngestionManaged`, the set events → 3; `IngestionConfigSet`/`Deleted` → 4; the trace events → 6 |
+| `events.go` | 371 | **partly, slice 2**: the eight events of its operations (`IngestionEvents`); **slice 3**: `IngestionManaged`, `IngestionSetApplied`, `IngestionSetReleased`; `IngestionConfigSet`/`Deleted` → 4; the trace events → 6 |
 | `load.go` | 150 | **ported, slice 2** (`operations/Access`) |
 | `create.go`, `update.go`, `save.go`, `version.go`, `delete.go`, `pause.go` | 92, 110, 129, 138, 40, 121 | **ported, slice 2**; `pause.go`'s `requireReady` checks the entry, its secret check → 4 |
 | `dismiss.go` | 77 | **ported, slice 2** |
-| `set_apply.go`, `set_release.go` | 479, 77 | 3 |
+| `set_apply.go`, `set_release.go` | 479, 77 | **ported, slice 3** (`ApplySet`, `ReleaseSet`) |
 | `config.go` | 521 | 4 |
 | `trace.go` | 178 | 6 |
 
@@ -113,13 +113,13 @@ Tests of package `ingestion`:
 
 | File | Lines | Slice |
 |---|---|---|
-| `api.go`, `dto.go` | 641, 441 | **partly, slice 2**: every route but `getIngestionDefinition` (YAML → 3); `dto.go` but the set (3) and test (5) shapes |
+| `api.go`, `dto.go` | 641, 441 | **partly, slice 2**: every route but `getIngestionDefinition`; `dto.go` but the set and test (5) shapes. **Slice 3:** `getIngestionDefinition`, the set shapes (`IngestionSetApi`) |
 | `tests.go` | 220 | 5 (test connection needs the runtime's pull) |
-| `sets.go` | 264 | 3 |
+| `sets.go` | 264 | **ported, slice 3** (`IngestionSetApi`) |
 | `config.go`, `secrets.go` | 211, 95 | 4 |
 | `trace.go` | 231 | 6 |
-| tests: `api_pg_test.go`, `hardening_pg_test.go`, `client_ref_test.go` | | **ported, slice 2** (`IngestionApiTest`) but the definition file's checks (3) and `TestSourceAddressGuard`'s test-connection half (5) |
-| tests: `sets_pg_test.go` | | 3 |
+| tests: `api_pg_test.go`, `hardening_pg_test.go`, `client_ref_test.go` | | **ported, slice 2** (`IngestionApiTest`), the definition file's checks **slice 3**; `TestSourceAddressGuard`'s test-connection half (5) |
+| tests: `sets_pg_test.go` | | **ported, slice 3** (`IngestionSetApiTest`, test for test) |
 | tests: `config_pg_test.go`, `config_secrets_pg_test.go`, `ready_pg_test.go` | | 4 |
 | tests: `trace_pg_test.go` | | 6 |
 
@@ -473,13 +473,206 @@ The four survivors:
 - The SDKs, the console and the parity scenarios were not regenerated or run against the new routes.
 - No native build.
 
+## Slice 3: the definition file, the export route and sets
+
+The Java commit is `INGESTION_SLICE_3_COMMIT_HASH`.
+
+Added in review before the commit: `GoYaml.onDeepStack` passes an `Error` of its work on to the
+caller (a stack that still overflowed would otherwise end the thread unseen and read as an empty
+document); `IngestionFileTest.theDeepStackPassesOnWhatItsWorkThrows`, which fails without it.
+
+### What Go this mirrors
+
+| Go | Part | State in this port |
+|---|---|---|
+| `file.go` | `File`, its JSON form, `ParseFiles` (`clients`, `clients: "*"`, flat sources), `File.YAML` | mirrored (`IngestionFile`), the YAML read and written as go-yaml v3.0.6 reads and writes it (`GoYaml`, `GoYamlEmitter`) |
+| `set.go`, `set_repository.go` | the set, its changes, applies, archive, `ChangedFields`, the repository | mirrored (`IngestionSet`, `IngestionSetRepository`, `SetArchiveStore`) |
+| `operations/set_apply.go`, `set_release.go` | apply (plan, dry run, create, change, adopt, remove, `*`), release | mirrored (`ApplySet`, `ReleaseSet`) |
+| `operations/events.go` | `IngestionManaged`, `IngestionSetApplied`, `IngestionSetReleased` | mirrored and catalogued |
+| `api/sets.go`, `dto.go`'s set shapes, `api.go`'s `getIngestionDefinition` | six set routes, the export | mirrored (`IngestionSetApi`, `IngestionApi#definition`) |
+
+### Changes
+
+- `platform/ingestion/` (new): `IngestionFile`, `GoYaml` (snakeyaml-engine's events composed and
+  decoded with go-yaml's rules: resolution, keys given twice, merges, anchors across documents, alias
+  bounds, the depth limits, `encoding/json`'s writing of the result), `GoYamlEmitter` (go-yaml's
+  encoder and the parts of libyaml's emitter a file reaches), `IngestionSet`,
+  `IngestionSetRepository`, `SetArchiveStore`; `operations/`: `ApplySet` (with Go's audit command
+  `setAuditCommand`), `ApplySetCommand`, `ReleaseSet`, `ReleaseSetCommand`, three events in
+  `IngestionEvents`; `api/`: `IngestionSetApi`, the export route in `IngestionApi`.
+- Slice 1 and 2 code touched: `Definition#changedFields`; `IngestionRepository#listManagedBy`;
+  `EntityType` `INGESTION_SET` (`ins`), `INGESTION_SET_APPLY` (`isa`), Go's prefixes.
+- `function/artifact`: `ArtifactBlobStore#delete(functionId, digest)` with the file and S3
+  implementations (the archive forgets an apply's archive; the function routes do not call it).
+- `shared/openapi/SchemaValidator`: `maxItems` (huma's, checked before the items; the first lockfile
+  array to carry one is `ApplyIngestionSetRequest.files`).
+- `seed/PlatformEventTypes`, `PlatformEventSchemas`: `managed` (in Go's place, after `version-live`),
+  `set:applied`, `set:released`, Go's schemas.
+- `server/Platform`: the set routes mounted with the ingestion routes; the archive over
+  `FC_FN_ARTIFACT_STORE` (`SetArchiveStore.none()` without one).
+- `openapi.lock.json`: 7 paths / 7 operations (`getIngestionDefinition` and the six set routes) and 11
+  schemas copied from Go's lock without `x-sdk` by a script that checks each copied entry equals Go's
+  and that the file's own format is reproduced; a patience diff is insertions only.
+- No migration (`ing_sets`, `ing_set_applies` exist since V41).
+- Tools: `tools/ingestion-go-vectors/gen-files.sh` and `files/main.go` (Go's `file.go` with go-yaml
+  v3.0.6 from the module cache, `GOPROXY=off`), resource `ingestion/go-file-vectors.jsonl.gz`.
+- Tests (new): `IngestionFileGoVectorsTest`, `IngestionFileTest`, `api/IngestionSetApiTest`. Changed:
+  `IngestionApiTest` (the export's permission and reach lines, the YAML half of
+  `TestDefinitionHistoryAndFailures`, the export of an extension source with no settings),
+  `PlatformCatalogueTest`, `SeederTest` (153 event types), `go-seed-expected.tsv` (3 eventtype, 3
+  schema rows), `EmittedEventSchemaTest` (153 emitters; `managedBy` and `goingBackTo` may be
+  absent), `LockfileTest` (207 paths, 277 operations), `LockfileCoverageTest` (21 ingestion routes),
+  `SchemaValidationTest` (`maxItems`), `FileArtifactBlobStoreTest`, `S3ArtifactBlobStoreTest` (delete),
+  `FunctionArtifactUploadApiTest` (its delegating store implements delete).
+
+### How the parity was checked
+
+`gen-files.sh` records Go's answers for 1,691 files and 2,422 writes (`docs/spec/ingestion.md` §9.5).
+`IngestionFileGoVectorsTest` replays them: every file reads to the same files (their JSON form byte for
+byte) or is refused for the same document, with the same words where they are the platform's own or
+emulated (the identity's types, the values `encoding/json` refuses, go-yaml's decoding errors), and
+each file read and each definition is written byte for byte as Go writes it; what Go reads back as the
+same file this port does too. Byte identity matters for no comparison or digest (nothing hashes the
+YAML; a set archive is JSON, hashed by Go's bytes, which this port writes the same).
+
+### Go tests and their Java homes
+
+| Go | Java |
+|---|---|
+| `file_test.go` (14 tests) | `IngestionFileTest`, test for test |
+| `set_test.go` (5 tests) | `IngestionFileTest` (`theJsonFormRoundTrips`, `theJsonFormKeepsAnUnsaidActiveUnsaid`, `theArchiveIsContentAddressed`, `changedFieldsAreNamedInTheFilesOrder`, `aSetName`) |
+| `event_target_test.go` `TestFileRoundTripOfTheNewFields`, `TestFileRefusesAnUnknownTargetField` | `IngestionFileTest#theNewFieldsRoundTrip` |
+| `config_test.go` `TestReferenceInTheFlatFileForm`, `TestReferenceInTheFileFormForBuiltInKindsAndOwnCode`, `TestFlatFileRefusesSettingsBesideConfig` | `IngestionFileTest#aReferenceInTheFlatForm` |
+| `api/sets_pg_test.go` (17 tests) | `IngestionSetApiTest`, test for test |
+| `api/api_pg_test.go` the `/definition` lines of `TestPermissionMatrix`, `TestClientTierReach`; the YAML half of `TestDefinitionHistoryAndFailures` | `IngestionApiTest#permissionMatrix`, `#clientTierReach`, `#applicationScopedReach`, `#historyAndFailures` |
+
+New beyond Go: the YAML rules one by one (`IngestionFileTest`: resolution, keys twice, merges, anchors
+across documents, `%YAML`, the depth limits, empty documents, invalid UTF-8), the archive store over
+the file store, the events' data, the audit command's name, an apply's rollback of a change, a create
+and a removal when the archive cannot be kept, a forgotten archive leaving the store, `active` enforced
+only when said, the sets' lock (an apply and a release wait for it, a dry run does not), the
+application axis of reach, every answer against the lockfile's schema.
+
+### Tests
+
+Run on this tree while working: `make test-one T='io.flowcatalyst.platform.ingestion.**.*Test,IngestionSwitchIntegrationTest'`;
+the slice's new classes are `IngestionFileGoVectorsTest` (4 tests over 1,691 files, 2,422 writes and two
+large files), `IngestionFileTest` (30), `IngestionSetApiTest` (23); `IngestionApiTest` keeps 22 with
+the export's lines. Also run: `PlatformCatalogueTest`, `SeederTest`, `EmittedEventSchemaTest`,
+`LockfileTest`, `LockfileCoverageTest`, `RouteGroupTest`, `SchemaValidationTest`,
+`SchemaValidationRouteTest`, `SpecRoutesTest`, `FileArtifactBlobStoreTest`, `S3ArtifactBlobStoreTest`,
+`FunctionArtifactUploadApiTest`. The full reactor (`mvn -o clean test -fae`): server 6,885 tests with no
+failure (one skipped by design), function-host 494, fcdev 279 with the one known failure of untouched
+HEAD (`ConnectionSyncEndToEndTest`), parity 56; sdk 93, usecase 47, function-api 148, eventloop-check 16.
+
+**Mutants: 83** defined, each applied alone, the named classes run (`-Dsurefire.timeout=600`), the
+file restored from a copy outside the repository (runner and definitions kept in the session's scratch
+directory, not committed). One (B1) did not compile as first written and was rerun corrected. **82
+killed, 1 survived.** Seven survivors of the first run were killed by tests added for them: Y9 (the
+`%YAML` rule was checked in two places; one was removed), Y14 (a merge key keeps a mapping
+text-keyed: `IngestionFileTest#mergeKeysAnchorsAndAliases`), Y21 (anchor names: `#anAliasMayName…`),
+A4 (a hand-made draft adopted with `changed: [live]`: `IngestionSetApiTest#aDraftIsAdoptedAndMadeLive`),
+A16 (an item's application and client required before anything resolves), S7 (an apply recorded
+without an archive: `#anApplyWithoutAnArchiveIsNotKept`), SR2 (sets listed by name, not by age).
+
+| Mutants | Killed by |
+|---|---|
+| reader: YAML 1.1 flags; underscores kept; a leading 0 not octal; timestamps not resolved; a timestamp's trailing zeros; a key twice allowed; a merged key over the mapping's own; anchors forgotten per document; `%YAML 1.2` taken; reader and JSON depth bounds; NaN written; whole-number map keys refused; a merge key making the map general; 1e400 a float; `!!binary` not decoded; a self-containing alias; flow depth unbounded; deep documents on the caller's stack (a StackOverflowError); anchor names (Y1–Y14, Y16–Y21) | `IngestionFileGoVectorsTest`, `IngestionFileTest` |
+| file: clients compared by case; `*` in a list; a built-in kind unflattened; a flat reference wrapped; `active` of the wrong type; an unsaid `active` written; `keepFailedPayloads` always written; an extension source with no settings rendered; fields out of order; multi-line text not literal (F1–F10) | the same, and `IngestionApiTest#historyAndFailures` (F8) |
+| emitter: single quotes for text that reads as another type; no strip chomping; no indent inside a sequence item; ` #` not an indicator; libyaml's BOM quirk dropped; lower-case escapes; long keys simple; an empty sequence as a block; no `...` after kept breaks (E1–E9) | `IngestionFileGoVectorsTest` |
+| apply: a dry run writes; an apply changing nothing recorded; another set's ingestion taken; a draft adopted unchanged; `active` not enforced; a referencing source created running; an unchanged adoption emitting `updated`; a version saved whatever changed; the same ingestion twice; client reach, application reach, `*` below anchor, a removal out of reach unchecked; an archive failure ignored; errors not naming the item; an item's application not required; the sets' lock not taken; adoptions counted as changes; removals not done; `active: false` not created paused (A1–A20) | `IngestionSetApiTest` |
+| release: out of reach; the owner kept; no lock (R1–R3) | `IngestionSetApiTest` (the lock: `#anApplyWaitsForTheSetsLockAndADryRunDoesNot`) |
+| routes: sets read below anchor tier or by an application's account; apply needing only view; a forgotten archive kept; a re-apply not saying where it goes back to; a path counted in characters; an apply without an archive read; a lost archive read as empty; release with no permission (S1–S9) | `IngestionSetApiTest` |
+| repository: eleven applies kept; sets by id; applies oldest first (SR1–SR3) | `IngestionSetApiTest` |
+| export: the client by id; `active` left out; not typed YAML; reach ignored (X1–X4) | `IngestionApiTest` |
+| archive JSON: a null `goingBackTo` written; a time without its fraction (SET1, SET2); `maxItems` not enforced (SV1); a blob delete deleting nothing (B1) | `IngestionFileTest`, `SchemaValidationTest`, `FileArtifactBlobStoreTest` |
+
+The survivor, equivalent: **Y15, a quoted scalar resolved like a plain one.** The parser already tags a
+quoted (or literal, or folded) scalar `!!str`, also under the non-specific tag `!`, and resolving under
+`!!str` answers the text, so the decoder's `indicatedString` shortcut and the resolver agree on every
+input. Go has the same two paths; kept as Go has it.
+
+### Deviations from Go
+
+1. **YAML 1.1 line breaks.** U+0085, U+2028 and U+2029 are line breaks to go-yaml (libyaml, YAML 1.1)
+   and text to snakeyaml-engine (YAML 1.2). A file whose text holds one in a quoted or plain scalar
+   reads otherwise: Go's own writer puts such a character raw into single-quoted text, which reads back
+   here with the next line's indentation inside the value (3 write vectors).
+2. **A tab as the separator after an indicator** (`kind:\tsftp`) is read by go-yaml and refused here by
+   snakeyaml-engine (1 vector).
+3. **Double-quoted escapes**: `\/` is read here (YAML 1.2) and refused by go-yaml; `\L` and `\P` are
+   refused here and read by go-yaml (16 vectors).
+4. **An alias name followed by `:` in a flow mapping** (`{*x: 1}`): libyaml ends the name at `:`,
+   snakeyaml-engine reads it into the name; both refuse the file (the alias names nothing), with other
+   words (1 vector). Anchor and alias names are held to libyaml's characters here: a name holding
+   `:` (`&a:b x`, which libyaml ends at `:` and reads on) is refused.
+5. **An extension source with no settings is not written**: Go writes one it holds as an empty map (a
+   flat source just read from YAML) and refuses one it holds as a missing map (any definition read back
+   from storage or JSON, so every export); this port cannot hold the two apart and refuses both (1 file
+   and 3 write vectors). Server-visible behaviour is Go's (the export answers 500 `MARSHAL`); a future
+   `fcdev ingest export` of a file just read would refuse where Go writes.
+6. **`-0`** in an extension setting reads as `0` (slice 1's deviation; 1 file and 1 write vector).
+7. **The words of a YAML syntax error** are snakeyaml-engine's (`found character '\t(TAB)' that cannot
+   start any token`), compared only as a refusal of the same document; go-yaml's decoding errors
+   (`cannot decode`, keys given twice, merges, anchors, aliasing, `%YAML`, depth) are Go's word for word.
+   The `encoding/json` error for a map key that is not text is emulated with its JSON pointer and offset
+   and compared loosely.
+8. **Bytes that are not UTF-8** are refused before any document is read (`document 1: yaml: invalid
+   leading UTF-8 octet`); libyaml refuses where its reader reaches them, and also reads UTF-16 with a
+   byte-order mark, which this port does not.
+9. **Two identity fields of the wrong type**: Go reads them from a map, so either may be reported; this
+   port reports the first of application, client, code, active.
+10. **`managed` leaves `managedBy` out once released** (Go writes `null`): every event of this port
+    drops a null; the catalogued schema admits both.
+11. **Without `FC_FN_ARTIFACT_STORE`** an apply that would record itself, and every read of an archive,
+    answers 500 `INGESTION_SET_ARCHIVE_UNAVAILABLE` (a dry run works). Go always has a store (a local
+    directory by default). And where Go keeps an archive at `sha256/ab/<digest>` of its functions store,
+    this port keeps it at `ingestion_set_archives/<digest>` of its artifact store, so a Go and a Java
+    server never read each other's archives (their stores are configured apart anyway).
+12. As in slice 2: huma's 422 is 400 `VALIDATION` (an item's unknown field, more than 500 files), an
+    unreadable apply summary is 500 `CORRUPT_ROW`, and the request body limit is 1,000,000 bytes
+    (huma's is 1 MiB).
+
+### Found in Go and mirrored as it is
+
+- **Exporting an ingestion whose extension source has no settings answers 500** (`marshalTagged` of a
+  nil map writes `{"kind":"mix",ull`).
+- **A set apply makes its versions live without the promote permission**: creates and changes are
+  saved live for any holder of `platform:ingestion:set:apply` who passes the authoring checks, where a
+  create or update by hand without promote is a draft (owner ruling 2026-10-25).
+- **The files limit of 2,000,000 bytes is unreachable**: the route keeps huma's 1 MiB body limit.
+- **Go's writer writes some files its reader refuses**, all definitions validation already refuses or
+  that cannot be told apart flat: a custom source whose type is a built-in kind (`kind: http` written
+  flat reads back as the built-in), a custom setting named `kind` (written twice), an `http`,
+  `api-poll` or `database-poll` source with `auth: null`, text starting with a tab and holding a line
+  break (a literal block go-yaml cannot read back). This port writes the same bytes.
+- **Release does not touch the set** (`updated_at` changes only on an apply), and releasing a set that
+  owns nothing still emits `set:released` with 0.
+
+### Decisions for the owner
+
+1. **Exporting an extension source with no settings**: keep Go's 500, or write `kind: <type>` alone
+   (both platforms).
+2. **A set apply and promote**: keep (the set permission is the authority to make live) or make a
+   set's versions drafts for a caller without promote, as a create by hand.
+3. **Sets without an artifact store**: keep the 500, or default `FC_FN_ARTIFACT_STORE` for fc-server
+   as Go defaults its store to a local directory (fcdev already sets one).
+
+### Not verified
+
+- No Go process read a Java-written archive or set row; the archive's bytes are Go's by construction
+  (and the digest test), not by a Go read.
+- The S3 store's delete is tested against the fake S3 only.
+- `fcdev ingest` (which reads files with this reader) is not ported; the reader is exercised by the
+  vectors and the tests only.
+
 ## The remaining slices
 
 | Slice | Scope | Depends on |
 |---|---|---|
 | 2 | **done** (above) | 1 |
-| 3 | `file.go` (YAML: `jackson-dataformat-yaml` is already a dependency; go-yaml v3's 1.2 scalars and node styles must be matched), `set.go`, `set_repository.go`, `set_apply.go`, `set_release.go`, `api/sets.go`, the definition export route (`getIngestionDefinition`, with Go's `TestPermissionMatrix`/`TestClientTierReach` lines for it), the events `managed`, `set:applied`, `set:released` (catalogue them) | 2 |
-| 4 | `config.go` (replace `ConfigEntries` with the real read; `Resolved` exists), the rest of `config_schema.go` (`CheckSettings`: runtime-reported patterns are RE2), `secrets.go`'s `SecretNamesOf`, `operations/config.go`, `api/config.go`, `api/secrets.go`, the reserved `ingest` section in platform config, resume's secret check (`ResumeIngestion.requireReady`), the redaction of `config` for viewers (now observable), the events `config-set` (mind `secretsSet` vs Go's schema) and `config-deleted` | 2 (`LiveKinds` is done) |
+| 3 | **done** (above) | 2 |
+| 4 | `config.go` (replace `ConfigEntries` with the real read; `Resolved` exists), the rest of `config_schema.go` (`CheckSettings`: runtime-reported patterns are RE2), `secrets.go`'s `SecretNamesOf`, `operations/config.go`, `api/config.go`, `api/secrets.go`, the reserved `ingest` section in platform config, resume's secret check (`ResumeIngestion.requireReady`), the redaction of `config` for viewers (now observable), the events `config-set` (mind `secretsSet` vs Go's schema) and `config-deleted`. Slice 3 learned: a set apply judges each item on its effective definition through `Access.checkAuthor` and resolves the effective target, so the real read changes what an apply refuses (an INVALID entry) and warns (`CONFIG_MISSING` in a change's `warnings`, tested today); `ApplySet.createActive` creates a referencing source paused. Also found: `Json.MAPPER` refuses JSON nested deeper than 500 (Jackson's default), so a stored definition whose settings nest deeper, which Go reads to 10,000, would read here as a corrupt row; the definition file's reader uses a mapper without that limit (`IngestionFile.DEEP`) | 2 (`LiveKinds` is done), 3 |
 | 5 | `runtime.go`, `lease.go`, `jobs.go`, `release.go`, `report.go`, the writes of `failures.go` (`StripNUL`; `IngestionFailure`/`Category` exist), `secretfetch.go`, `testrequest.go`, `activity.go`, `kinds.go`'s `rememberRequirements`, `FC_INGESTION_LEASE_SECONDS` (pass it to `IngestionRuntimeKinds`), `runtimeapi/*` but traces, `api/tests.go` (and `TestSourceAddressGuard`'s test half) | 2, 4 (the effective definition), the payload table (done) and `shared.secretref` (done) |
 | 6 | `trace.go`, `repository_trace.go`, `operations/trace.go`, `api/trace.go`, `runtimeapi/traces.go` | 5 |
 | 7 | `retention.go`, `unheld.go` (and the second `runtimeNotice` in `IngestionApi.runtimeNotices`), the metrics registry, the prune of `foreign_key_cleanup_pg_test.go` | 5, 6 |

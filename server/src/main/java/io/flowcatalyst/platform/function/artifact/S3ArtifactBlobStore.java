@@ -97,6 +97,17 @@ public final class S3ArtifactBlobStore implements ArtifactBlobStore {
     }
 
     @Override
+    public void delete(String functionId, Digest digest) throws ArtifactException {
+        String key = objectKey(functionId, digest);
+        try {
+            client.deleteObject(DeleteObjectRequest.builder().bucket(bucket).key(key).build());
+        } catch (S3Exception e) {
+            if (e.statusCode() == 404) return;
+            throw new ArtifactException(new ArtifactException.Transport(e));
+        }
+    }
+
+    @Override
     public void deleteAll(String functionId) throws ArtifactException {
         String listPrefix = objectPrefix(functionId);
         try {

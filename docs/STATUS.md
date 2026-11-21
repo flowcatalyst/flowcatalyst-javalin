@@ -6,12 +6,30 @@
 > fcdev, `x-sdk`, requeue-by-filter) and how to resume are in `docs/go-mirror/PENDING.md`.
 > Read it before assuming Java matches Go `main`. The payload table (below) was mirrored as the
 > owner's exception, and after it the stale-claim takeover, the payload edit, a function's
-> `dispatch.create`, the platform-config secrets, external secret references and the first two slices
+> `dispatch.create`, the platform-config secrets, external secret references and the first three slices
 > of ingestion (below); the rest stays paused.
 
 Updated whenever a unit lands. A fresh session (human or agent) should be
 able to resume from this file + `CONVENTIONS.md` + `docs/backlog.md` +
 `docs/process/agent-prompts.md` without re-deriving anything.
+
+## Ingestion, slice 3: definition files, the export route and sets (2026-11-21)
+
+Spec `docs/spec/ingestion.md` §9, §10; ledger `docs/go-mirror/2026-11-21-ingestion.md` §"Slice 3".
+`IngestionFile`: the definition file's YAML (go-yaml v3's decoding, resolution and emitter, ported:
+`GoYaml` over snakeyaml-engine's events, `GoYamlEmitter`) and its JSON form, `clients` lists and
+`clients: "*"`, flat extension sources; held to Go's own answers for 1,691 files and 2,422 writes
+(`tools/ingestion-go-vectors/gen-files.sh`, `IngestionFileGoVectorsTest`) but the deviations the
+ledger lists (YAML 1.1 line breaks, a tab after an indicator, three double-quoted escapes, an alias
+name in a flow key, `-0`, a missing versus an empty settings map, syntax error words). `GET
+/api/ingestions/{id}/definition` answers the file. Sets: `IngestionSet`, `IngestionSetRepository`,
+`SetArchiveStore` (the archives in `FC_FN_ARTIFACT_STORE`, `ArtifactBlobStore#delete` added),
+`ApplySet` (plan and dry run, creates, changes, adoptions, removals, `*` for every client, all or
+nothing, the sets' advisory lock, ten applies kept), `ReleaseSet`, six set routes; events `managed`,
+`set:applied`, `set:released` catalogued (153 event types). The request validator gained `maxItems`.
+Lock: 207 paths, 277 operations. Open with the owner: the 500 Go answers for exporting an extension
+source with no settings (mirrored), versions a set apply makes live without promote (mirrored), and
+sets without an artifact store.
 
 ## Ingestion, slice 2: permissions, reach, authoring, resolver, operations, routes (2026-11-21)
 

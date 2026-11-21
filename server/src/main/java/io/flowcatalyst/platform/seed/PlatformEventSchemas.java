@@ -376,8 +376,13 @@ public final class PlatformEventSchemas {
         m.put("platform:ingestion:ingestion:version-saved", obj(
                 reqStr("ingestionId"), reqStr("code"), reqU32("version"), reqBool("live")));
         m.put("platform:ingestion:ingestion:version-live", obj(reqStr("ingestionId"), reqStr("code"), reqU32("version")));
+        m.put("platform:ingestion:ingestion:managed", obj(reqStr("ingestionId"), reqStr("code"), optStr("managedBy")));
         m.put("platform:ingestion:ingestion:failure-dismissed", obj(
                 reqStr("ingestionId"), reqStr("code"), reqStr("failureId"), reqStr("category")));
+        m.put("platform:ingestion:set:applied", obj(
+                reqStr("setId"), reqStr("name"), reqStr("applyId"), optStr("goingBackTo"),
+                reqU32("created"), reqU32("changed"), reqU32("adopted"), reqU32("removed")));
+        m.put("platform:ingestion:set:released", obj(reqStr("setId"), reqStr("name"), reqU32("released")));
 
         return Collections.unmodifiableMap(m);
     }

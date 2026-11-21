@@ -85,6 +85,7 @@ import java.util.function.Predicate;
 /// | GET | `/api/ingestions/{id}/versions` | view | 200 |
 /// | POST | `/api/ingestions/{id}/versions` | update (and promote when live) | 201 |
 /// | POST | `/api/ingestions/{id}/versions/{version}/live` | promote | 200 |
+/// | GET | `/api/ingestions/{id}/definition` | view | 200 (`application/yaml`) |
 /// | GET | `/api/ingestions/{id}/history` | view | 200 |
 /// | GET | `/api/ingestions/{id}/failures` | view | 200 |
 /// | POST | `/api/ingestions/{id}/failures/{failureId}/dismiss` | update | 200 |
@@ -126,6 +127,7 @@ public final class IngestionApi {
         routes.get("/api/ingestions/{id}/versions", Auth.scoped(ctx -> listVersions(ctx, s)));
         write.post("/api/ingestions/{id}/versions", Auth.scoped(ctx -> saveVersion(ctx, s)));
         write.post("/api/ingestions/{id}/versions/{version}/live", Auth.scoped(ctx -> makeLive(ctx, s)));
+        routes.get("/api/ingestions/{id}/definition", Auth.scoped(ctx -> definition(ctx, s)));
         routes.get("/api/ingestions/{id}/history", Auth.scoped(ctx -> history(ctx, s)));
         routes.get("/api/ingestions/{id}/failures", Auth.scoped(ctx -> failures(ctx, s)));
         write.post("/api/ingestions/{id}/failures/{failureId}/dismiss", Auth.scoped(ctx -> dismissFailure(ctx, s)));
@@ -250,6 +252,27 @@ public final class IngestionApi {
         int version = pathVersion(ctx);
         MakeVersionLive.of(s.services()).run(s.uow(), new MakeVersionLiveCommand(id, version), Auth.executionContext());
         ctx.json(respond(s, reload(s, id)));
+    }
+
+    /// The ingestion as a definition file, the YAML `fcdev ingest apply` reads
+    /// back (`docs/spec/ingestion.md` §9.4). The client is written by its
+    /// identifier, which ports between environments; `active` is the state it
+    /// is in. A definition that does not render (an extension's source with no
+    /// settings, as in Go) answers 500 `MARSHAL`.
+    private static void definition(Exchange ctx, State s) {
+        Checks.require(Auth.current(), Permission.INGESTION_VIEW);
+        Ingestion i = find(s, ctx.pathParam("id"));
+        Application app = s.apps().findById(i.applicationId()).orElseThrow(() ->
+                UseCaseException.internal("REPO", "application lookup failed", null));
+        Client c = s.clients().findById(i.clientId()).orElseThrow(() ->
+                UseCaseException.internal("REPO", "client lookup failed", null));
+        var file = new io.flowcatalyst.platform.ingestion.IngestionFile(app.code(), c.identifier(), i.code(), i.active(), i.definition());
+        String yaml = switch (file.yaml()) {
+            case io.flowcatalyst.sdk.result.Result.Ok<String, io.flowcatalyst.platform.ingestion.IngestionFile.RenderError>(String text) -> text;
+            case io.flowcatalyst.sdk.result.Result.Err<String, io.flowcatalyst.platform.ingestion.IngestionFile.RenderError>(var why) ->
+                    throw UseCaseException.internal("MARSHAL", "definition does not render", new IllegalStateException(why.message()));
+        };
+        ctx.contentType("application/yaml").result(yaml);
     }
 
     /// The ingestion's rows of the audit log, newest first: who did what and

@@ -69,6 +69,8 @@
 # emits, hand-added, read verbatim from Go internal/platform/seed/{roles,event_types,event_schemas}.go at
 # 88b1914e (Go also catalogues managed, config-set, config-deleted and the set and trace events, which the
 # later slices emit). A live-database re-dump was not run.
+# Ingestion slice 3 (2026-11-21): the platform:ingestion:ingestion:managed and platform:ingestion:set:{applied,released}
+# eventtype/schema rows, hand-added in Go's catalogue order, read verbatim from the same Go files at 88b1914e.
 role	platform:super-admin	Platform Super Admin	Full access to all platform operations	CODE	platform	false
 role	platform:admin	Platform Admin	Manages clients, applications, and platform configuration	CODE	platform	false
 role	platform:admin-readonly	Platform Admin Read-Only	View-only access to clients, applications, and platform configuration	CODE	platform	false
@@ -490,7 +492,10 @@ eventtype	platform:ingestion:ingestion:paused	Ingestion Paused	CURRENT	UI	false	
 eventtype	platform:ingestion:ingestion:resumed	Ingestion Resumed	CURRENT	UI	false	platform	ingestion	ingestion
 eventtype	platform:ingestion:ingestion:version-saved	Ingestion Version Saved	CURRENT	UI	false	platform	ingestion	ingestion
 eventtype	platform:ingestion:ingestion:version-live	Ingestion Version Live	CURRENT	UI	false	platform	ingestion	ingestion
+eventtype	platform:ingestion:ingestion:managed	Ingestion Managed	CURRENT	UI	false	platform	ingestion	ingestion
 eventtype	platform:ingestion:ingestion:failure-dismissed	Ingestion Failure Dismissed	CURRENT	UI	false	platform	ingestion	ingestion
+eventtype	platform:ingestion:set:applied	Ingestion Set Applied	CURRENT	UI	false	platform	ingestion	set
+eventtype	platform:ingestion:set:released	Ingestion Set Released	CURRENT	UI	false	platform	ingestion	set
 schema	platform:iam:user:created	1.0	application/schema+json	JSON_SCHEMA	CURRENT	{"$schema":"http://json-schema.org/draft-07/schema#","additionalProperties":false,"properties":{"email":{"type":"string"},"principalId":{"type":"string"}},"required":["principalId","email"],"type":"object"}
 schema	platform:iam:user:updated	1.0	application/schema+json	JSON_SCHEMA	CURRENT	{"$schema":"http://json-schema.org/draft-07/schema#","additionalProperties":false,"properties":{"name":{"type":"string"},"principalId":{"type":"string"}},"required":["principalId","name"],"type":"object"}
 schema	platform:iam:user:activated	1.0	application/schema+json	JSON_SCHEMA	CURRENT	{"$schema":"http://json-schema.org/draft-07/schema#","additionalProperties":false,"properties":{"principalId":{"type":"string"}},"required":["principalId"],"type":"object"}
@@ -640,7 +645,10 @@ schema	platform:ingestion:ingestion:paused	1.0	application/schema+json	JSON_SCHE
 schema	platform:ingestion:ingestion:resumed	1.0	application/schema+json	JSON_SCHEMA	CURRENT	{"$schema":"http://json-schema.org/draft-07/schema#","additionalProperties":false,"properties":{"code":{"type":"string"},"ingestionId":{"type":"string"}},"required":["ingestionId","code"],"type":"object"}
 schema	platform:ingestion:ingestion:version-saved	1.0	application/schema+json	JSON_SCHEMA	CURRENT	{"$schema":"http://json-schema.org/draft-07/schema#","additionalProperties":false,"properties":{"code":{"type":"string"},"ingestionId":{"type":"string"},"live":{"type":"boolean"},"version":{"minimum":0,"type":"integer"}},"required":["ingestionId","code","version","live"],"type":"object"}
 schema	platform:ingestion:ingestion:version-live	1.0	application/schema+json	JSON_SCHEMA	CURRENT	{"$schema":"http://json-schema.org/draft-07/schema#","additionalProperties":false,"properties":{"code":{"type":"string"},"ingestionId":{"type":"string"},"version":{"minimum":0,"type":"integer"}},"required":["ingestionId","code","version"],"type":"object"}
+schema	platform:ingestion:ingestion:managed	1.0	application/schema+json	JSON_SCHEMA	CURRENT	{"$schema":"http://json-schema.org/draft-07/schema#","additionalProperties":false,"properties":{"code":{"type":"string"},"ingestionId":{"type":"string"},"managedBy":{"type":["string","null"]}},"required":["ingestionId","code"],"type":"object"}
 schema	platform:ingestion:ingestion:failure-dismissed	1.0	application/schema+json	JSON_SCHEMA	CURRENT	{"$schema":"http://json-schema.org/draft-07/schema#","additionalProperties":false,"properties":{"category":{"type":"string"},"code":{"type":"string"},"failureId":{"type":"string"},"ingestionId":{"type":"string"}},"required":["ingestionId","code","failureId","category"],"type":"object"}
+schema	platform:ingestion:set:applied	1.0	application/schema+json	JSON_SCHEMA	CURRENT	{"$schema":"http://json-schema.org/draft-07/schema#","additionalProperties":false,"properties":{"adopted":{"minimum":0,"type":"integer"},"applyId":{"type":"string"},"changed":{"minimum":0,"type":"integer"},"created":{"minimum":0,"type":"integer"},"goingBackTo":{"type":["string","null"]},"name":{"type":"string"},"removed":{"minimum":0,"type":"integer"},"setId":{"type":"string"}},"required":["setId","name","applyId","created","changed","adopted","removed"],"type":"object"}
+schema	platform:ingestion:set:released	1.0	application/schema+json	JSON_SCHEMA	CURRENT	{"$schema":"http://json-schema.org/draft-07/schema#","additionalProperties":false,"properties":{"name":{"type":"string"},"released":{"minimum":0,"type":"integer"},"setId":{"type":"string"}},"required":["setId","name","released"],"type":"object"}
 application	APPLICATION	platform	FlowCatalyst Platform	Core platform — its own OpenAPI document is published here as one of the applications	true
 process	platform:fulfilment:on-demand-flow	On-Demand Fulfilment Flow	CURRENT	CODE	platform	fulfilment	on-demand-flow	mermaid	{example,fulfilment,platform}
 idp	internal	Internal Authentication	INTERNAL	false	false

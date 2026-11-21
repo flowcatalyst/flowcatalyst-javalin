@@ -92,6 +92,22 @@ class FileArtifactBlobStoreTest {
     }
 
     @Test
+    void deleteRemovesOneBlobAndLeavesTheRestAlone() throws Exception {
+        var store = store(dir);
+        Path a = Files.writeString(dir.resolve("a.bin"), "a", StandardCharsets.UTF_8);
+        store.put("fn1", digest(HEX_A), a);
+        store.put("fn1", digest(HEX_B), a);
+        store.put("fn2", digest(HEX_A), a);
+
+        store.delete("fn1", digest(HEX_A));
+
+        assertThat(store.exists("fn1", digest(HEX_A))).isFalse();
+        assertThat(store.exists("fn1", digest(HEX_B))).as("the function's other blob stays").isTrue();
+        assertThat(store.exists("fn2", digest(HEX_A))).as("another function's blob of the same digest stays").isTrue();
+        assertThatCode(() -> store.delete("fn1", digest(HEX_A))).as("deleting what is gone is no error").doesNotThrowAnyException();
+    }
+
+    @Test
     void deleteAllOfAFunctionWithNoBlobsIsANoOp() {
         var store = store(dir);
         assertThatCode(() -> store.deleteAll("neverUploaded")).doesNotThrowAnyException();

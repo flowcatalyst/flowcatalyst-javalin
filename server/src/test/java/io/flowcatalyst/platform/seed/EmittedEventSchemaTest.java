@@ -78,6 +78,10 @@ class EmittedEventSchemaTest {
             Map.entry("platform:admin:platform-config:property-deleted", Set.of("clientId")),
             // no previous secret kept
             Map.entry("platform:admin:oauth-client:secret-rotated", Set.of("previousSecretExpiresAt")),
+            // released by its set (Go writes null; this port leaves it out)
+            Map.entry("platform:ingestion:ingestion:managed", Set.of("managedBy")),
+            // a new apply, not a going back to an earlier one
+            Map.entry("platform:ingestion:set:applied", Set.of("goingBackTo")),
             // the platform-catalogue sync: no application, no code list
             Map.entry("platform:admin:roles:synced", Set.of("applicationCode", "syncedCodes")),
             // optional FIFO key; a platform-scoped job has no client
@@ -262,12 +266,16 @@ class EmittedEventSchemaTest {
         m.put(IngestionEvents.VERSION_SAVED, IngestionEvents.IngestionVersionSaved.class);
         m.put(IngestionEvents.VERSION_LIVE, IngestionEvents.IngestionVersionLive.class);
         m.put(IngestionEvents.FAILURE_DISMISSED, IngestionEvents.IngestionFailureDismissed.class);
+        // Slice 3: the set events and the change of owner.
+        m.put(IngestionEvents.MANAGED, IngestionEvents.IngestionManaged.class);
+        m.put(IngestionEvents.SET_APPLIED, IngestionEvents.IngestionSetApplied.class);
+        m.put(IngestionEvents.SET_RELEASED, IngestionEvents.IngestionSetReleased.class);
         return m;
     }
 
     @Test
     void everyCataloguedCodeIsSampled() {
-        assertThat(EMITTERS).hasSize(150);
+        assertThat(EMITTERS).hasSize(153);
         Set<String> catalogued = PlatformEventTypes.all().stream()
                 .map(PlatformEventTypes.Definition::code).collect(Collectors.toCollection(TreeSet::new));
         assertThat(new TreeSet<>(EMITTERS.keySet())).isEqualTo(catalogued);

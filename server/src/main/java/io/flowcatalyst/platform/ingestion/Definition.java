@@ -75,6 +75,28 @@ public record Definition(String name, boolean keepFailedPayloads, Source source,
         return normalised().toJsonText().equals(other.normalised().toJsonText());
     }
 
+    /// What differs between this definition and `other`, named in the order
+    /// the fields are listed in a file (`name`, `keepFailedPayloads`,
+    /// `source`, `split`, `target`): a set apply records it for a change or an
+    /// adoption. Source, split and target differ when their JSON differs, so a
+    /// default written out (a target kind of `DISPATCH_JOB`) is a difference
+    /// here though [#sameAs] calls the two the same, as in Go.
+    public List<String> changedFields(Definition other) {
+        List<String> changed = new java.util.ArrayList<>();
+        if (!name.equals(other.name)) changed.add("name");
+        if (keepFailedPayloads != other.keepFailedPayloads) changed.add("keepFailedPayloads");
+        if (!GoJson.write(DefinitionCodec.encodeNullable(source)).equals(GoJson.write(DefinitionCodec.encodeNullable(other.source)))) {
+            changed.add("source");
+        }
+        if (!GoJson.write(DefinitionCodec.encodeNullable(split)).equals(GoJson.write(DefinitionCodec.encodeNullable(other.split)))) {
+            changed.add("split");
+        }
+        if (!GoJson.write(DefinitionCodec.encode(target)).equals(GoJson.write(DefinitionCodec.encode(other.target)))) {
+            changed.add("target");
+        }
+        return List.copyOf(changed);
+    }
+
     private Definition normalised() {
         Target t = target;
         if (t.kind().equals(Target.Kind.DISPATCH_JOB.name())) {

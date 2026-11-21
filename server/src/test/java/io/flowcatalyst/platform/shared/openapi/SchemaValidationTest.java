@@ -137,6 +137,19 @@ class SchemaValidationTest {
         assertThat(errors).extracting("message").containsExactly("expected length >= 3");
     }
 
+    /// huma checks the length before the items, so an array too long and
+    /// holding a bad item reports both, the length first.
+    @Test
+    void maxItems() {
+        var errors = validate("""
+                {"type":"array","maxItems":2,"items":{"type":"string"}}
+                """, "[\"a\",\"b\",3]");
+        assertThat(errors).extracting("message").containsExactly("expected array length <= 2", "expected string");
+        assertThat(validate("""
+                {"type":"array","maxItems":2,"items":{"type":"string"}}
+                """, "[\"a\",\"b\"]")).as("at the limit").isEmpty();
+    }
+
     @Test
     void maxLength() {
         var errors = validate("""

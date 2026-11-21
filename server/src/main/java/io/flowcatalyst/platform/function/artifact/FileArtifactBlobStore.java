@@ -85,6 +85,15 @@ public final class FileArtifactBlobStore implements ArtifactBlobStore {
     }
 
     @Override
+    public void delete(String functionId, Digest digest) throws ArtifactException {
+        try {
+            Files.deleteIfExists(pathOf(functionId, digest));
+        } catch (IOException e) {
+            throw new ArtifactException(new ArtifactException.Transport(e));
+        }
+    }
+
+    @Override
     public void deleteAll(String functionId) throws ArtifactException {
         Path functionDir = dir.resolve(ArtifactBlobKeys.validateFunctionId(functionId));
         if (!Files.isDirectory(functionDir)) {

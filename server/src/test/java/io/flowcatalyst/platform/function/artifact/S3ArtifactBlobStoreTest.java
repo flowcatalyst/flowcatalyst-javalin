@@ -140,6 +140,26 @@ class S3ArtifactBlobStoreTest {
         }
     }
 
+    @Test
+    void deleteRemovesOneObjectAndLeavesTheRestAlone() throws Exception {
+        var store = new S3ArtifactBlobStore(client(), "my-bucket", "fn-artifacts");
+        byte[] a = "one".getBytes(StandardCharsets.UTF_8);
+        Digest digestA = digestOf(a);
+        Digest digestB = digestOf("two".getBytes(StandardCharsets.UTF_8));
+        Path fileA = Files.writeString(Files.createTempFile("s3-src-", ".bin"), "one", StandardCharsets.UTF_8);
+        Path fileB = Files.writeString(Files.createTempFile("s3-src-", ".bin"), "two", StandardCharsets.UTF_8);
+        store.put("fnOne", digestA, fileA);
+        store.put("fnOne", digestB, fileB);
+        store.put("fnTwo", digestA, fileA);
+
+        store.delete("fnOne", digestA);
+
+        assertThat(store.exists("fnOne", digestA)).isFalse();
+        assertThat(store.exists("fnOne", digestB)).as("the function's other object stays").isTrue();
+        assertThat(store.exists("fnTwo", digestA)).as("another function's object of the same digest stays").isTrue();
+        store.delete("fnOne", digestA); // deleting what is gone is no error
+    }
+
     /// Reaches into the fake's own object map via a raw HEAD, independent of
     /// `S3ArtifactBlobStore#exists` — a key-layout assertion must not go
     /// through the very method whose key-building it is trying to pin.

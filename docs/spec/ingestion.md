@@ -330,7 +330,7 @@ the same. Regenerate after a Go change to the model and see what moved.
 
 ## 7. Not here (later slices)
 
-The definition file (YAML) and its export route, sets, config entries and the effective definition
+Config entries and the effective definition
 (with the secrets a resume checks and what the answer shows of an entry), the runtime API (poll,
 leases, fair share, report, state, jobs, secrets, tests, `FC_INGESTION_LEASE_SECONDS`), retention,
 traces, metrics and the unheld count (the other half of a runtime notice), the pages, the SDKs and
@@ -397,15 +397,11 @@ message group `platform:ingestion:<id>`; data field for field Go's:
 | `…:ingestion:version-live` | `ingestionId, code, version` | make live (and a save that matched a draft) |
 | `…:ingestion:failure-dismissed` | `ingestionId, code, failureId, category` | dismiss |
 
-Catalogued (event type and `1.0` schema) because they are emitted. Go also catalogues, and later
-slices will emit and catalogue: `platform:ingestion:ingestion:managed` (`ingestionId, code,
-managedBy?`), `:config-set` (`ingestionId, code, key, settings[], ingestions[]`; `secretsSet` is
-emitted but not in Go's schema), `:config-deleted` (`ingestionId, code, key, ingestions[]`),
-`platform:ingestion:set:applied` (`setId, name, applyId, goingBackTo?, created, changed, adopted,
-removed`), `platform:ingestion:set:released` (`setId, name, released`), `platform:ingestion:trace:enabled`
+Catalogued (event type and `1.0` schema) because they are emitted; slice 3 adds `managed` and the
+two set events (§10.7). Go also catalogues, and later slices will emit and catalogue: `:config-set` (`ingestionId, code, key, settings[], ingestions[]`; `secretsSet` is
+emitted but not in Go's schema), `:config-deleted` (`ingestionId, code, key, ingestions[]`), `platform:ingestion:trace:enabled`
 (`ingestionId, code, windowId, windowSecs, sampleEverySecs, hardStop?`), `:trace:disabled`
-(`ingestionId, code, windowId`). Set events have subject `platform.ingestion-set.<id>` and group
-`platform:ingestion-set:<id>`.
+(`ingestionId, code, windowId`).
 
 ### 8.4 Reach (`IngestionReach`)
 
@@ -543,6 +539,7 @@ version, which is 0 for a draft (Go's answer; see the ledger).
 | `GET /api/ingestions/{id}/versions` | view | 200 `{versions}` newest first, `live` (= the live number), `draft` (above it), `digest` |
 | `POST /api/ingestions/{id}/versions` | update, and promote when `live` | 201 `IngestionVersionResponse` with `save` and `warnings` |
 | `POST /api/ingestions/{id}/versions/{version}/live` | promote | 200 `IngestionResponse` |
+| `GET /api/ingestions/{id}/definition` | view | 200 `application/yaml`: the definition file (§9.4) |
 | `GET /api/ingestions/{id}/history` | view | 200 `{entries: [{id, operation, principalId?, principalName?, details, performedAt}], hasMore}` from the audit log (entity `Ingestion`), newest first, `limit` (default 50, ≤ 200), `offset` |
 | `GET /api/ingestions/{id}/failures` | view | 200 `{failures, nextCursor?, hasMore}`; `after`, `limit`, `undismissed` (Go's `ParseBool`), `category` |
 | `POST /api/ingestions/{id}/failures/{failureId}/dismiss` | update | 200 `IngestionFailureResponse` |
@@ -561,14 +558,13 @@ updatedAt`. `config` shows an entry's settings only to a holder of update (§8.7
 runtime carries; Go's second notice (a polled ingestion no runtime has held since a time) needs the
 unheld count (slice 7) and is never set here. `notices`/`latestNotice*` are §8.9's.
 
-Not here: `GET /api/ingestions/{id}/definition` (the YAML file, slice 3), `/config` and `/secrets`
-(slice 4), `/trace`, `/trace-log` (slice 6), `/api/ingestion-tests` (slice 5), `/api/ingestion-sets`
-(slice 3).
+Not here: `/config` and `/secrets` (slice 4), `/trace`, `/trace-log` (slice 6),
+`/api/ingestion-tests` (slice 5). The set routes are §10.6.
 
 ### 8.13 `FC_INGESTION_ENABLED`
 
-Default false for fc-server, true for fcdev (unless set), Go's defaults. On, the routes of §8.12 are
-mounted; off, none is, so each answers 404 as an unknown route. `GET /api/config/platform` and
+Default false for fc-server, true for fcdev (unless set), Go's defaults. On, the routes of §8.12 and
+§10.6 are mounted; off, none is, so each answers 404 as an unknown route. `GET /api/config/platform` and
 `/api/public/platform` answer `features.ingestion` with the value (the console shows its ingestion
 pages only then). The permissions, roles, event types and tables exist either way.
 
@@ -581,3 +577,235 @@ ingestion(s); delete them or move them to another application first" while it ow
 nothing else of the update is saved. `application:updated` keeps its data `{applicationId, name}`:
 Go also writes `type` and `previousType` there, which Go's own catalogue schema
 (`additionalProperties: false`) does not admit (ledger, slice 2).
+
+## 9. Slice 3: the definition file
+
+Source: Go `file.go` (`File`, `ParseFiles`, `File.YAML`, `AllClients`), its tests, the file-form tests
+of `event_target_test.go` and `config_test.go`, and `go.yaml.in/yaml/v3` v3.0.6 (the version Go's
+`go.mod` pins), whose decoder, resolver and emitter this port follows.
+
+### 9.1 The file (`IngestionFile`)
+
+`{application, client, code, active?, definition}`: the fields the API takes to create an ingestion,
+without what the platform adds (id, versions, times, the owning set). `application` is a code,
+`client` an id or identifier, or `*` ([`IngestionFile#ALL_CLIENTS`]): every client there is when a
+set is applied, whatever its status. `active` is `null` when the file does not say (§10.4).
+
+The JSON form (`toJson`, `fromJson`; Go `File.MarshalJSON`/`UnmarshalJSON`), which a set archive
+holds: the definition's own fields beside `application`, `client`, `code` and `active` (only when
+said), keys in a map's order (sorted, Go's byte order). Reading it checks the identity's types with
+Go's words (`code: json: cannot unmarshal number into Go value of type string`, `active: … of type
+bool`), refuses anything that is not an object (`a definition is an object`), and reads every other
+field as the definition, strictly (§3.3). Go reads the four identity fields from a map, so with two
+of them wrong either may be reported; this port names the first of application, client, code,
+active.
+
+### 9.2 Reading YAML (`IngestionFile.parseFiles`, `GoYaml`)
+
+Every YAML document of a stream, one at a time as Go's `yaml.Decoder` reads them (an error in a
+later document is found only after the earlier ones are taken); an empty document (or `~`) is
+skipped; the error names the document (`document 2: …`, counting from 1). Each document is decoded
+into Go's `any` as go-yaml v3 decodes it, then (for a mapping) its `clients` expanded and its source
+unflattened, then written as `encoding/json` writes it and read as §9.1's JSON form. The syntax is
+read by snakeyaml-engine (on the classpath through `jackson-dataformat-yaml`); composing the events
+into nodes and decoding them is go-yaml's own code, ported:
+
+- **Scalars** (`GoYaml.resolve`): `true`/`True`/`TRUE`, `false` alike are flags; `~`, `null`, `Null`,
+  `NULL` and the empty plain scalar are null; `yes`, `no`, `on`, `off`, `y`, `n` are **text** (YAML
+  1.2, not 1.1); a whole number is what Go's `strconv.ParseInt(s, 0, 64)` reads with every `_`
+  removed (`0777` octal, `0o17`, `0x1F`, `0b101`, `1_000`, `+12`), then `ParseUint` (above int64),
+  then a float of the pattern `[-+]?(\.[0-9]+|[0-9]+(\.[0-9]*)?)([eE][-+]?[0-9]+)?` (`08` is the float
+  8; `1e400`, out of range, is text); `.inf`, `-.inf`, `.nan` are floats `encoding/json` refuses
+  (`json: unsupported value: +Inf`); no sexagesimal (`1:30` is text); a timestamp
+  (`2001-12-14`, `2001-12-14t21:59:43.10-05:00`, `2001-12-14 21:59:43.10`, by Go's four layouts, the
+  day checked against the month) is a time, written as RFC 3339 text (`2001-12-14T00:00:00Z`).
+  A quoted or block scalar is text. An explicit tag is held to (`!!int abc`: `yaml: cannot decode
+  !!str \`abc\` as a !!int`; `!!float 1` is the float 1; `!!binary` is decoded base64); the
+  non-specific `!` resolves as plain; an unknown tag (`!foo bar`) keeps the text.
+- **Mappings**: a key given twice is refused by its text (`yaml: unmarshal errors:\n  line N:
+  mapping key "x" already defined at line M`; `"1"` and `1` clash); `<<` merges a mapping, an alias of
+  one or a list of them, the mapping's own keys winning, then earlier merges over later ones; a
+  mapping whose keys are not all text decodes to a map `encoding/json` writes only when each key is
+  text, a whole number or a time (`json: unsupported value: jsontext: object member name must be a
+  string within "/source" after offset N` otherwise); a list or map as a key is refused.
+- **Anchors and aliases**: an alias names the latest anchor of that name, **an earlier document's
+  included**; a collection that contains an alias of itself is refused (`anchor 'x' value contains
+  itself`); an unknown alias is refused; aliasing is bounded by go-yaml's ratio (`document contains
+  excessive aliasing`, a billion laughs refused); anchor names are libyaml's (letters, digits, `_`,
+  `-`).
+- **Directives and limits**: `%YAML` other than 1.1 is refused (`yaml: found incompatible YAML
+  document`, go-yaml's rule); flow nesting or block indentation beyond 10,000 levels is refused by the
+  reader (`yaml: line N: exceeded max depth of 10000`), a value nested beyond 10,000 by the JSON writer
+  (`exceeded max depth`); a document nested beyond 1,000 levels is decoded on a thread with a 512 MiB
+  stack (`GoYaml.onDeepStack`). No size limit (Go has none); a stream is decoded strictly as UTF-8
+  (`document 1: yaml: invalid leading UTF-8 octet`).
+
+Then, per document that is a text-keyed mapping:
+
+- **`clients`** (`expandClients`): `clients: [acme, globex]` gives one definition per client, in the
+  order listed, each with that client (as written) and everything else the same; `clients: "*"`
+  gives one whose client is `*`. Refused: `client and clients: give one or the other`; anything
+  but a non-empty list or `"*"` (`clients: a list of client ids or identifiers, at least one, or "*"
+  for every client`); an entry that is not text or is blank (`clients[n]: a client id or
+  identifier`); `*` in a list (`clients[n]: "*" is every client, written alone (clients: "*"), not
+  in a list`); the same client twice, compared trimmed and lower-cased (`clients[n]: <as written> is
+  listed twice`).
+- **A flat extension source** (`unflattenSource`): a source whose `kind` is text and not one of the
+  eight built-in kinds becomes `{kind: custom, type: <kind>, settings: {every other field}}`, or
+  `{kind: custom, type: <kind>, config, …}` when it names a config entry (anything beside `config`
+  is kept for validation to refuse); `kind: custom` is read as it is.
+
+### 9.3 Writing YAML (`IngestionFile.yaml`, `GoYamlEmitter`)
+
+Fields in a fixed order: `application, client, code, name, active` (only when the file says),
+`keepFailedPayloads` (only when on), `source, split, target`; an extension's source flat (its type as
+the kind, its settings beside it, sorted), a reference to an entry flat (`kind: mix`, `config: k`).
+Each value is Go's JSON of it read as YAML nodes (object key order kept, a key given twice kept): a
+string is `!!str` (a literal block when it holds a line break), a number `!!int` or `!!float` by its
+JSON text, then go-yaml's encoder and emitter (indent 2, no line folding): the tag is dropped when the
+plain text resolves to it, and text that would read as something else (`"true"`, `"123"`, `""`,
+`"2001-12-14"`) is double-quoted; the emitter's analysis picks plain, single-quoted, double-quoted
+(escapes as libyaml writes them: `\t`, `\x01`, `\u0085`→`\N`, `\U0001F600` for any character beyond
+the BMP, and every character of a value that starts with a BOM) or literal (`|`, `|-`, `|+`, `|2`
+when it starts with a space or a break); a key longer than 128 bytes or holding a break is written
+`? key`; an empty list or map is `[]` / `{}`; a stream whose last value keeps its trailing breaks
+ends `...`. Reading the output gives the same file.
+
+Refused, as Go refuses it (`IngestionFile.RenderError`): an extension's source with no settings. Go
+holds a stored one's settings as a missing map, which its flat form cannot write (`marshalTagged` of
+a nil map); this port cannot tell a missing map from an empty one and follows the stored form.
+
+### 9.4 The export route
+
+`GET /api/ingestions/{id}/definition` (view, the ingestion's reach): 200, `Content-Type:
+application/yaml`, the file of §9.3 with the client written by its identifier (it ports between
+environments) and `active` the state the ingestion is in. 404 `INGESTION_NOT_FOUND`, 403 out of
+reach, as the other by-id reads. A definition that does not render answers 500 `MARSHAL`
+"definition does not render" (Go's answer).
+
+Nothing compares or hashes the YAML a server writes: the export is for people and `fcdev`, a set
+archive holds the JSON form (§10.3), a version's digest is of the definition's JSON. Byte identity
+with Go's text matters only for a person diffing an export, and holds (§9.5).
+
+### 9.5 Verification against Go
+
+`tools/ingestion-go-vectors/gen-files.sh` builds Go's `file.go` with the model and go-yaml v3.0.6 from
+the local module cache in a scratch module and writes `go-file-vectors.jsonl.gz`: 1,691 files (the
+Go tests' files; 160 YAML scalars, quoted forms, tags and numbers put into a name, a port, a batch
+size, a duration, a flag, an extension setting, `active` and `code`; keys given twice; anchors,
+aliases and merges; directives; empty and several documents; tabs, CRLF, a BOM, control characters
+and invalid UTF-8; flow and block nesting to 10,001; a billion laughs; every `clients` shape; flat
+sources) with what `ParseFiles` answers and what `YAML` writes for each file read; 2,422 writes (every
+definition the model vectors parse, and 125 strings that need quoting, a block or a complex key, as a
+value, a key and a name); and two large files (1,000 and 20,000 settings) by digest.
+`IngestionFileGoVectorsTest` holds this port to every one, but for the deviations the ledger lists
+(slice 3), each counted so that a fix or a new difference shows.
+
+## 10. Slice 3: sets
+
+Source: Go `set.go`, `set_repository.go`, `set_test.go`, `operations/set_apply.go`,
+`operations/set_release.go`, the set events of `operations/events.go`, `api/sets.go`, the set shapes
+of `api/dto.go`, `api/sets_pg_test.go`; `docs/ingestion-design.md` section 5.
+
+### 10.1 The model (`IngestionSet`)
+
+A set (`ins_…`, `ing_sets`) is a named group of ingestions applied together from definition files;
+it owns what it applied (`managed_by` on each) until it is released, and an owned ingestion is
+read-only meanwhile (409 `INGESTION_SET_OWNED`, §8.10; pausing and resuming stay). A name is
+`^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$`. An apply (`isa_…`, `ing_set_applies`) records `archive_uri`
+(the archive's sha256, hex), `summary` (`{items, files, goingBackTo?, changes}`), `applied_by`,
+`applied_at`; the newest 10 ([`IngestionSet#MAX_APPLIES`]) are kept.
+
+A change (`SetChange`): `{application, client (identifier), code, action, ingestionId?, changed[],
+warnings?}`, `action` one of `CREATE` (not there: created, owned), `CHANGE` (owned and different: the
+next live version), `ADOPT` (there, made by hand: taken in, changed if it differs), `UNCHANGED`,
+`REMOVE` (owned and no longer listed: deleted). `changed` names, in a file's order, `name`,
+`keepFailedPayloads`, `source`, `split`, `target` (by their JSON: a default written out is a
+change, `Definition#changedFields`), then `active` when the file says another state, or `live` for a
+draft (nothing live) that reads the same.
+
+### 10.2 The repository (`IngestionSetRepository`)
+
+By name; names by ids; the list by name with how many ingestions each owns; the applies newest first
+(`applied_at`, then id); one apply; inside the transaction: the sets' lock
+(`pg_advisory_xact_lock(hashtext('ingestion-sets'))`, Go's, so a Go and a Java server on one database
+wait for each other), insert, touch, and record an apply, which deletes the applies beyond the newest
+10 and answers their archive digests. `IngestionRepository#listManagedBy`: a set's ingestions by
+client and code. A summary that does not read is a corrupt row (500 `CORRUPT_ROW`).
+
+### 10.3 The archive (`IngestionSet.Archive`, `SetArchiveStore`)
+
+What an apply was given: `{set, applyId, appliedAt (RFC 3339 with nanoseconds, Go's time), appliedBy,
+goingBackTo?, items (§9.1's JSON form), files [{path, content}]}`, written as Go writes it and stored
+under the sha256 of those bytes, so Go and Java store the same archive under the same digest. The
+store is the platform's artifact store (`FC_FN_ARTIFACT_STORE`, `file://` or `s3://`), under its own
+name `ingestion_set_archives` beside the function artifacts (`ArtifactBlobStore#delete` removes one
+blob). Without a store (`SetArchiveStore.none()`), an apply that would record itself and every read of
+an archive answer 500 `INGESTION_SET_ARCHIVE_UNAVAILABLE`; a dry run works.
+
+### 10.4 Apply (`ApplySet`)
+
+One transaction (`TxOperation`): the shape (400 `INGESTION_INVALID`: `name` "must be lowercase letters,
+digits and '-', at most 64"; each item as a create checks it, at `items[n].<field>`, with
+`application` and `client` required); then, unless a dry run, the sets' lock; then each item planned
+in order: its application (cached per item text), its client (`clt_` id as given, an identifier
+trimmed and lower-cased; for `*` every client by identifier, which needs a caller that reaches every
+client: 403 `SCOPE_FORBIDDEN` `client "*" is every client, which needs a caller that reaches every
+client (anchor tier)`), the client's and the application's reach, the same application, client and
+code twice (400 `INGESTION_INVALID` `items[n].code is also item m's, for the same application and
+client`), what exists, the authoring checks of a save (§8.10) and the target. A refusal keeps its kind
+and code and says where: `items[n]: ` (and `client <identifier>: ` for an every-client item). Then
+the action (§10.1); an ingestion another set owns stops the whole apply (409 `INGESTION_SET_OWNED`
+`ingestion <code> is owned by set <name>; release that set first`). Then the removals: what the set
+owns that no item planned, each in reach.
+
+A dry run, or an apply where everything is `UNCHANGED`, answers there, writing nothing. Otherwise:
+the set is created if new; each item written with its event (create: a live first version, paused
+when the file says `active: false` or, saying nothing, when its source names a config entry, owner
+ruling 2026-10-29; change or adopt: the next live version when the definition differs or nothing is
+live, the state when the file says one, the owner; an unchanged adoption emits `managed`, anything
+else `updated`); each removal deleted (`deleted`); the archive put in the store (inside the
+transaction: when it cannot be kept, 500 `INGESTION_SET_ARCHIVE_UNAVAILABLE` "what the apply was
+given could not be kept in the set archive; nothing was applied", and nothing is); the apply recorded
+and the set touched; `set:applied`. Every write's audit row records Go's command
+`setAuditCommand {name, items, files, dryRun, goingBackTo?}` (the archive holds the definitions).
+After the commit the forgotten archives are deleted from the store (a failure is a WARN).
+
+The items' versions are made live without the promote permission, as Go makes them.
+
+### 10.5 Release (`ReleaseSet`)
+
+400 `INGESTION_SET_NAME_INVALID` for a bad name; the sets' lock; 404 `INGESTION_SET_NOT_FOUND`
+"Ingestion set not found: <name>"; every owned ingestion in reach, or nothing is released; each let go
+of (owner cleared, nothing else) with `managed`; `set:released`. A set that owns nothing answers 0.
+The set row stays.
+
+### 10.6 Routes (`IngestionSetApi`)
+
+| Method, path | Permission | Answer |
+|---|---|---|
+| `GET /api/ingestion-sets` | view, a caller at anchor tier and not application-scoped (else 403 `INGESTION_SET_ANCHOR_ONLY`) | 200 `{sets: [{id, name, ingestions, createdAt, updatedAt}]}` by name |
+| `PUT /api/ingestion-sets/{name}` (`?dryRun`) | `platform:ingestion:set:apply` | 200 `IngestionSetPlanResponse` `{name, dryRun, applyId?, changes}`; body `{items: [IngestionSetItem], files?: [{path, content}]}` |
+| `GET /api/ingestion-sets/{name}/applies` | as the list | 200 `{applies: [{id, set, appliedAt, appliedBy?, goingBackTo?, items, files, changes}]}` newest first; 404 `INGESTION_SET_NOT_FOUND` |
+| `GET /api/ingestion-sets/{name}/applies/{applyId}` | as the list | 200 `{set, applyId, appliedAt, appliedBy, goingBackTo?, items, files}`; 404 `INGESTION_SET_APPLY_NOT_FOUND` "the set does not keep apply <id>" (forgotten, or the archive lost); 500 `INGESTION_SET_ARCHIVE_UNAVAILABLE` "the set archive could not be read; try again" |
+| `POST /api/ingestion-sets/{name}/applies/{applyId}/reapply` (`?dryRun`) | set apply | 200 as the apply, with that apply's items and files, `goingBackTo` the apply (`*` resolved again) |
+| `POST /api/ingestion-sets/{name}/release` | set apply | 200 `{name, released}` |
+
+An item is `{application, client, code, active?, name, keepFailedPayloads?, source, split, target}`,
+its definition read strictly (400 `INGESTION_INVALID` `items[n]: <reader's words>`). Files: at most 500
+(the lockfile's `maxItems`: 400 `VALIDATION`), each path 1 to 300 bytes (400
+`INGESTION_SET_FILES_INVALID` `files[n].path: must be 1 to 300 characters`), at most 2,000,000 bytes in
+all (`files: at most 2000000 characters in all`) — which the request body limit (1,000,000 bytes here,
+huma's 1 MiB in Go) reaches first on both platforms. The request validator gained `maxItems` (huma's,
+checked before the items).
+
+### 10.7 Events
+
+| Type | Subject, group | Data | Emitted by |
+|---|---|---|---|
+| `platform:ingestion:ingestion:managed` | the ingestion's | `ingestionId, code, managedBy?` (absent once released; Go writes `null`) | an unchanged adoption; a release, per ingestion |
+| `platform:ingestion:set:applied` | `platform.ingestion-set.<id>`, `platform:ingestion-set:<id>` | `setId, name, applyId, goingBackTo?, created, changed, adopted, removed` | an apply that changed something, after its ingestions' events |
+| `platform:ingestion:set:released` | as above | `setId, name, released` | a release |
+
+Catalogued with Go's schemas (153 platform event types).
+

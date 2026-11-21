@@ -46,7 +46,7 @@ import java.util.regex.Pattern;
 /// else annotation-only (`description`, `examples`, `example`, `title`,
 /// `default`, `deprecated`) is recognised and skipped. Any OTHER key found on
 /// a schema node during the startup walk — `multipleOf`, `minItems`,
-/// `maxItems`, `uniqueItems`, `minProperties`, `maxProperties`,
+/// `uniqueItems`, `minProperties`, `maxProperties`,
 /// `dependentRequired`, `oneOf`/`anyOf`/`allOf`, `exclusiveMinimum`/`Maximum`,
 /// `discriminator`, `patternProperties`, `const`, `contentEncoding`… — fails
 /// the server at startup ([SchemaValidation#build]) rather than silently
@@ -94,7 +94,10 @@ final class SchemaValidator {
     private static final Set<String> VALIDATION_KEYWORDS = Set.of(
             "type", "required", "properties", "items", "enum", "format",
             "minLength", "maxLength", "minimum", "maximum", "pattern",
-            "additionalProperties", "$ref", "nullable");
+            "additionalProperties", "$ref", "nullable",
+            // huma checks an array's length before its items (validate.go); first in the
+            // lockfile on ApplyIngestionSetRequest.files (ingestion slice 3).
+            "maxItems");
 
     /// Recognised but inert for request validation — see the class doc.
     private static final Set<String> ANNOTATION_KEYWORDS = Set.of(
@@ -213,6 +216,9 @@ final class SchemaValidator {
                 if (!value.isArray()) {
                     addError(errors, location, ValidationMessages.expectedArray(), value);
                     return;
+                }
+                if (s.has("maxItems") && value.size() > s.path("maxItems").asInt()) {
+                    addError(errors, location, ValidationMessages.maxItems(s.path("maxItems").asInt()), value);
                 }
                 var items = s.path("items");
                 for (int i = 0; i < value.size(); i++) {
