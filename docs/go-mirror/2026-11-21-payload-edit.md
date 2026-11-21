@@ -31,7 +31,7 @@ point here) and `2026-11-21-stale-claim-takeover.md`. Specification in this repo
 
 ## Changes
 
-Not committed: the orchestrator reviews and commits. The Java commit is `EDIT_COMMIT_HASH`.
+The Java commit is `caf82668`.
 
 - `shared/auth/Permission.java`, `seed/Permissions.java`: `DISPATCH_JOB_REQUEUE`,
   `_REDRIVE_COMPLETED`, `_CANCEL`, `_COMPLETE`, `_EDIT_PAYLOAD` (the role editor's catalogue reads
