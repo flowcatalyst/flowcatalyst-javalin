@@ -1,5 +1,6 @@
 package io.flowcatalyst.fnhost.reconcile;
 
+import io.flowcatalyst.function.DispatchResult;
 import io.flowcatalyst.function.EmitResult;
 import io.flowcatalyst.platform.function.DnsLabel;
 
@@ -129,5 +130,33 @@ public final class FakeControlPlane implements ControlPlane {
         emitCalls.incrementAndGet();
         emits.add(request);
         return emitScript.apply(request);
+    }
+
+    // ── dispatch (function-context.md §3a) ──────────────────────────────
+
+    /// The whole answer to each [#dispatch].
+    @FunctionalInterface
+    public interface DispatchScript {
+        DispatchResult apply(ControlPlane.DispatchRequest request);
+    }
+
+    private volatile DispatchScript dispatchScript = request -> new DispatchResult.Dispatched("job_fake");
+    private final List<ControlPlane.DispatchRequest> dispatches = Collections.synchronizedList(new ArrayList<>());
+
+    /// Scripts [#dispatch]'s answer (default: `Dispatched("job_fake")`).
+    public void dispatchAnswers(DispatchScript script) {
+        this.dispatchScript = script;
+    }
+
+    public List<ControlPlane.DispatchRequest> dispatches() {
+        synchronized (dispatches) {
+            return List.copyOf(dispatches);
+        }
+    }
+
+    @Override
+    public DispatchResult dispatch(ControlPlane.DispatchRequest request) {
+        dispatches.add(request);
+        return dispatchScript.apply(request);
     }
 }

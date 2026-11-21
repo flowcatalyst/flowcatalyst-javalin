@@ -70,6 +70,7 @@ class CredentialCsrfIntegrationTest {
             Map.entry("POST /oauth/revoke", "OAuth: form-encoded by spec, client-authenticated"),
             Map.entry("POST /oauth/userinfo", "OIDC: bearer access token"),
             Map.entry("POST /control/functions/events", "function runner bearer token"),
+            Map.entry("POST /control/functions/dispatch-jobs", "function runner bearer token"),
             Map.entry("POST /control/functions/heartbeat", "function runner bearer token")));
 
     @BeforeAll

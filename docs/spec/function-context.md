@@ -1,4 +1,4 @@
-# Spec — what a function is given: config, secrets, logger, database, HTTP, events (package D, slice D4)
+# Spec — what a function is given: config, secrets, logger, database, HTTP, events, dispatch jobs (package D, slice D4)
 
 Design: `docs/function-runner-plan.md` §5 (`FunctionContext`), §7 (data access), §10 items 2, 10.
 API: `function-api` `FunctionContext` (D1/I3). Builds on B (`function-api.md`), I2 (`function-invocation.md`),
@@ -164,6 +164,109 @@ its own unit on `main`, with its own spec (what "owns" means for an application-
 account vs a user; rollout: warn-then-enforce?). `docs/backlog.md` gets the entry; this slice does
 not touch the ingest routes.
 
+## 3a. Creating dispatch jobs (`dispatch.create`, mirrored from Go 2026-11-21)
+
+A function creates a **dispatch job** for a webhook endpoint of a function of **its own application**,
+through the host, on its behalf, holding no platform credential — as it emits events (§3). Go
+`internal/platform/function/control/dispatch.go` with F23 and F24 of Go's `docs/platform-bug-fixes.md`
+is the reference; the Go hand-off of 2026-10-15 is out of date where they differ
+(`docs/go-mirror/2026-11-21-function-dispatch.md` lists where). JVM functions only: the WebAssembly and
+JavaScript guests have no `dispatch.create`.
+
+**The declaration.** A version's manifest declares every destination (`Manifest.DispatchSpec`):
+
+```json
+"dispatches": [ { "target": "billing.invoices.logger", "path": "/deliver",
+                  "connection": "billing-conn", "pool": "billing-slow" } ]
+```
+
+`target` an address (`app.service.name`); `path` a literal absolute path (no `{ } * ? #`, backslash,
+whitespace, `%`, `//`, no `.`/`..` segment); `connection` **required**, a connection code
+(`^[a-z][a-z0-9-]{0,99}$`); `pool` optional, a dispatch pool code (`^[a-z][a-z0-9_-]{0,99}$`); one entry
+per `(target, path)`. A shape problem is `DISPATCH_INVALID` (every one reported, with its pointer), a
+repeated `(target, path)` `DISPATCH_DUPLICATE`. **Publish** (and `manifest/check`, so `fcdev fn validate`)
+refuses each target whose application label is not the function's own: `DISPATCH_NOT_OWNED` (400,
+`dispatches "<target><path>" is not a function of application "<app>"`). Whether the target exists and
+takes a signed POST, and whether the connection and pool exist, are checked per call (a function may be
+deployed before its target). The stored reader drops an entry it cannot read (no connection, a bad
+address or path) and logs it, so a call naming it is `DISPATCH_NOT_DECLARED`.
+
+**The route.** `POST /control/functions/dispatch-jobs` (`requireAnchor` + `FUNCTION_HOST_CONTROL`; 401
+without a credential), Java's control wire (Go names the function by `functionId`):
+
+```json
+{ "hostId": "…", "address": "billing.invoices.create", "version": 12, "invocationId": "…",
+  "requestCorrelationId": "…",
+  "dispatch": { "target": "billing.invoices.logger", "path": "/deliver", "code": "…", "subject": "…",
+                "messageGroup": "…", "mode": "IMMEDIATE", "correlationId": "…", "causationId": "…",
+                "contentType": "application/json", "descriptor": "…", "maxRetries": 3, "timeoutSeconds": 30,
+                "dataOnly": true, "metadata": [ { "key": "tenant", "value": "acme" } ] },
+  "payload": "<base64>" }
+```
+
+→ `201 {"jobId": "…"}`. The checks, in order, each its own code (Go's codes and messages); a refusal
+writes nothing:
+
+1. `dispatch.target` and `dispatch.path` non-blank (`DISPATCH_TARGET_REQUIRED`, 400);
+2. the host is live and serves `address`@`version` — §3's checks 1 and 2 (`HOST_UNKNOWN`,
+   `FUNCTION_NOT_SERVED_BY_HOST`, 409);
+3. `(target, path)` is an entry of **that version's** `dispatches` (`DISPATCH_NOT_DECLARED`, 403);
+4. the target's application label is the function's application code, checked **before** the lookup so
+   the answer does not say whether another application has a function by that name; the target exists
+   (`DISPATCH_TARGET_NOT_FOUND`, 404); its `applicationId` is the function's (`DISPATCH_TARGET_NOT_OWNED`,
+   403, both); its owner is the function's, platform equal to platform only
+   (`DISPATCH_TARGET_CLIENT_MISMATCH`, 403);
+5. the target is `ACTIVE` (this port: no host serves a disabled function) and has a live version whose
+   endpoint at the path — the most specific match, as the host routes it — is a `webhook` one
+   (`DISPATCH_TARGET_UNAVAILABLE`, 409, saying which);
+6. the declaration's pool, if any: the function's client's pool with the code, else the client-less one
+   (a platform function sees client-less pools only); none visible `DISPATCH_POOL_NOT_FOUND` (404, so
+   codes are not enumerable across tenants); the first match decides — not `ACTIVE`, or owned by another
+   application, `DISPATCH_POOL_NOT_ALLOWED` (403);
+7. the declaration's connection: the function's application's connection of its client, then of no
+   client, then the shared (application-less) one of the client, then the shared client-less one; the
+   first match decides; none `CONNECTION_NOT_FOUND` (404). **Its status is not checked**: a `PAUSED`
+   connection holds the job (owner's intent, Go F24), it does not refuse the call;
+8. the fields (400): payload ≤ 256 KiB (`DISPATCH_PAYLOAD_TOO_LARGE`), UTF-8 (`DISPATCH_PAYLOAD_NOT_TEXT`),
+   valid JSON when the content type (default `application/json`) is JSON or `+json`
+   (`DISPATCH_PAYLOAD_NOT_JSON`); `code` (default `<app>:function:<name>:dispatch`) starts with
+   `<app>:`, has no whitespace, ≤ 255 bytes (`DISPATCH_CODE_NOT_OWNED`); `mode` empty or exactly
+   `IMMEDIATE`/`NEXT_ON_ERROR`/`BLOCK_ON_ERROR` (`DISPATCH_MODE_INVALID`); `maxRetries ≥ 0`,
+   `timeoutSeconds > 0`; metadata ≤ 50 entries (`DISPATCH_METADATA_TOO_MANY`), each key trimmed,
+   non-empty, ≤ 100 bytes, value ≤ 1000 bytes, unique (`DISPATCH_METADATA_INVALID`), none starting
+   `fn.` in any case (`DISPATCH_METADATA_RESERVED`); the correlation id ≤ 100 bytes
+   (`DISPATCH_CORRELATION_TOO_LONG`).
+
+The job is built through `DispatchJobIngestMapper` (the ingest routes' mapping): kind `TASK`, `source`
+`function:<address>`, `targetUrl` = `FC_FN_POOL_URL` with the **target's live** pool +
+`/functions/<target><path>` (promote wiring's builder), `clientId` the function's owner, `dataOnly`
+default **true**, `correlationId` the function's else `requestCorrelationId`, `connection_id` the
+resolved connection, `dispatchPoolId` the resolved pool (else none: the client's default pool),
+no `serviceAccountId`; metadata the function's entries, then `fn.address`, `fn.version`,
+`fn.invocation` (when given), then `causationId` when given (a job has no causation column). An explicit
+`maxRetries: 0` is kept (the mapping reads 0 as the default). The payload is prepared through the payload
+service (`FC_PAYLOAD_TABLE_WRITES`: a payload row of the job's own, offloaded when long; a refusal is the
+ingest routes' `PAYLOAD_TOO_LARGE` / `PAYLOAD_NOT_TEXT` 400 or `PAYLOAD_STORE_UNAVAILABLE` 503) and the job
+inserted with the keyed insert and **no key**: a function's job is not deduplicated, as in Go.
+
+**Delivery.** The job has no subscription and names a connection, so the delivery-credentials resolver's
+step 2b (`dispatch-delivery-credentials.md`) signs it with the connection's service account (a connection
+that is gone declines, never falls back). The target's `webhook` endpoint verifies with its
+application's signing secret, so the connection a declaration names should sign with that application's
+account. The scheduler's claim skips a paused connection's jobs, which wait `PENDING` and are released when
+it is active again.
+
+**Host.** `FunctionContext.dispatcher()` is `ControlPlaneDispatcher` over `ControlPlane.dispatch` (one
+POST per call, the host's own token, a 401 refreshes once). `Dispatcher.dispatch(DispatchJob)` answers
+`DispatchResult.Dispatched(jobId)` or `DispatchResult.Refused(code, status, message)` — returned, never
+thrown, as `EmitResult` (owner ruling 2026-09-25, backlog item 11); `retryable()` is a 5xx (a transport
+failure is `UNAVAILABLE`/503). Before calling, the host refuses a `(target, path)` its loaded version does
+not declare (`DISPATCH_NOT_DECLARED`, 403) and a payload over 256 KiB (`DISPATCH_PAYLOAD_TOO_LARGE`, 400)
+— the platform's own codes, so a function branches on one vocabulary. `requestCorrelationId` is the
+invocation's correlation default (§3: the inbound event's, else `X-Correlation-Id`, else the invocation
+id); `invocationId` is the invocation's. The API type has no pool, connection or URL, so a function
+cannot name one.
+
 ## 4. Load-bearing behaviours (one mutant per condition; absence as well as presence)
 
 | # | Behaviour | Mutant |
@@ -177,4 +280,5 @@ not touch the ingest routes.
 | X7 | `dataSource`: undeclared name throws; two functions with one DSN share one pool (assert one Hikari pool, size = the larger `poolSize`); the pool closes when the last user unloads and not before; limit ⇒ `DB_POOL_LIMIT`; `close()` on the handed-out `DataSource` does not close the pool; the DSN's password is in no log line or exception (real queries against `TestPg`) | one pool per function; close on first unload; pass Hikari through |
 | X8 | `http`: exact host allowed; `*.suffix` allows `a.suffix` and not `suffix` nor `evilsuffix`; `http://` refused except loopback; a 302 is returned, not followed; the timeout is cut to the remaining deadline | `endsWith` without the dot; follow redirects |
 | X9 | emit: each of the four checks in §3 in isolation, **and nothing is written when one event of a batch fails ownership** (assert no `msg_events` row for the good ones); a repeated `dedupId` is idempotent; `source`/`clientId` as specified | skip ownership; write the passing ones; unknown type ⇒ 404 |
+| X11 | dispatch: each check of §3a in isolation writes no job; the declaration is the served version's and the matching entry's; the job carries the connection, the pool, `fn.*` provenance and `dataOnly` true; a paused connection holds it; delivered, it is the bytes sent signed by the connection's account (`FunctionDispatchTest`, `FunctionDispatchPoolTest`, `FunctionDispatchDeliveryTest`, `FunctionDispatchPausedConnectionTest`) | first declaration; skip ownership, owner, webhook, pool status/owner; drop the connection; refuse paused |
 | X10 | emit end to end in process (extends D3's H15): the function handles a webhook, emits an owned event ⇒ the event row exists with correlation = the inbound delivery's; emits a not-owned type ⇒ `EmitResult.Refused` with `EVENT_TYPE_NOT_OWNED` and no row | — (integration pin) |

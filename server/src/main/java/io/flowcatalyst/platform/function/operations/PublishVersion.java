@@ -30,6 +30,8 @@ import io.flowcatalyst.sdk.usecase.op.Operation;
 import io.flowcatalyst.sdk.usecase.op.TxOperation;
 
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -54,7 +56,7 @@ import java.util.regex.Pattern;
 /// 2. `artifactRef`/`digest` shape (`validate`, re-checked here for the
 ///    parsed [Digest] `execute` needs)
 /// 3. the owner's policy → ceilings (absent row ⇒ the platform defaults)
-/// 4. `Manifest.parseStrict`
+/// 4. `Manifest.parseStrict`, then [#dispatchOwnershipProblems] (`DISPATCH_NOT_OWNED`)
 /// 5. signature: [Signatures.Off] stores the bundle unverified with a `null`
 ///    signer; [Signatures.Required] demands a bundle, `SIGNATURE_REJECTED`
 ///    with `details.reason` on a failed verify, `SIGNER_NOT_PERMITTED`
@@ -125,6 +127,10 @@ public final class PublishVersion {
 
                     // Step 4.
                     Manifest manifest = Manifest.parseStrict(cmd.manifest(), f.runtime(), defaults, ceilings);
+                    List<UseCaseError> notOwned = dispatchOwnershipProblems(f, manifest);
+                    if (!notOwned.isEmpty()) {
+                        throw new UseCaseException(notOwned.getFirst());
+                    }
 
                     // Step 5: signature.
                     SignerIdentity signer = resolveSigner(signatures, cmd.signatureBundle(), digest, policy, f.runtime());
@@ -152,6 +158,25 @@ public final class PublishVersion {
 
                     return new Result(v, event);
                 });
+    }
+
+    /// Go `operations/publish.go`: every `dispatches[]` target must be a function of the
+    /// publishing function's own application, its address's first label (spec
+    /// `function-context.md` §3a). The target need not exist yet, and whether it takes a signed
+    /// POST at the path is checked per call: a function may be deployed before its target. An
+    /// address that merely starts with the application code is another application. One
+    /// `DISPATCH_NOT_OWNED` per foreign entry, in order (`manifest/check` reports them all,
+    /// publish refuses with the first).
+    public static List<UseCaseError> dispatchOwnershipProblems(Function function, Manifest manifest) {
+        String application = function.address().application().value();
+        List<UseCaseError> problems = new ArrayList<>();
+        for (Manifest.DispatchSpec spec : manifest.dispatches()) {
+            if (!spec.target().application().value().equals(application)) {
+                problems.add(UseCaseError.validation("DISPATCH_NOT_OWNED", "dispatches \"" + spec.target().render()
+                        + spec.path() + "\" is not a function of application \"" + application + "\""));
+            }
+        }
+        return problems;
     }
 
     /// Spec §5.1 step 5. `Off` stores whatever bundle was sent (or none),

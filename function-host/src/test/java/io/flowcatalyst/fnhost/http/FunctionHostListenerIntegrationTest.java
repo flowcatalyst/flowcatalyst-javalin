@@ -444,6 +444,151 @@ class FunctionHostListenerIntegrationTest {
         }
     }
 
+    /// `dispatch.create` end to end (`docs/spec/function-context.md` §3a): a real platform and a
+    /// real host; publish goes through the real publish route (its `DISPATCH_NOT_OWNED` check
+    /// included); a JVM function invoked on the host calls `ctx.dispatcher()` three times and
+    /// answers what it got back. A declared target makes a real job — kind TASK, its connection,
+    /// the invocation's correlation and id — and comes back `Dispatched` with that job's id; an
+    /// undeclared path is refused by the host (`DISPATCH_NOT_DECLARED`, 403); a declared target
+    /// that does not exist is refused by the platform (`DISPATCH_TARGET_NOT_FOUND`, 404), as a
+    /// result, never an exception. Mutants: the platform wired with no dispatch (500
+    /// `DISPATCH_UNWIRED` comes back instead), the host dropping the invocation id.
+    @Test
+    void aJvmFunctionDispatchesThroughTheHostAndGetsItsResultBack(@TempDir Path dir) throws Exception {
+        DnsLabel pool = new DnsLabel("dsppool" + RUN);
+        String appCode = "dsp" + RUN;
+        FunctionAddress address = FunctionAddress.of(new DnsLabel(appCode), new DnsLabel("svc"), new DnsLabel("creator"));
+        FunctionAddress loggerAddress = FunctionAddress.of(new DnsLabel(appCode), new DnsLabel("svc"), new DnsLabel("logger"));
+        JsonNode app = adminPost("/api/applications", obj("code", appCode, "name", "Dispatch " + RUN, "type", "APPLICATION"), 201);
+        String applicationId = app.path("id").asString();
+
+        // ── the host's own control-plane service principal (same pattern as H15 above) ──
+        String hostAppCode = "dsp-host-" + RUN;
+        JsonNode hostApp = adminPost("/api/applications", obj("code", hostAppCode, "name", "Dispatch Host " + RUN, "type", "APPLICATION"), 201);
+        JsonNode provisioned = adminPost("/api/applications/" + hostApp.path("id").asString() + "/provision-service-account", null, 201);
+        String hostClientId = provisioned.path("serviceAccount").path("oauthClient").path("clientId").asString();
+        String hostClientSecret = provisioned.path("serviceAccount").path("oauthClient").path("clientSecret").asString();
+        JsonNode hostServiceAccount = adminGet("/api/service-accounts/code/app:" + hostAppCode);
+        adminPut("/api/service-accounts/" + hostServiceAccount.path("id").asString() + "/roles",
+                obj("roles", array("platform:application-service", "platform:function-host")), 200);
+
+        var uow = new UnitOfWork(DS, new io.flowcatalyst.platform.shared.platformsink.PlatformSink(Json.MAPPER));
+        FunctionRepository functions = new FunctionRepository(DS);
+        var versions = new io.flowcatalyst.platform.function.FunctionVersionRepository(DS);
+        // The target: live, a webhook endpoint at /deliver, in a pool this host does not serve (it is
+        // never loaded; the job is only created).
+        Function logger = Function.create(applicationId, loggerAddress, new FunctionOwner.Platform(), Runtime.JVM, null);
+        io.flowcatalyst.platform.function.Manifest loggerManifest = io.flowcatalyst.platform.function.Manifest.parseStrict(
+                obj("runtime", "jvm", "entrypoint", "fixture.Logger", "pool", "elsewhere",
+                        "endpoints", array(obj("path", "/deliver", "auth", "webhook"))),
+                Runtime.JVM, io.flowcatalyst.platform.function.FunctionLimits.defaults(),
+                io.flowcatalyst.platform.function.ClientCeilings.of(io.flowcatalyst.platform.function.FunctionLimits.defaults()));
+        var loggerV1 = io.flowcatalyst.platform.function.FunctionVersion.publish(logger.id(), 1, "oci://logger",
+                Digest.parse("sha256:" + "a".repeat(64)), null, null, null, loggerManifest, "prn_" + RUN, Instant.now());
+        var connection = io.flowcatalyst.platform.connection.Connection.create(
+                io.flowcatalyst.platform.connection.ConnectionCode.parse("dsp-conn"), "dispatch connection", "sac_dsp" + RUN.substring(0, 6))
+                .withApplicationCode(appCode);
+        uow.inTransaction(tx -> {
+            functions.persist(logger, tx.dbTx());
+            versions.persist(loggerV1, tx.dbTx());
+            functions.persist(logger.promote(io.flowcatalyst.platform.function.Function.LIVE, loggerV1, "prn_" + RUN,
+                    Instant.now()).function(), tx.dbTx());
+            new io.flowcatalyst.platform.connection.ConnectionRepository(DS).persist(connection, tx.dbTx());
+            return null;
+        });
+        Function fn = Function.create(applicationId, address, new FunctionOwner.Platform(), Runtime.JVM, null);
+        uow.inTransaction(tx -> {
+            functions.persist(fn, tx.dbTx());
+            return null;
+        });
+
+        // A target of another application is refused by the real publish route.
+        JsonNode foreign = obj("runtime", "jvm", "entrypoint", "fixture.dsp.DispatchFn", "pool", pool.value(),
+                "endpoints", array(obj("path", "/go", "auth", "none")),
+                "dispatches", array(obj("target", "other" + RUN + ".svc.logger", "path", "/deliver", "connection", "dsp-conn")));
+        JsonNode refusedPublish = adminSend("POST", "/api/functions/" + address.render() + "/versions",
+                obj("artifactRef", "oci://x", "digest", "sha256:" + "b".repeat(64), "manifest", foreign), 400);
+        assertThat(refusedPublish.path("error").asString()).isEqualTo("DISPATCH_NOT_OWNED");
+
+        Path jar = dir.resolve("dsp-fn.jar");
+        FixtureJars.builder().source("fixture.dsp.DispatchFn", dispatchFnSource(appCode)).build(jar);
+        JsonNode manifest = obj("runtime", "jvm", "entrypoint", "fixture.dsp.DispatchFn", "pool", pool.value(), "warm", false,
+                "endpoints", array(obj("path", "/go", "auth", "none")),
+                "dispatches", array(
+                        obj("target", loggerAddress.render(), "path", "/deliver", "connection", "dsp-conn"),
+                        obj("target", appCode + ".svc.ghost", "path", "/deliver", "connection", "dsp-conn")));
+        adminPost("/api/functions/" + address.render() + "/versions",
+                obj("artifactRef", fileRef(jar), "digest", digestOf(jar).value(), "manifest", manifest), 201);
+
+        FunctionRegistry registry = new FunctionRegistry(50);
+        HttpControlPlane controlPlane = new HttpControlPlane(baseUrl, new TokenSource(HTTP, baseUrl, hostClientId, hostClientSecret));
+        Reconciler reconciler = new Reconciler(pool, "dsp-host-" + RUN, controlPlane,
+                new FileArtifactStore(dir.resolve("cache")), new Signatures.Off(), new JvmFunctionLoader(), registry);
+        try (FnHttpServer fnServer = FnHttpServer.start(reconciler,
+                FnHttpServer.Options.of(0, 512, baseUrl, io.flowcatalyst.fnhost.http.InvocationObserver.NOOP, 0,
+                        TrustedProxies.DEFAULT).withHost("127.0.0.1"))) {
+            reconciler.reconcileOnce(Instant.now());
+            awaitCondition(() -> readVersionState(address, 1).equals("READY"), "v1 must become READY");
+            adminPut("/api/functions/" + address.render() + "/aliases/live", obj("version", 1), 200);
+            reconciler.reconcileOnce(Instant.now());
+
+            var response = HTTP.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + fnServer.port()
+                            + "/functions/" + address.render() + "/go")).header("X-Correlation-Id", "corr-" + RUN)
+                    .POST(HttpRequest.BodyPublishers.ofString("{}")).build(), HttpResponse.BodyHandlers.ofString());
+            assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+            JsonNode seen = Json.MAPPER.readTree(response.body());
+
+            String jobId = seen.path("declared").asString();
+            assertThat(jobId).as("the declared dispatch came back Dispatched with an id: " + response.body()).isNotBlank();
+            assertThat(seen.path("undeclared").asString()).isEqualTo("DISPATCH_NOT_DECLARED/403");
+            assertThat(seen.path("ghost").asString()).isEqualTo("DISPATCH_TARGET_NOT_FOUND/404");
+
+            DSLContext db = DSL.using(DS, SQLDialect.POSTGRES);
+            var job = db.selectFrom(io.flowcatalyst.db.generated.Tables.MSG_DISPATCH_JOBS)
+                    .where(io.flowcatalyst.db.generated.Tables.MSG_DISPATCH_JOBS.ID.eq(jobId)).fetchOne();
+            assertThat(job).as("the job the function was told about exists").isNotNull();
+            assertThat(job.getKind()).isEqualTo("TASK");
+            assertThat(job.getSource()).isEqualTo("function:" + address.render());
+            assertThat(job.getConnectionId()).isEqualTo(connection.id());
+            assertThat(job.getCorrelationId()).as("the invocation's correlation").isEqualTo("corr-" + RUN);
+            assertThat(job.getTargetUrl()).endsWith("/functions/" + loggerAddress.render() + "/deliver");
+            assertThat(job.getPayload()).isEqualTo("{\"n\":1}");
+            assertThat(job.getMetadata().data()).contains("\"fn.invocation\"").contains(seen.path("invocation").asString());
+            assertThat(db.fetchCount(io.flowcatalyst.db.generated.Tables.MSG_DISPATCH_JOBS,
+                    io.flowcatalyst.db.generated.Tables.MSG_DISPATCH_JOBS.SOURCE.eq("function:" + address.render())))
+                    .as("the refusals created nothing").isEqualTo(1);
+        }
+    }
+
+    private static String dispatchFnSource(String appCode) {
+        return """
+                package fixture.dsp;
+                import io.flowcatalyst.function.*;
+                import java.nio.charset.StandardCharsets;
+
+                public final class DispatchFn implements Function {
+                    public Result handle(Request in, FunctionContext ctx) throws Exception {
+                        String declared = switch (ctx.dispatcher().dispatch(DispatchJob.to("%1$s.svc.logger", "/deliver")
+                                .payload("{\\"n\\":1}".getBytes(StandardCharsets.UTF_8)).subject("s1").build())) {
+                            case DispatchResult.Dispatched d -> d.jobId();
+                            case DispatchResult.Refused r -> "";
+                        };
+                        String undeclared = text(ctx.dispatcher().dispatch(DispatchJob.to("%1$s.svc.logger", "/other").build()));
+                        String ghost = text(ctx.dispatcher().dispatch(DispatchJob.to("%1$s.svc.ghost", "/deliver")
+                                .payload("{}".getBytes(StandardCharsets.UTF_8)).build()));
+                        return Result.json(200, "{\\"declared\\":\\"" + declared + "\\",\\"undeclared\\":\\"" + undeclared
+                                + "\\",\\"ghost\\":\\"" + ghost + "\\",\\"invocation\\":\\"" + in.invocationId() + "\\"}");
+                    }
+                    private static String text(DispatchResult result) {
+                        return switch (result) {
+                            case DispatchResult.Dispatched d -> "dispatched:" + d.jobId();
+                            case DispatchResult.Refused r -> r.code() + "/" + r.status();
+                        };
+                    }
+                }
+                """.formatted(appCode);
+    }
+
     /// **F11** (`docs/spec/function-public-routes.md` §6): claim → publish
     /// with `public` → promote → reconcile → `GET` on the PUBLIC port with
     /// `Host: <hostname>` reaches the function with `path=/x`, and the SAME

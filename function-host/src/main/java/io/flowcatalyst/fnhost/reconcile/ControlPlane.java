@@ -1,5 +1,7 @@
 package io.flowcatalyst.fnhost.reconcile;
 
+import io.flowcatalyst.function.DispatchJob;
+import io.flowcatalyst.function.DispatchResult;
 import io.flowcatalyst.function.EmitResult;
 import io.flowcatalyst.platform.function.DnsLabel;
 import io.flowcatalyst.platform.function.FunctionAddress;
@@ -9,7 +11,7 @@ import java.util.Objects;
 
 /// The platform surface a function host talks to (`docs/spec/function-api.md`
 /// §6, `function-context.md` §3): the desired-state document, the
-/// heartbeat, and emitting events on a loaded function's behalf.
+/// heartbeat, and emitting events and creating dispatch jobs on a loaded function's behalf.
 /// [HttpControlPlane] is the real implementation; tests script a fake one
 /// (`docs/spec/function-host-reconciler.md` §3).
 public interface ControlPlane {
@@ -38,6 +40,26 @@ public interface ControlPlane {
     /// status verbatim, a transport failure is `UNAVAILABLE`/503. Never throws
     /// for either (owner ruling 2026-09-25, backlog item 11).
     EmitResult emit(EmitRequest request);
+
+    /// `POST /control/functions/dispatch-jobs` (`function-context.md` §3a): creates one dispatch
+    /// job on a loaded function's behalf, over this host's own credential.
+    ///
+    /// Answers [DispatchResult.Dispatched] with the platform's `jobId` on a 2xx, else
+    /// [DispatchResult.Refused]: a non-2xx carries the platform's code and status verbatim, a
+    /// transport failure is `UNAVAILABLE`/503. Never throws for either.
+    DispatchResult dispatch(DispatchRequest request);
+
+    /// One `POST /control/functions/dispatch-jobs` call: `version` is the loaded version this host
+    /// is speaking for, `invocationId` and `requestCorrelationId` the calling invocation's (either
+    /// may be `null` outside an invocation).
+    record DispatchRequest(String hostId, FunctionAddress address, int version, String invocationId,
+                           String requestCorrelationId, DispatchJob job) {
+        public DispatchRequest {
+            Objects.requireNonNull(hostId, "hostId");
+            Objects.requireNonNull(address, "address");
+            Objects.requireNonNull(job, "job");
+        }
+    }
 
     /// One `POST /control/functions/events` call (spec §3): `version` is
     /// the loaded version this host is speaking for.

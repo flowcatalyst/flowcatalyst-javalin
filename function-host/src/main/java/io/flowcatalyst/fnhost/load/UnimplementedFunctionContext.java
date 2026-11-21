@@ -1,6 +1,7 @@
 package io.flowcatalyst.fnhost.load;
 
 import io.flowcatalyst.function.Config;
+import io.flowcatalyst.function.Dispatcher;
 import io.flowcatalyst.function.Events;
 import io.flowcatalyst.function.FunctionAddress;
 import io.flowcatalyst.function.FunctionContext;
@@ -65,6 +66,11 @@ public final class UnimplementedFunctionContext implements FunctionContext {
     @Override
     public Events events() {
         throw unimplemented("events");
+    }
+
+    @Override
+    public Dispatcher dispatcher() {
+        throw unimplemented("dispatcher");
     }
 
     @Override

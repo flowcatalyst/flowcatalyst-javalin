@@ -124,7 +124,7 @@ public final class EditDispatchJobPayload {
 
     /// Whether a media type is JSON: `application/json` or a `+json` suffix type, its
     /// parameters and case ignored.
-    static boolean isJsonType(String contentType) {
+    public static boolean isJsonType(String contentType) {
         String mediaType = contentType.toLowerCase(Locale.ROOT);
         int semicolon = mediaType.indexOf(';');
         if (semicolon >= 0) mediaType = mediaType.substring(0, semicolon);
@@ -135,7 +135,7 @@ public final class EditDispatchJobPayload {
     /// Whether `text` is exactly one valid JSON value: the shared mapper's streaming parser,
     /// which rejects trailing content (`{} x`) and accepts a repeated key, as Go's
     /// `json.Valid` does.
-    static boolean isJson(String text) {
+    public static boolean isJson(String text) {
         try (JsonParser p = Json.MAPPER.createParser(text)) {
             if (p.nextToken() == null) return false;
             p.skipChildren();

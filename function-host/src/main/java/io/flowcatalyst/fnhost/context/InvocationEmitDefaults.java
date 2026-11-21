@@ -19,14 +19,16 @@ public final class InvocationEmitDefaults {
     public static final ScopedValue<Defaults> CURRENT = ScopedValue.newInstance();
 
     /// What applies when no invocation is bound — no default to offer.
-    public static final Defaults NONE = new Defaults(null, null);
+    public static final Defaults NONE = new Defaults(null, null, null);
 
     private InvocationEmitDefaults() {
     }
 
     /// @param correlationId the invocation's own correlation id, or `null`
     /// @param causationId   the inbound webhook event's id, or `null`
-    public record Defaults(String correlationId, String causationId) {
+    /// @param invocationId  the invocation's id, which a dispatched job records as `fn.invocation`
+    ///                      (spec §3a), or `null`
+    public record Defaults(String correlationId, String causationId, String invocationId) {
     }
 
     /// [#CURRENT] if bound, else [#NONE] — the one place callers ask,

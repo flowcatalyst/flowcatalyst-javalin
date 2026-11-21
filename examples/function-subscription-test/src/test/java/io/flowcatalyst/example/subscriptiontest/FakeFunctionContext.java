@@ -3,6 +3,8 @@ package io.flowcatalyst.example.subscriptiontest;
 import io.flowcatalyst.fnhost.context.MapConfig;
 import io.flowcatalyst.fnhost.context.MapSecrets;
 import io.flowcatalyst.function.Config;
+import io.flowcatalyst.function.DispatchResult;
+import io.flowcatalyst.function.Dispatcher;
 import io.flowcatalyst.function.Events;
 import io.flowcatalyst.function.FunctionAddress;
 import io.flowcatalyst.function.FunctionContext;
@@ -91,6 +93,14 @@ final class FakeFunctionContext implements FunctionContext {
     @Override
     public Events events() {
         return events;
+    }
+
+    /// This fake creates no dispatch jobs: every call is refused, as a platform that does not
+    /// know the target would refuse it.
+    @Override
+    public Dispatcher dispatcher() {
+        return job -> new DispatchResult.Refused("DISPATCH_NOT_DECLARED", 403,
+                "the fake context declares no dispatches (" + job.target() + job.path() + ")");
     }
 
     @Override

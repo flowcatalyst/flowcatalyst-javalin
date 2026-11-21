@@ -79,6 +79,9 @@ import static io.flowcatalyst.platform.shared.auth.Permission.FUNCTION_HOST_CONT
 /// |---|---|---|
 /// | GET | `/control/functions/desired-state` | 200 / 304 |
 /// | POST | `/control/functions/heartbeat` | 204 |
+/// | POST | `/control/functions/events` | 201 |
+/// | POST | `/control/functions/dispatch-jobs` | 201 ([FunctionDispatch]) |
+/// | GET | `/control/functions/artifacts/{versionId}` | 200 |
 public final class FunctionControlApi {
 
     private static final Logger LOG = LoggerFactory.getLogger(FunctionControlApi.class);
@@ -91,10 +94,23 @@ public final class FunctionControlApi {
 
     private static final int MAX_ERROR_LENGTH = 1000;
 
+    /// @param dispatching what `POST /control/functions/dispatch-jobs` needs ([FunctionDispatch.Wiring]);
+    ///                    absent, that route answers 500 `DISPATCH_UNWIRED` and the others are unchanged
     public record State(FunctionRepository functions, FunctionVersionRepository versions, FunctionHostRepository hosts,
                         UnitOfWork uow, ServiceAccountRepository serviceAccounts, FunctionSettingsRepository settings,
                         ApplicationRepository applications, EventTypeRepository eventTypes, EventRepository events,
-                        FunctionRouteRepository routes, Optional<ArtifactBlobStore> artifactBlobStore) {
+                        FunctionRouteRepository routes, Optional<ArtifactBlobStore> artifactBlobStore,
+                        Optional<FunctionDispatch.Wiring> dispatching) {
+
+        /// The shape every caller had before `dispatch.create`: no dispatch wiring.
+        public State(FunctionRepository functions, FunctionVersionRepository versions, FunctionHostRepository hosts,
+                     UnitOfWork uow, ServiceAccountRepository serviceAccounts, FunctionSettingsRepository settings,
+                     ApplicationRepository applications, EventTypeRepository eventTypes, EventRepository events,
+                     FunctionRouteRepository routes, Optional<ArtifactBlobStore> artifactBlobStore) {
+            this(functions, versions, hosts, uow, serviceAccounts, settings, applications, eventTypes, events, routes,
+                    artifactBlobStore, Optional.empty());
+        }
+
         public State {
             Objects.requireNonNull(functions, "functions");
             Objects.requireNonNull(versions, "versions");
@@ -107,6 +123,7 @@ public final class FunctionControlApi {
             Objects.requireNonNull(events, "events");
             Objects.requireNonNull(routes, "routes");
             Objects.requireNonNull(artifactBlobStore, "artifactBlobStore");
+            Objects.requireNonNull(dispatching, "dispatching");
         }
     }
 
@@ -121,6 +138,12 @@ public final class FunctionControlApi {
         routes.in(Group.API_READ).get("/control/functions/desired-state", Auth.scoped(ctx -> desiredState(ctx, desiredState)));
         routes.in(Group.API_WRITE).post("/control/functions/heartbeat", Auth.scoped(ctx -> heartbeat(ctx, s)));
         routes.in(Group.API_WRITE).post("/control/functions/events", Auth.scoped(ctx -> emitEvents(ctx, s, desiredState)));
+        routes.in(Group.API_WRITE).post("/control/functions/dispatch-jobs", Auth.scoped(ctx -> {
+            if (gate(ctx)) {
+                return;
+            }
+            FunctionDispatch.create(ctx, s, desiredState);
+        }));
         routes.in(Group.API_READ).get("/control/functions/artifacts/{versionId}", Auth.scoped(ctx -> downloadArtifact(ctx, s)));
     }
 
@@ -382,7 +405,7 @@ public final class FunctionControlApi {
     /// within [FunctionHost#LIVE_WINDOW] of now.
     ///
     /// @throws UseCaseException conflict `HOST_UNKNOWN`
-    private static FunctionHost requireLiveHost(State s, String hostId) {
+    static FunctionHost requireLiveHost(State s, String hostId) {
         Instant now = Instant.now();
         return (hostId == null ? Optional.<FunctionHost>empty() : s.hosts().findById(hostId))
                 .filter(h -> !h.lastHeartbeat().isBefore(now.minus(FunctionHost.LIVE_WINDOW)))
@@ -390,14 +413,14 @@ public final class FunctionControlApi {
                         "no host named '" + hostId + "' has a heartbeat inside the live window"));
     }
 
-    private record Served(Function function, FunctionVersion version) {
+    record Served(Function function, FunctionVersion version) {
     }
 
     /// Check 2: the function exists, is `ACTIVE`, and `version` is served
     /// by `host`'s own pool ([DesiredState#serves]).
     ///
     /// @throws UseCaseException conflict `FUNCTION_NOT_SERVED_BY_HOST`
-    private static Served resolveServedVersion(State s, DesiredState desiredState, FunctionHost host,
+    static Served resolveServedVersion(State s, DesiredState desiredState, FunctionHost host,
                                                 String rawAddress, Integer versionNumber) {
         FunctionAddress address;
         try {

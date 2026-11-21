@@ -228,6 +228,17 @@ public record DispatchJob(
                 updatedAt, scheduledFor, expiresAt, lastAttemptAt, completedAt, durationMillis, payloadSource);
     }
 
+    /// This job with a retry budget of `retries`: a function's `dispatch.create` with an explicit
+    /// `maxRetries` of 0, which the ingest mapping would read as "the default" (Go's dispatch
+    /// route sets it the same way after `NewJobFromItem`).
+    public DispatchJob withMaxRetries(int retries) {
+        return new DispatchJob(id, externalId, kind, code, source, subject, targetUrl, protocol, payload,
+                payloadContentType, dataOnly, eventId, correlationId, clientId, subscriptionId, serviceAccountId,
+                dispatchPoolId, messageGroup, mode, sequence, timeoutSeconds, schemaId, retries, retryStrategy,
+                status, attemptCount, lastError, metadata, idempotencyKey, descriptor, queue, connectionId, createdAt,
+                updatedAt, scheduledFor, expiresAt, lastAttemptAt, completedAt, durationMillis, payloadSource);
+    }
+
     public boolean isTerminal() {
         return status.isTerminal();
     }

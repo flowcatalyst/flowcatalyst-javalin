@@ -287,6 +287,9 @@ public final class FunctionApi {
                 }
             }
             case Result.Ok<Manifest, Manifest.ManifestRejected>(Manifest manifest) -> {
+                for (UseCaseError e : PublishVersion.dispatchOwnershipProblems(f, manifest)) {
+                    errors.add(ManifestErrorResponse.from(e));
+                }
                 for (UseCaseError e : s.triggerSync().checkPublish(f, manifest)) {
                     errors.add(ManifestErrorResponse.from(e));
                 }

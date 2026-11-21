@@ -1,5 +1,7 @@
 package io.flowcatalyst.fnhost.reconcile;
 
+import io.flowcatalyst.function.DispatchJob;
+import io.flowcatalyst.function.DispatchResult;
 import io.flowcatalyst.function.EmitResult;
 import io.flowcatalyst.platform.function.DnsLabel;
 import io.flowcatalyst.platform.shared.Failures;
@@ -18,6 +20,8 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.Base64;
+import java.util.Map;
 import java.util.Objects;
 import java.util.function.Function;
 
@@ -34,6 +38,8 @@ public final class HttpControlPlane implements ControlPlane {
     private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(5);
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(30);
     private static final LogThrottle EMIT_FAILURE_LOG = new LogThrottle(Duration.ofSeconds(10));
+    private static final LogThrottle DISPATCH_FAILURE_LOG = new LogThrottle(Duration.ofSeconds(10));
+    static final String DISPATCH_PATH = "/control/functions/dispatch-jobs";
 
     private final HttpClient client;
     private final String platformUrl;
@@ -197,6 +203,143 @@ public final class HttpControlPlane implements ControlPlane {
         String prefix = "emit refused: " + code + " (" + response.statusCode() + ")";
         return new EmitResult.Refused(code, response.statusCode(),
                 message == null || message.isBlank() ? prefix : prefix + ": " + message);
+    }
+
+    // ── POST /control/functions/dispatch-jobs (function-context.md §3a) ──────
+
+    /// The same 401-refresh-once handling as [#emit]; every other non-2xx, and any transport or
+    /// token failure, is a [DispatchResult.Refused], never an exception.
+    @Override
+    public DispatchResult dispatch(ControlPlane.DispatchRequest request) {
+        Objects.requireNonNull(request, "request");
+        String body = Json.write(toWire(request));
+        String token;
+        try {
+            token = tokenSource.token();
+        } catch (ControlPlaneException e) {
+            return dispatchUnavailable("minting a control-plane token failed", e);
+        }
+        Posted posted = post(DISPATCH_PATH, token, body);
+        if (posted instanceof Posted.Answered(HttpResponse<String> first) && first.statusCode() == 401) {
+            LOG.atDebug().setMessage("control plane rejected the bearer token on dispatch; refreshing and retrying once").log();
+            try {
+                token = tokenSource.refresh();
+            } catch (ControlPlaneException e) {
+                return dispatchUnavailable("refreshing a control-plane token failed", e);
+            }
+            posted = post(DISPATCH_PATH, token, body);
+        }
+        return switch (posted) {
+            case Posted.Unreachable(String what, Exception cause) -> dispatchUnavailable(what, cause);
+            case Posted.Answered(HttpResponse<String> response) when response.statusCode() / 100 != 2 -> {
+                PlatformError error = PlatformError.of(response);
+                String prefix = "dispatch refused: " + error.code() + " (" + response.statusCode() + ")";
+                yield new DispatchResult.Refused(error.code(), response.statusCode(),
+                        error.message() == null || error.message().isBlank() ? prefix : prefix + ": " + error.message());
+            }
+            case Posted.Answered(HttpResponse<String> response) -> dispatchedFrom(response);
+        };
+    }
+
+    /// What one POST came to: an HTTP answer, or the reason none came.
+    private sealed interface Posted {
+        record Answered(HttpResponse<String> response) implements Posted {
+        }
+
+        record Unreachable(String what, Exception cause) implements Posted {
+        }
+    }
+
+    private Posted post(String path, String token, String body) {
+        HttpRequest request = HttpRequest.newBuilder(URI.create(platformUrl + path))
+                .timeout(REQUEST_TIMEOUT)
+                .header("Authorization", "Bearer " + token)
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
+                .build();
+        try {
+            return new Posted.Answered(client.send(request, HttpResponse.BodyHandlers.ofString()));
+        } catch (IOException e) {
+            return new Posted.Unreachable("control plane request failed: POST " + path, e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return new Posted.Unreachable("control plane request was interrupted", e);
+        }
+    }
+
+    /// A 2xx body is `{jobId}`. An unreadable one still means the platform created the job, so the
+    /// id falls back to `""` rather than turning a created job into a refusal the function might
+    /// retry into a second job.
+    private static DispatchResult dispatchedFrom(HttpResponse<String> response) {
+        String id = "";
+        try {
+            id = Json.MAPPER.readTree(response.body()).path("jobId").asString("");
+        } catch (RuntimeException ignored) {
+            // Not JSON — created all the same.
+        }
+        return new DispatchResult.Dispatched(id);
+    }
+
+    private static DispatchResult.Refused dispatchUnavailable(String what, Exception cause) {
+        DISPATCH_FAILURE_LOG.admit().ifPresent(suppressed -> LOG.atWarn()
+                .setMessage("a function's dispatch could not reach the platform")
+                .addKeyValue("what", what)
+                .addKeyValue("suppressed_since_last", suppressed)
+                .setCause(cause)
+                .log());
+        return new DispatchResult.Refused("UNAVAILABLE", 503, what + ": " + Failures.describe(cause));
+    }
+
+    /// The platform's `{error, message}` envelope (`HttpError`); `UNKNOWN` when the body is not one.
+    private record PlatformError(String code, String message) {
+        static PlatformError of(HttpResponse<String> response) {
+            String code = "UNKNOWN";
+            String message = null;
+            try {
+                JsonNode body = Json.MAPPER.readTree(response.body());
+                String fromBody = body.path("error").asString(null);
+                if (fromBody != null && !fromBody.isBlank()) {
+                    code = fromBody;
+                }
+                message = body.path("message").asString(null);
+            } catch (RuntimeException ignored) {
+                // Not readable JSON: the status alone.
+            }
+            return new PlatformError(code, message);
+        }
+    }
+
+    private static Object toWire(ControlPlane.DispatchRequest request) {
+        ObjectNode node = Json.MAPPER.createObjectNode();
+        node.put("hostId", request.hostId());
+        node.put("address", request.address().render());
+        node.put("version", request.version());
+        if (request.invocationId() != null) node.put("invocationId", request.invocationId());
+        if (request.requestCorrelationId() != null) node.put("requestCorrelationId", request.requestCorrelationId());
+        DispatchJob job = request.job();
+        ObjectNode d = node.putObject("dispatch");
+        d.put("target", job.target());
+        d.put("path", job.path());
+        if (job.code() != null) d.put("code", job.code());
+        if (job.subject() != null) d.put("subject", job.subject());
+        if (job.messageGroup() != null) d.put("messageGroup", job.messageGroup());
+        if (job.mode() != null) d.put("mode", job.mode().name());
+        if (job.correlationId() != null) d.put("correlationId", job.correlationId());
+        if (job.causationId() != null) d.put("causationId", job.causationId());
+        if (job.contentType() != null) d.put("contentType", job.contentType());
+        if (job.descriptor() != null) d.put("descriptor", job.descriptor());
+        if (job.maxRetries() != null) d.put("maxRetries", job.maxRetries());
+        if (job.timeoutSeconds() != null) d.put("timeoutSeconds", job.timeoutSeconds());
+        if (job.dataOnly() != null) d.put("dataOnly", job.dataOnly());
+        if (!job.metadata().isEmpty()) {
+            ArrayNode metadata = d.putArray("metadata");
+            for (Map.Entry<String, String> e : job.metadata().entrySet()) {
+                metadata.addObject().put("key", e.getKey()).put("value", e.getValue());
+            }
+        }
+        byte[] payload = job.payload();
+        node.put("payload", Base64.getEncoder().encodeToString(payload == null ? new byte[0] : payload));
+        return node;
     }
 
     /// A transport or token failure: the function gets the `UNAVAILABLE` code it

@@ -356,6 +356,43 @@ return switch (emitted) {
 
 `examples/function-hello`'s `HelloFunction#handleGreetingRequested` does exactly this.
 
+### 7.1 Dispatch jobs
+
+A function can also hand work to another function **of its own application** as a dispatch job,
+through the host, with `ctx.dispatcher().dispatch(DispatchJob)` (`docs/spec/function-context.md`
+§3a). It names the target and path; the manifest names everything else, once, under `dispatches`:
+
+```json
+"dispatches": [ { "target": "hello.greeting.logger", "path": "/deliver", "connection": "hello-conn" } ]
+```
+
+- `target` must be a function of your application (publish refuses another's, `DISPATCH_NOT_OWNED`),
+  and `path` a literal path on it that lands on a `webhook` endpoint of its **live** version; that is
+  checked each time a job is created, so you may publish before your target.
+- `connection` is **required**: the job is delivered and signed through it, and pausing it holds the
+  job (it waits `PENDING` and goes when the connection is active again). The target's `webhook`
+  endpoint verifies with its application's signing secret, so name a connection that signs with your
+  application's own service account. An optional `pool` places the jobs in that dispatch pool.
+- The call cannot change the URL, the connection or the pool. The payload is UTF-8 text of at most
+  256 KiB (JSON unless you say otherwise), delivered as the request body (`dataOnly` defaults to
+  true); the platform adds `fn.address`, `fn.version` and `fn.invocation` metadata.
+
+```java
+DispatchResult result = ctx.dispatcher().dispatch(DispatchJob.to("hello.greeting.logger", "/deliver")
+        .payload(jsonBytes)
+        .subject(event.subject())
+        .build());
+return switch (result) {
+    case DispatchResult.Dispatched d -> Result.ack();
+    case DispatchResult.Refused r when r.retryable() -> Result.retry(Duration.ofSeconds(5));
+    case DispatchResult.Refused r -> Result.fail(r.code());
+};
+```
+
+As with `emit`, a refusal is a result, never an exception: `DISPATCH_NOT_DECLARED`,
+`DISPATCH_TARGET_UNAVAILABLE`, `CONNECTION_NOT_FOUND`, a field rule's code, or `UNAVAILABLE`/503. A
+job is not deduplicated: calling twice creates two jobs.
+
 ## 8. Honest limits
 
 Read this before you design around anything the API *looks* like it should let you control:
@@ -855,6 +892,7 @@ merged) covers most of the same ground with a browser instead:
   `function-host/src/main/java/io/flowcatalyst/fnhost/route/{PublicRouteTable,TrustedProxies}.java`;
   `fcdev/src/main/java/io/flowcatalyst/fcdev/fn/DomainCommand.java`
 - §7 — `function-api/src/main/java/io/flowcatalyst/function/{Events,OutboundEvent,EmitResult}.java`;
+  §7.1 — `{Dispatcher,DispatchJob,DispatchResult}.java`;
   `docs/spec/function-context.md` §3
 - §8 — `Result`'s own class doc (`function-api/src/main/java/io/flowcatalyst/function/Result.java`);
   `function-host/src/main/java/io/flowcatalyst/fnhost/load/{JvmFunctionLoader,Reason}.java`;

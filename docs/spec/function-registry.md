@@ -282,6 +282,8 @@ manifest field — the schema document's own `properties` includes it as a speci
 | `PUBLIC_ROUTE_INVALID` / `PUBLIC_ROUTE_DUPLICATE` | a `public` entry whose `hostname` is not a `Hostname` (§5.1) or whose `pathPrefix` is not a literal path; two entries for one (hostname, pathPrefix). **Hostnames do not separate endpoints within one function**: the private entry (`/fn/{address}/…`, design §4a) reaches a function by address with no hostname, so every endpoint of the function is a candidate there. `aliasPrefixes` (`function-zones-and-aliases.md` §3, package J3): optional array of DNS labels, no duplicates, never `live` — any violation is `PUBLIC_ROUTE_INVALID` naming the offending entry (`public[0].aliasPrefixes[1]`); absent/empty means exact-hostname match only |
 | `DB_INVALID` | `name` not a `DnsLabel`, blank `secretRef`, duplicate `name` |
 | `CONFIG_INVALID` | blank or duplicate entries in `config`, `secrets` or `httpAllow` |
+| `DISPATCH_INVALID` / `DISPATCH_DUPLICATE` | a `dispatches` entry whose `target` is not an address, whose `path` is not a literal absolute path, whose `pool` or `connection` is not a code, or that declares no `connection`; two entries for one (target, path) (`function-context.md` §3a) |
+| `DISPATCH_NOT_OWNED` | publish (and `manifest/check`) only: a `dispatches` target of another application (its first label is not this function's application) |
 
 `eventType` and `cron` are carried as strings here. Whether the event type exists and whether the
 cron parses are TriggerSync's checks (package B), against the aggregates that own those formats.

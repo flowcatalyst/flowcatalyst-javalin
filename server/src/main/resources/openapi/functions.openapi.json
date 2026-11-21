@@ -524,7 +524,7 @@
             }
           },
           "400": {
-            "description": "ARTIFACT_REF_REQUIRED, ARTIFACT_REF_INVALID, DIGEST_INVALID, MANIFEST_REQUIRED, MANIFEST_UNKNOWN_FIELD, MANIFEST_INVALID, RUNTIME_INVALID, RUNTIME_MISMATCH, ENTRYPOINT_REQUIRED, ENTRYPOINT_INVALID, POOL_INVALID, LIMIT_INVALID, LIMIT_OVER_CEILING, LIMIT_NOT_APPLICABLE, ENDPOINT_INVALID, ENDPOINT_AUTH_REQUIRED, ROUTE_AMBIGUOUS, SUBSCRIPTION_INVALID, SUBSCRIPTION_DUPLICATE, SUBSCRIPTION_PATH_NOT_WEBHOOK, SCHEDULE_INVALID, SCHEDULE_DUPLICATE, SCHEDULE_PATH_NOT_WEBHOOK, PUBLIC_ROUTE_INVALID, PUBLIC_ROUTE_DUPLICATE, DB_INVALID, CONFIG_INVALID, SIGNATURE_REQUIRED, SIGNATURE_REJECTED",
+            "description": "ARTIFACT_REF_REQUIRED, ARTIFACT_REF_INVALID, DIGEST_INVALID, MANIFEST_REQUIRED, MANIFEST_UNKNOWN_FIELD, MANIFEST_INVALID, RUNTIME_INVALID, RUNTIME_MISMATCH, ENTRYPOINT_REQUIRED, ENTRYPOINT_INVALID, POOL_INVALID, LIMIT_INVALID, LIMIT_OVER_CEILING, LIMIT_NOT_APPLICABLE, ENDPOINT_INVALID, ENDPOINT_AUTH_REQUIRED, ROUTE_AMBIGUOUS, SUBSCRIPTION_INVALID, SUBSCRIPTION_DUPLICATE, SUBSCRIPTION_PATH_NOT_WEBHOOK, SCHEDULE_INVALID, SCHEDULE_DUPLICATE, SCHEDULE_PATH_NOT_WEBHOOK, PUBLIC_ROUTE_INVALID, PUBLIC_ROUTE_DUPLICATE, DB_INVALID, CONFIG_INVALID, DISPATCH_INVALID, DISPATCH_DUPLICATE, DISPATCH_NOT_OWNED, SIGNATURE_REQUIRED, SIGNATURE_REJECTED",
             "content": {
               "application/json": {
                 "schema": {
@@ -2335,6 +2335,113 @@
         ]
       }
     },
+    "/control/functions/dispatch-jobs": {
+      "post": {
+        "operationId": "createFunctionDispatchJob",
+        "tags": [
+          "function-control"
+        ],
+        "summary": "Create a dispatch job on behalf of a served function/version (dispatch.create)",
+        "description": "Requires anchor scope + `platform:function:host:control`. The (target, path) must be declared by the served version's manifest `dispatches`; the target must be a function of the same application and owner with a live webhook endpoint at the path. The job's URL, connection and dispatch pool come from the declaration, never from the call. A PAUSED connection holds the job, it does not refuse it.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DispatchRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The job was created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DispatchResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "DISPATCH_TARGET_REQUIRED, DISPATCH_PAYLOAD_TOO_LARGE, DISPATCH_PAYLOAD_NOT_TEXT, DISPATCH_PAYLOAD_NOT_JSON, DISPATCH_CODE_NOT_OWNED, DISPATCH_MODE_INVALID, DISPATCH_MAX_RETRIES_INVALID, DISPATCH_TIMEOUT_INVALID, DISPATCH_METADATA_TOO_MANY, DISPATCH_METADATA_INVALID, DISPATCH_METADATA_RESERVED, DISPATCH_CORRELATION_TOO_LONG, PAYLOAD_TOO_LARGE, PAYLOAD_NOT_TEXT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHORIZED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ANCHOR_REQUIRED, PERMISSION_REQUIRED, DISPATCH_NOT_DECLARED, DISPATCH_TARGET_NOT_OWNED, DISPATCH_TARGET_CLIENT_MISMATCH, DISPATCH_POOL_NOT_ALLOWED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "DISPATCH_TARGET_NOT_FOUND, DISPATCH_POOL_NOT_FOUND, CONNECTION_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "HOST_UNKNOWN, FUNCTION_NOT_SERVED_BY_HOST, DISPATCH_TARGET_UNAVAILABLE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "DISPATCH_UNWIRED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "PAYLOAD_STORE_UNAVAILABLE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
     "/control/functions/artifacts/{versionId}": {
       "get": {
         "operationId": "downloadFunctionArtifact",
@@ -2863,6 +2970,33 @@
             "items": {
               "type": "string"
             }
+          },
+          "dispatches": {
+            "type": "array",
+            "description": "The webhook endpoints of its own application's functions this version may create dispatch jobs for (dispatch.create). A target of another application is DISPATCH_NOT_OWNED; a (target, path) pair declared twice is DISPATCH_DUPLICATE.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "target": {
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string"
+                },
+                "connection": {
+                  "type": "string"
+                },
+                "pool": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "target",
+                "path",
+                "connection"
+              ],
+              "additionalProperties": false
+            }
           }
         },
         "required": [
@@ -3146,6 +3280,29 @@
         ],
         "additionalProperties": false
       },
+      "ManifestDispatch": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "connection": {
+            "type": "string"
+          },
+          "pool": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "target",
+          "path",
+          "connection"
+        ],
+        "additionalProperties": false
+      },
       "Manifest": {
         "type": "object",
         "description": "The resolved manifest as the server writes it back (Manifest#toJson) — every key always present.",
@@ -3216,6 +3373,12 @@
             "items": {
               "type": "string"
             }
+          },
+          "dispatches": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ManifestDispatch"
+            }
           }
         },
         "required": [
@@ -3231,7 +3394,8 @@
           "config",
           "secrets",
           "db",
-          "httpAllow"
+          "httpAllow",
+          "dispatches"
         ],
         "additionalProperties": false
       },
@@ -4317,6 +4481,139 @@
           "hostId",
           "address",
           "events"
+        ],
+        "additionalProperties": false
+      },
+      "DispatchRequest": {
+        "type": "object",
+        "description": "A host's dispatch.create call for a function it serves.",
+        "properties": {
+          "hostId": {
+            "type": "string"
+          },
+          "address": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "invocationId": {
+            "type": "string",
+            "description": "The calling invocation, recorded as the job's fn.invocation metadata."
+          },
+          "requestCorrelationId": {
+            "type": "string",
+            "description": "The invocation's correlation id: the job's correlationId unless dispatch.correlationId is set."
+          },
+          "dispatch": {
+            "$ref": "#/components/schemas/Dispatch"
+          },
+          "payload": {
+            "type": "string",
+            "format": "byte",
+            "description": "The job's payload, base64; at most 256 KiB decoded, UTF-8 text, valid JSON for a JSON content type."
+          }
+        },
+        "required": [
+          "hostId",
+          "address",
+          "version",
+          "dispatch"
+        ],
+        "additionalProperties": false
+      },
+      "Dispatch": {
+        "type": "object",
+        "description": "What the function asked for: target and path must equal one declaration of the served version.",
+        "properties": {
+          "target": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string",
+            "description": "Defaults to {application}:function:{name}:dispatch; must start with the function's application."
+          },
+          "subject": {
+            "type": "string"
+          },
+          "messageGroup": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "IMMEDIATE",
+              "NEXT_ON_ERROR",
+              "BLOCK_ON_ERROR"
+            ]
+          },
+          "correlationId": {
+            "type": "string"
+          },
+          "causationId": {
+            "type": "string"
+          },
+          "contentType": {
+            "type": "string",
+            "description": "Defaults to application/json."
+          },
+          "descriptor": {
+            "type": "string"
+          },
+          "maxRetries": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "timeoutSeconds": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "dataOnly": {
+            "type": "boolean",
+            "description": "Absent means true."
+          },
+          "metadata": {
+            "type": "array",
+            "description": "At most 50 entries; a key of at most 100 bytes, unique, not starting with fn. (any case); a value of at most 1000 bytes.",
+            "items": {
+              "$ref": "#/components/schemas/KV"
+            }
+          }
+        },
+        "required": [
+          "target",
+          "path"
+        ],
+        "additionalProperties": false
+      },
+      "KV": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "value"
+        ],
+        "additionalProperties": false
+      },
+      "DispatchResponse": {
+        "type": "object",
+        "properties": {
+          "jobId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "jobId"
         ],
         "additionalProperties": false
       },

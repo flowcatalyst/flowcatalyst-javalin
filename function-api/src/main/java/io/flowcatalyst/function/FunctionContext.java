@@ -38,6 +38,11 @@ public interface FunctionContext {
     /// (`docs/spec/function-context.md` §3).
     Events events();
 
+    /// Creates dispatch jobs for webhook endpoints of its own application's functions that this
+    /// version's manifest declares under `dispatches`, through the host
+    /// (`docs/spec/function-context.md` §3a).
+    Dispatcher dispatcher();
+
     /// The host's clock — never `Clock.systemUTC()` read directly, so a test
     /// can fix time.
     Clock clock();

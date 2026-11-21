@@ -749,7 +749,11 @@ public final class Platform {
         io.flowcatalyst.platform.function.api.FunctionControlApi.register(routes,
                 new io.flowcatalyst.platform.function.api.FunctionControlApi.State(
                         functionRepo, functionVersionRepo, functionHostRepo, uow, serviceAccountRepo, functionSettingsRepo,
-                        applicationRepo, eventTypeRepo, eventRepo, functionRouteRepo, functionArtifactStore));
+                        applicationRepo, eventTypeRepo, eventRepo, functionRouteRepo, functionArtifactStore,
+                        // dispatch.create (function-context.md §3a): the jobs a function creates go
+                        // through the same lifecycle (and payload switch) as the ingest routes' jobs.
+                        java.util.Optional.of(new io.flowcatalyst.platform.function.api.FunctionDispatch.Wiring(
+                                dispatchJobLifecycle, dispatchPoolRepo, connectionRepo, env.fnPoolUrlTemplate()))));
         // function-public-routes.md §1 (slice F1): domains + route sync's own routes.
         // Amended by function-domains-no-dns.md: a claim is verified by being made,
         // so there is no resolver and no dev-mode flag to wire here at all.

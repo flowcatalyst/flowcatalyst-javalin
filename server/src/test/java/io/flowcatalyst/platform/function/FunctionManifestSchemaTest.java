@@ -142,6 +142,13 @@ class FunctionManifestSchemaTest {
         assertThat(requiredNames(db)).containsExactlyInAnyOrder("name", "secretRef");
     }
 
+    @Test
+    void dispatchPropertyNamesEqualDispatchKeys() {
+        JsonNode dispatch = loadSchema().path("properties").path("dispatches").path("items");
+        assertThat(propertyNames(dispatch)).isEqualTo(Manifest.DISPATCH_KEYS);
+        assertThat(requiredNames(dispatch)).containsExactlyInAnyOrder("target", "path", "connection");
+    }
+
     /// Every enum in the schema mirrors the wire values of the Java enum it stands for —
     /// mutant: add/remove a constant on the Java side (or the schema's `enum` array) and this fails.
     @Test
@@ -175,7 +182,8 @@ class FunctionManifestSchemaTest {
                 schema.path("properties").path("subscriptions").path("items"),
                 schema.path("properties").path("schedules").path("items"),
                 schema.path("properties").path("public").path("items"),
-                schema.path("properties").path("db").path("items"));
+                schema.path("properties").path("db").path("items"),
+                schema.path("properties").path("dispatches").path("items"));
         for (JsonNode object : objects) {
             assertThat(object.path("additionalProperties").isBoolean()).as(object.toString()).isTrue();
             assertThat(object.path("additionalProperties").booleanValue()).as(object.toString()).isFalse();
@@ -210,6 +218,8 @@ class FunctionManifestSchemaTest {
                 openapi.path("properties").path("public").path("items"));
         assertLevelMatches(schema.path("properties").path("db").path("items"),
                 openapi.path("properties").path("db").path("items"));
+        assertLevelMatches(schema.path("properties").path("dispatches").path("items"),
+                openapi.path("properties").path("dispatches").path("items"));
     }
 
     private static void assertLevelMatches(JsonNode schemaObject, JsonNode openapiObject) {

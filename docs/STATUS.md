@@ -5,11 +5,23 @@
 > **Go -> Java mirroring is PAUSED (owner, 2026-10-16).** The outstanding Go changes (F20, F21, `fn.dispatch`,
 > fcdev, `x-sdk`, requeue-by-filter) and how to resume are in `docs/go-mirror/PENDING.md`.
 > Read it before assuming Java matches Go `main`. The payload table (below) was mirrored as the
-> owner's exception; the rest stays paused.
+> owner's exception, and after it the stale-claim takeover, the payload edit and a function's
+> `dispatch.create` (below); the rest stays paused.
 
 Updated whenever a unit lands. A fresh session (human or agent) should be
 able to resume from this file + `CONVENTIONS.md` + `docs/backlog.md` +
 `docs/process/agent-prompts.md` without re-deriving anything.
+
+## A function creates dispatch jobs, mirrored from Go (2026-11-21)
+
+JVM functions only (`docs/spec/function-context.md` §3a; ledger
+`docs/go-mirror/2026-11-21-function-dispatch.md`, PENDING C). A manifest declares `dispatches[]`
+(`{target, path, connection, pool?}`, the target a function of the same application, refused at
+publish otherwise with `DISPATCH_NOT_OWNED`); `ctx.dispatcher().dispatch(DispatchJob)` answers a
+`DispatchResult`; the host posts `POST /control/functions/dispatch-jobs`, which makes Go's checks
+with Go's codes and writes a `TASK` job through the payload service, carrying the declared
+connection (its service account signs the delivery; pausing it holds the job) and pool. No
+migration. Wasm/JS guests, the SPA's dispatch list and the SDK helpers are not done.
 
 ## The payload table and payload store, mirrored from Go (2026-11-20/21)
 
@@ -35,7 +47,7 @@ The owner's exception to the paused mirror: Go's `feat/payload-table` (hand-off
   lifecycle rule, never by the platform.
 - **Open with the owner:** bodies of up to 16 MiB are buffered before authentication on five
   ingest routes, with no bound on how many at once (ledger, "Open risk"). Not in this port:
-  `dispatch.create`, the ingestion runtime. Built afterwards: the stale-claim takeover
+  the ingestion runtime (`dispatch.create` was mirrored afterwards, above). Built afterwards: the stale-claim takeover
   (`docs/go-mirror/2026-11-21-stale-claim-takeover.md`), and the dispatch-job write permissions
   with the payload edit (`PUT /api/dispatch-jobs/{id}/payload`, V38 = Go 085, V39 = Go 123;
   requeue, cancel and complete gated each on its own permission, so tokens minted before V38

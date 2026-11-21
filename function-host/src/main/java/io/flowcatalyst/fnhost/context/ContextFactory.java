@@ -91,8 +91,10 @@ public final class ContextFactory {
         io.flowcatalyst.function.FunctionAddress apiAddress = toApiAddress(entry.address());
         AllowlistHttpCaller http = new AllowlistHttpCaller(httpClient, entry.manifest().httpAllow(), clock);
         ControlPlaneEvents events = new ControlPlaneEvents(controlPlane, hostId, entry.address(), entry.version());
+        ControlPlaneDispatcher dispatcher =
+                new ControlPlaneDispatcher(controlPlane, hostId, entry.address(), entry.version(), entry.manifest());
         return new HostFunctionContext(apiAddress, entry.version(), new MapConfig(entry.config()),
-                new MapSecrets(entry.secrets()), dataSources, http, events, clock, dbPools, acquired, token);
+                new MapSecrets(entry.secrets()), dataSources, http, events, dispatcher, clock, dbPools, acquired, token);
     }
 
     private void release(List<String> acquired, Object token) {

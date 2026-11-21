@@ -116,6 +116,6 @@ public final class InvocationRunner {
                 causationId = null;
             }
         }
-        return new InvocationEmitDefaults.Defaults(correlationId, causationId);
+        return new InvocationEmitDefaults.Defaults(correlationId, causationId, request.invocationId());
     }
 }

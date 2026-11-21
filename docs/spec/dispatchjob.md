@@ -281,6 +281,10 @@ writers produce the new shape with `FC_PAYLOAD_TABLE_WRITES` on (slice 3):
 - **Fan-out** gives each job of an event with a `payload_id` that `payload_id`, a NULL
   payload and the event's `created_at`; a legacy event's jobs copy its data as before
   (`docs/spec/stream.md` §3). Decided by the event row, never the switch.
+- **A function's jobs** (`POST /control/functions/dispatch-jobs`, `function-context.md` §3a): the
+  same as a singular direct job — `DispatchJobIngestMapper`, `prepare`, `insertKeyed` with no key — with
+  kind `TASK`, `source` `function:<address>`, `connection_id` and the declared pool set by the route,
+  never by the call.
 - **Direct jobs** (`POST /api/dispatch-jobs`, `/batch`): `DispatchJobLifecycle.prepare`
   prepares each payload (switch on: a payload row of the job's own under its
   `created_at` and client, or a `Refusal`; switch off, or no payload: the legacy

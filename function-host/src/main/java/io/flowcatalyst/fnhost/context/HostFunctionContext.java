@@ -1,6 +1,7 @@
 package io.flowcatalyst.fnhost.context;
 
 import io.flowcatalyst.function.Config;
+import io.flowcatalyst.function.Dispatcher;
 import io.flowcatalyst.function.Events;
 import io.flowcatalyst.function.FunctionAddress;
 import io.flowcatalyst.function.FunctionContext;
@@ -26,7 +27,8 @@ import java.util.Objects;
 /// [io.flowcatalyst.fnhost.reconcile.ControlPlane] the reconciler itself
 /// polls/heartbeats through — never a mutable field, since correlation/
 /// causation defaults are per-invocation state carried by
-/// [InvocationEmitDefaults] instead.
+/// [InvocationEmitDefaults] instead. [#dispatcher()] (spec §3a) is
+/// [ControlPlaneDispatcher] over that same control plane.
 ///
 /// [AutoCloseable]: releases every database pool this context's
 /// [#dataSource] entries acquired. Called exactly once, by
@@ -42,6 +44,7 @@ public final class HostFunctionContext implements FunctionContext, AutoCloseable
     private final Map<String, DataSource> dataSources;
     private final HttpCaller http;
     private final Events events;
+    private final Dispatcher dispatcher;
     private final Clock clock;
     private final Logger logger;
     private final DbPools dbPools;
@@ -49,7 +52,8 @@ public final class HostFunctionContext implements FunctionContext, AutoCloseable
     private final Object dbPoolToken;
 
     HostFunctionContext(FunctionAddress address, int version, Config config, Secrets secrets,
-                         Map<String, DataSource> dataSources, HttpCaller http, Events events, Clock clock,
+                         Map<String, DataSource> dataSources, HttpCaller http, Events events, Dispatcher dispatcher,
+                         Clock clock,
                          DbPools dbPools, List<String> acquiredPoolIdentities, Object dbPoolToken) {
         this.address = Objects.requireNonNull(address, "address");
         this.version = version;
@@ -58,6 +62,7 @@ public final class HostFunctionContext implements FunctionContext, AutoCloseable
         this.dataSources = Map.copyOf(dataSources);
         this.http = Objects.requireNonNull(http, "http");
         this.events = Objects.requireNonNull(events, "events");
+        this.dispatcher = Objects.requireNonNull(dispatcher, "dispatcher");
         this.clock = Objects.requireNonNull(clock, "clock");
         this.dbPools = Objects.requireNonNull(dbPools, "dbPools");
         this.acquiredPoolIdentities = List.copyOf(acquiredPoolIdentities);
@@ -99,6 +104,11 @@ public final class HostFunctionContext implements FunctionContext, AutoCloseable
     @Override
     public Events events() {
         return events;
+    }
+
+    @Override
+    public Dispatcher dispatcher() {
+        return dispatcher;
     }
 
     @Override

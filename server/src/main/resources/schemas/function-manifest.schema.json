@@ -243,6 +243,37 @@
       "items": { "type": "string" },
       "uniqueItems": true,
       "description": "Outbound hosts this version may call."
+    },
+    "dispatches": {
+      "type": "array",
+      "description": "The webhook endpoints of its own application's functions this version may create dispatch jobs for (dispatch.create, function-context.md §3a). Not expressible here: the target must be a function of this function's own application (DISPATCH_NOT_OWNED, at publish), and a (target, path) pair may be declared once (DISPATCH_DUPLICATE). Whether the target exists and takes a signed POST at the path, and whether the connection and pool exist, are checked each time a job is created.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "type": "string",
+            "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+            "description": "The target function's address, app.service.name."
+          },
+          "path": {
+            "type": "string",
+            "pattern": "^/",
+            "description": "A literal absolute path on the target that lands on one of its webhook endpoints: no {param}, *, ?, #, %, backslash, whitespace, empty segment or dot segment (DISPATCH_INVALID)."
+          },
+          "connection": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,99}$",
+            "description": "The code of the connection the jobs are delivered through: its service account signs them, and pausing it holds them."
+          },
+          "pool": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,99}$",
+            "description": "The code of the dispatch pool the jobs are placed in. Absent: the client's default pool."
+          }
+        },
+        "required": ["target", "path", "connection"],
+        "additionalProperties": false
+      }
     }
   },
   "required": ["runtime", "entrypoint"],

@@ -285,6 +285,36 @@ class FunctionCheckManifestApiTest {
     // named; a real promote still 409s SETTINGS_MISSING.
     // ═══════════════════════════════════════════════════════════════════
 
+    /// `fn validate` (fcdev's `ValidateCommand`) reports what a publish would refuse: every
+    /// `dispatches[]` target of another application is its own `DISPATCH_NOT_OWNED`, and a
+    /// declaration of the function's own application is valid. Mutant: leave the ownership check
+    /// out of this route (publish alone has it).
+    @Test
+    void aDispatchTargetOfAnotherApplicationIsReportedPerEntry() {
+        String appId = persistApplication("disp");
+        Function f = createFunction(appId);
+        String app = f.address().application().value();
+        String manifest = "{\"runtime\":\"jvm\",\"entrypoint\":\"com.acme.Fn\",\"dispatches\":["
+                + "{\"target\":\"other.svc.a\",\"path\":\"/a\",\"connection\":\"c\"},"
+                + "{\"target\":\"" + app + ".svc.b\",\"path\":\"/b\",\"connection\":\"c\"},"
+                + "{\"target\":\"" + app + "x.svc.c\",\"path\":\"/c\",\"connection\":\"c\"}]}";
+        var checked = http.post("/api/functions/" + f.address().render() + "/manifest/check",
+                "{\"manifest\":" + manifest + "}", FULL);
+        assertThat(checked.statusCode()).as(checked.body()).isEqualTo(200);
+        JsonNode body = json(checked);
+        assertThat(body.get("valid").asBoolean()).isFalse();
+        assertThat(body.get("errors")).hasSize(2);
+        assertThat(body.get("errors").get(0).get("code").asString()).isEqualTo("DISPATCH_NOT_OWNED");
+        assertThat(body.get("errors").get(0).get("message").asString())
+                .isEqualTo("dispatches \"other.svc.a/a\" is not a function of application \"" + app + "\"");
+        assertThat(body.get("errors").get(1).get("message").asString()).contains(app + "x.svc.c/c");
+
+        String own = "{\"runtime\":\"jvm\",\"entrypoint\":\"com.acme.Fn\",\"dispatches\":["
+                + "{\"target\":\"" + app + ".svc.b\",\"path\":\"/b\",\"connection\":\"c\"}]}";
+        var valid = http.post("/api/functions/" + f.address().render() + "/manifest/check", "{\"manifest\":" + own + "}", FULL);
+        assertThat(json(valid).get("valid").asBoolean()).as(valid.body()).isTrue();
+    }
+
     @Test
     void parserErrorIsReportedValidFalsePlanAbsent() {
         String appId = persistApplication("v3a");

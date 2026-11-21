@@ -28,7 +28,7 @@ The pause still holds for everything in the sections below this one.
   explicit exception to the pause (Go `feat/payload-table`, `76a528ec` to `88b1914e`; Go 122 =
   Java V37; Go 123 came with the payload edit, below):
   `2026-11-21-payload-table.md`. Not mirrored with it: the payload edit (K1, K5, since mirrored,
-  below), a function's `dispatch.create` (C), the ingestion runtime. Its open risk for the owner (request bodies of up
+  below), a function's `dispatch.create` (C, since mirrored, below), the ingestion runtime. Its open risk for the owner (request bodies of up
   to 16 MiB buffered before authentication on five ingest routes) is in that ledger. Nothing
   else on this page was resumed by it.
 - **The stale-claim takeover in dispatch delivery**, mirrored 2026-11-21 as a second explicit
@@ -47,6 +47,15 @@ The pause still holds for everything in the sections below this one.
   still pending: K2 (the window), K3 (the requeue guard and the redrive, whose
   `redrive-completed` permission is catalogued but checked by nothing), K4, K6, K7 (the SPA).
   Nothing else on this page was resumed by it.
+- **C: a function's `dispatch.create`**, mirrored 2026-11-21 as a fourth explicit exception, for
+  JVM functions (Go `internal/platform/function/control/dispatch.go` as it stands at `88b1914e`,
+  with F23 and F24): `2026-11-21-function-dispatch.md`. The manifest's `dispatches[]` (connection
+  required, pool optional), `DISPATCH_NOT_OWNED` at publish and in `manifest/check`,
+  `POST /control/functions/dispatch-jobs` with every Go check and code, the job through the payload
+  service, `function-api` `Dispatcher`/`DispatchJob`/`DispatchResult` and the host's
+  `ControlPlaneDispatcher`. No migration (V34 = Go 082 already carried `connection_id`). Not
+  mirrored with it: `dispatch.create` for WebAssembly and JavaScript guests, the SPA's dispatch
+  list (I), the SDKs' `dispatches` helpers (H). Nothing else on this page was resumed by it.
 - Earlier, also outside the batches below: dispatch-job `connectionId` and idempotency keys (Go
   `c33249ee`, migrations 082 and 099 = Java V34, V35), `2026-11-06-dispatch-job-connection-idempotency.md`;
   Go's 2026-11-10 fixes (`FLOWCATALYST_APP_KEY_PREVIOUS` a list; the three statements of Go 114
@@ -91,7 +100,7 @@ Size: S under half a day, M about a day, L several days. "Go tests" are under
 | A1 | F20 part 1: six application-service permissions, migration, scoped event/dispatch-job reads | `8376f6e1` | M | F18 (done) |
 | A2 | F20 part 2: application users and invitations endpoints | `8376f6e1` | L | A1 |
 | B | F21: role and permission reads confined to the caller's application | `bf81422f` | M | A1 (shared helper), F18 `application_id` (done, V33) |
-| C | `fn.dispatch` function capability | `5796e829`, `dfd52008`, `feb4ef96` | L | none (Java function host) |
+| C | **Mirrored 2026-11-21** (`2026-11-21-function-dispatch.md`), JVM functions only: `fn.dispatch` function capability, with F23 (pool) and F24 (connection required, pausable, signs) | `5796e829`, `dfd52008`, `feb4ef96`; F23, F24 | L | none (Java function host) |
 | D | Runner identity fix for delete then recreate at one address | `9d017689` (runner part) | S | verify the defect exists first |
 | E1 | fcdev: reconcile dev-bootstrap principals' roles every start | `83c6b82d` | S | none |
 | E2 | fcdev: `fn delete` with typed confirmation | `9d017689` (CLI part) | S | none |
@@ -211,26 +220,25 @@ Size: S under half a day, M about a day, L several days. "Go tests" are under
 - **Ordering.** After A1 (shares the confinement helper). The `application_id` backfill it relies on
   is Java V33 (done).
 
-### C. `fn.dispatch` (L)
+### C. `fn.dispatch` (L): mirrored 2026-11-21
 
-Go: the function runner's `dispatch.create` ABI op 11, describe `dispatches: [{target, path}]`,
-`POST /control/functions/dispatch-jobs`, publish check `DISPATCH_NOT_OWNED`, per-call checks
-(`DISPATCH_NOT_DECLARED`, `DISPATCH_TARGET_NOT_OWNED`, `DISPATCH_TARGET_CLIENT_MISMATCH`,
-`DISPATCH_TARGET_NOT_FOUND`, `DISPATCH_TARGET_UNAVAILABLE`), the job written (`kind` TASK,
-source `function:{address}`, `dataOnly` default true, `fn.*` provenance metadata). The full
-checklist is `../flowcatalyst-go/docs/java-handoff-2026-10-15-function-dispatch.md`; behaviour is in
-Go `docs/function-runner-plan.md` sections 5.3, 5.4, 6.3, 8.3 and 8.7. Java's function host is a
-different design (JVM functions, `function-api` + `function-host`), so "ABI op 11" becomes a
-`Dispatch`-style capability on `function-api` `FunctionContext` (next to `Events`/`OutboundEvent`),
-carried by `function-host/.../context/ControlPlaneEvents.java` and `reconcile/HttpControlPlane.java`
-to a new `POST /control/functions/dispatch-jobs` in
-`server/.../platform/function/api/FunctionControlApi.java` (beside the `/control/functions/events`
-route, line ~119), with the manifest (`platform/function/Manifest.java`) carrying the declared
-dispatches and `function/operations/PublishVersion.java` refusing foreign targets. Job creation
-goes through the existing dispatch-job create path. Go tests: `internal/platform/function/control/dispatch_test.go`,
-`internal/functions/control/client_test.go`, `internal/functions/runner/runner_test.go`,
-`internal/functions/abi/abi_test.go`. Not idempotent by design (no job dedup anywhere). Wire: new
-control route and schemas `Dispatch`, `DispatchRequest`, `DispatchResponse`, `KV` in the lock.
+**Done** for JVM functions: `2026-11-21-function-dispatch.md` (what was built, the tests and their
+mutants, the deviations). The text this section used to hold was the 2026-10-15 hand-off's
+checklist, and it is out of date in the ways the ledger lists: a declaration is now
+`{target, path, connection, pool?}` with the connection required (Go F23, F24); the job carries
+`connection_id` and the connection's account signs it (not the application's); a `PAUSED`
+connection holds the job instead of refusing it; the dispatch pool is resolved per call; the
+target's own pool is no longer deferred; the job's payload goes through the payload table. Java's
+shape: `FunctionContext.dispatcher()` (`function-api` `Dispatcher`, `DispatchJob`,
+`DispatchResult`, a result, never an exception), `function-host` `ControlPlaneDispatcher` over
+`ControlPlane.dispatch` / `HttpControlPlane`, `server` `FunctionControlApi` +
+`FunctionDispatch` (`POST /control/functions/dispatch-jobs` on Java's `hostId`/`address`/`version`
+control wire), `Manifest.DispatchSpec`, `PublishVersion.dispatchOwnershipProblems`. Spec
+`docs/spec/function-context.md` §3a.
+
+Still open from Go's list: `dispatch.create` for the WebAssembly and JavaScript guests (no host
+function), the function drawer's declared-dispatches list (I), the SDKs' `dispatches` helpers and
+fcdev's describe print of a declaration's pool and connection (H, E).
 
 ### D. Runner identity fix (S, verify first)
 
@@ -389,8 +397,8 @@ application's own service account):
 
 Function service:
 
-- Java functions cannot create dispatch jobs (no `fn.dispatch`, no declared `dispatches` in the
-  manifest, no `/control/functions/dispatch-jobs`).
+- Java JVM functions create dispatch jobs since 2026-11-21 (C); WebAssembly and JavaScript guests
+  cannot (no host function for it).
 - Possible stuck-PUBLISHED function after delete and recreate at one address (unverified, item D).
 
 fcdev:

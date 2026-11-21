@@ -56,11 +56,14 @@ import java.util.regex.Pattern;
 /// @param secrets      required secret references
 /// @param db           database connections this version needs
 /// @param httpAllow    outbound hosts this version may call
+/// @param dispatches   the `(target, path)` webhook endpoints of its own application's functions this
+///                     version may create dispatch jobs for (`dispatch.create`, spec `function-context.md`
+///                     §3a), each with the connection (and, optionally, the dispatch pool) its jobs take
 public record Manifest(Runtime runtime, String entrypoint, DnsLabel pool, boolean warm, Limits limits,
                         List<Endpoint> endpoints, List<SubscriptionSpec> subscriptions,
                         List<ScheduleSpec> schedules, List<PublicRoute> publicRoutes,
                         List<String> config, List<String> secrets, List<DbRef> db,
-                        List<String> httpAllow) {
+                        List<String> httpAllow, List<DispatchSpec> dispatches) {
 
     private static final org.slf4j.Logger READ_LOG = org.slf4j.LoggerFactory.getLogger(Manifest.class);
     private static final io.flowcatalyst.platform.shared.LogThrottle DROPPED_LOG =
@@ -89,7 +92,7 @@ public record Manifest(Runtime runtime, String entrypoint, DnsLabel pool, boolea
     // against `function-manifest.schema.json`'s own `properties`/`required`.
     static final Set<String> TOP_KEYS = Set.of(
             "runtime", "entrypoint", "pool", "warm", "limits", "endpoints", "subscriptions", "schedules", "public",
-            "config", "secrets", "db", "httpAllow");
+            "config", "secrets", "db", "httpAllow", "dispatches");
     static final Set<String> LIMITS_KEYS = Set.of("maxDurationMs", "maxConcurrency", "wasmMemoryMb");
     static final Set<String> ENDPOINT_KEYS =
             Set.of("path", "auth", "methods", "cors", "maxBodyBytes", "timeoutMs");
@@ -99,6 +102,14 @@ public record Manifest(Runtime runtime, String entrypoint, DnsLabel pool, boolea
     static final Set<String> PUBLIC_ROUTE_KEYS = Set.of("hostname", "pathPrefix", "aliasPrefixes");
     static final Set<String> CORS_KEYS = Set.of("origins", "methods", "headers", "allowCredentials");
     static final Set<String> DB_KEYS = Set.of("name", "secretRef", "poolSize");
+    static final Set<String> DISPATCH_KEYS = Set.of("target", "path", "connection", "pool");
+
+    /// A dispatch pool code as the platform stores it (`DispatchPoolCode`) plus a sanity length
+    /// (Go `abi.poolCodePattern`). Existence, status, client and owner are checked per call.
+    private static final Pattern DISPATCH_POOL_CODE = Pattern.compile("^[a-z][a-z0-9_-]{0,99}$");
+    /// A connection code as the platform stores it (`ConnectionCode`) plus a sanity length (Go
+    /// `abi.connectionCodePattern`). Existence and scope are checked per call.
+    private static final Pattern DISPATCH_CONNECTION_CODE = Pattern.compile("^[a-z][a-z0-9-]{0,99}$");
 
     /// [#TOP_KEYS] plus the optional `$schema` escape hatch (spec
     /// `function-manifest-authoring.md` M1.2): an editor validates `manifest.json` against the
@@ -126,6 +137,20 @@ public record Manifest(Runtime runtime, String entrypoint, DnsLabel pool, boolea
         secrets = List.copyOf(secrets);
         db = List.copyOf(db);
         httpAllow = List.copyOf(httpAllow);
+        dispatches = List.copyOf(dispatches);
+    }
+
+    /// The declaration for `(target, path)`, whatever its pool and connection (Go
+    /// `Describe.DispatchFor`): a pool and a connection are part of a declaration, not of its
+    /// identity, and [#check] refuses two entries for one `(target, path)`. `target` is compared
+    /// as the address renders, so a string that is not an address matches nothing.
+    public Optional<DispatchSpec> dispatchFor(String target, String path) {
+        for (DispatchSpec spec : dispatches) {
+            if (spec.target().render().equals(target) && spec.path().equals(path)) {
+                return Optional.of(spec);
+            }
+        }
+        return Optional.empty();
     }
 
     /// The resolved resource limits of one version (spec `function-registry.md`
@@ -246,6 +271,63 @@ public record Manifest(Runtime runtime, String entrypoint, DnsLabel pool, boolea
             Objects.requireNonNull(name, "name");
             Objects.requireNonNull(secretRef, "secretRef");
             if (poolSize <= 0) throw new IllegalArgumentException("poolSize must be > 0");
+        }
+    }
+
+    /// One `dispatches[]` entry (spec `function-context.md` §3a; Go `abi.DispatchTarget`): a
+    /// function of the SAME application (publish refuses another's, `DISPATCH_NOT_OWNED`) and a
+    /// literal path on it, which must land on one of its `webhook` endpoints when a job is
+    /// created (checked per call: the target may be deployed after this function). The platform
+    /// builds the delivery URL from it; a function never supplies a URL.
+    ///
+    /// `connection` and `pool` are the declaration's, never the call's: a function cannot name
+    /// either when it dispatches. Both are codes, resolved per call.
+    ///
+    /// @param target     the target function's address
+    /// @param path       a literal absolute path on the target ([#pathProblem])
+    /// @param connection the code of the connection every job of this entry is delivered through:
+    ///                   required, so pausing it holds the jobs and its service account signs them
+    /// @param pool       the code of the dispatch pool the jobs are placed in, or `null` for the
+    ///                   client's default pool
+    public record DispatchSpec(FunctionAddress target, String path, String connection, String pool) {
+        public DispatchSpec {
+            Objects.requireNonNull(target, "target");
+            Objects.requireNonNull(path, "path");
+            Objects.requireNonNull(connection, "connection");
+            if (connection.isBlank()) {
+                throw new IllegalArgumentException("connection must not be blank");
+            }
+            if (pool != null && pool.isBlank()) {
+                throw new IllegalArgumentException("pool must be null or non-blank");
+            }
+        }
+
+        /// Why `path` cannot be a dispatch path, or empty (Go `abi.DispatchPathProblem`, its
+        /// messages): a literal absolute path, with no pattern syntax, query, fragment, escape,
+        /// whitespace, empty segment or dot segment, so the URL the platform builds is exactly
+        /// the path that was declared.
+        public static Optional<String> pathProblem(String path) {
+            if (!path.startsWith("/")) {
+                return Optional.of("path \"" + path + "\" must start with /");
+            }
+            for (char ch : path.toCharArray()) {
+                if ("{}*?#\\ \t\r\n%".indexOf(ch) >= 0) {
+                    return Optional.of(literalPathMessage(path));
+                }
+            }
+            if (path.contains("//")) {
+                return Optional.of(literalPathMessage(path));
+            }
+            for (String segment : path.split("/", -1)) {
+                if (segment.equals(".") || segment.equals("..")) {
+                    return Optional.of("path \"" + path + "\" must not contain dot segments");
+                }
+            }
+            return Optional.empty();
+        }
+
+        private static String literalPathMessage(String path) {
+            return "path \"" + path + "\" must be a literal path (no pattern, query, fragment, escape or empty segment)";
         }
     }
 
@@ -371,13 +453,14 @@ public record Manifest(Runtime runtime, String entrypoint, DnsLabel pool, boolea
         Optional<List<String>> config = parseSettingKeyList(c, root, "config");
         Optional<List<String>> secrets = parseSettingKeyList(c, root, "secrets");
         Optional<List<String>> httpAllow = parseSimpleStringList(c, root, "httpAllow");
+        Optional<List<DispatchSpec>> dispatches = parseDispatchesField(c, root);
 
         if (c.failed()) {
             return Result.err(new ManifestRejected(c.problems()));
         }
         return Result.ok(new Manifest(runtime.get(), entrypoint.get(), pool.get(), warm.get(), limits.get(),
                 endpointsResult.endpoints(), subscriptions.get(), schedules.get(), publicRoutes.get(), config.get(),
-                secrets.get(), db.get(), httpAllow.get()));
+                secrets.get(), db.get(), httpAllow.get(), dispatches.get()));
     }
 
     // ── parseStrict — the publish reader ─────────────────────────────────────
@@ -1071,6 +1154,119 @@ public record Manifest(Runtime runtime, String entrypoint, DnsLabel pool, boolea
         return Optional.of(new ScheduleSpec(cron, timezone.value(), schedulePath.get(), payload));
     }
 
+    // ── dispatches (Go `abi.Describe.Validate`, its rules and messages) ─────
+
+    /// `DISPATCH_INVALID` for every shape problem of an entry (each reported), `DISPATCH_DUPLICATE`
+    /// for a second entry with an entry's `(target, path)`. Ownership (`DISPATCH_NOT_OWNED`) needs
+    /// the function's own address and is publish's check ([PublishVersion]), not this one.
+    private static Optional<List<DispatchSpec>> parseDispatchesField(Collector c, JsonNode root) {
+        JsonNode node = root.path("dispatches");
+        if (node.isMissingNode() || node.isNull()) return Optional.of(List.of());
+        if (!node.isArray()) {
+            c.add("DISPATCH_INVALID", "dispatches must be an array", "/dispatches");
+            return Optional.empty();
+        }
+        List<DispatchSpec> specs = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        boolean ok = true;
+        for (int i = 0; i < node.size(); i++) {
+            String dotted = "dispatches[" + i + "]";
+            String pointer = "/dispatches/" + i;
+            Optional<DispatchSpec> spec = parseDispatchSpec(c, node.get(i), dotted, pointer);
+            if (spec.isEmpty()) {
+                ok = false;
+                continue;
+            }
+            String key = spec.get().target().render() + spec.get().path();
+            if (!seen.add(key)) {
+                c.add("DISPATCH_DUPLICATE", dotted + ": " + key + " is declared twice", pointer);
+                ok = false;
+                continue;
+            }
+            specs.add(spec.get());
+        }
+        return ok ? Optional.of(List.copyOf(specs)) : Optional.empty();
+    }
+
+    private static Optional<DispatchSpec> parseDispatchSpec(Collector c, JsonNode node, String dotted, String pointer) {
+        if (!node.isObject()) {
+            c.add("DISPATCH_INVALID", dotted + " must be an object", pointer);
+            return Optional.empty();
+        }
+        rejectUnknownAll(c, node, DISPATCH_KEYS, dotted, pointer);
+
+        JsonNode targetNode = node.path("target");
+        FunctionAddress target = null;
+        if (targetNode.isString()) {
+            try {
+                target = FunctionAddress.parse(targetNode.asString());
+            } catch (UseCaseException e) {
+                target = null;
+            }
+        }
+        if (target == null) {
+            c.add("DISPATCH_INVALID", dotted + ": target " + quoted(targetNode)
+                    + " is not a function address (app.service.name)", pointer + "/target");
+        }
+
+        JsonNode pathNode = node.path("path");
+        String path = null;
+        if (!pathNode.isString()) {
+            c.add("DISPATCH_INVALID", dotted + ": path is required", pointer + "/path");
+        } else {
+            Optional<String> problem = DispatchSpec.pathProblem(pathNode.asString());
+            if (problem.isPresent()) {
+                c.add("DISPATCH_INVALID", dotted + ": " + problem.get(), pointer + "/path");
+            } else {
+                path = pathNode.asString();
+            }
+        }
+
+        JsonNode poolNode = node.path("pool");
+        String pool = null;
+        boolean poolOk = true;
+        if (!poolNode.isMissingNode() && !poolNode.isNull() && !(poolNode.isString() && poolNode.asString().isEmpty())) {
+            if (poolNode.isString() && DISPATCH_POOL_CODE.matcher(poolNode.asString()).matches()) {
+                pool = poolNode.asString();
+            } else {
+                c.add("DISPATCH_INVALID", dotted + ": pool " + quoted(poolNode) + " is not a dispatch pool code (lowercase "
+                        + "letter first, then lowercase letters, digits, - or _; at most 100 characters)", pointer + "/pool");
+                poolOk = false;
+            }
+        }
+
+        JsonNode connectionNode = node.path("connection");
+        String connection = null;
+        if (connectionNode.isMissingNode() || connectionNode.isNull()
+                || (connectionNode.isString() && connectionNode.asString().isEmpty())) {
+            c.add("DISPATCH_INVALID", dotted + ": " + textOf(targetNode) + textOf(pathNode) + " declares no connection; "
+                    + "a dispatch must name the connection its jobs go through (so pausing it holds them)",
+                    pointer + "/connection");
+        } else if (connectionNode.isString() && DISPATCH_CONNECTION_CODE.matcher(connectionNode.asString()).matches()) {
+            connection = connectionNode.asString();
+        } else {
+            c.add("DISPATCH_INVALID", dotted + ": connection " + quoted(connectionNode) + " is not a connection code "
+                    + "(lowercase letter first, then lowercase letters, digits or -; at most 100 characters)",
+                    pointer + "/connection");
+        }
+
+        if (target == null || path == null || connection == null || !poolOk) {
+            return Optional.empty();
+        }
+        return Optional.of(new DispatchSpec(target, path, connection, pool));
+    }
+
+    /// A value for a message, as Go's `%q` would show a string (its text in double quotes), or the
+    /// JSON of a non-string.
+    private static String quoted(JsonNode value) {
+        if (value.isMissingNode()) return "\"\"";
+        return value.isString() ? "\"" + value.asString() + "\"" : value.toString();
+    }
+
+    private static String textOf(JsonNode value) {
+        return value.isString() ? value.asString() : "";
+    }
+
     // ── public routes ─────────────────────────────────────────────────────
 
     private static Optional<List<PublicRoute>> parsePublicField(Collector c, JsonNode root) {
@@ -1376,9 +1572,10 @@ public record Manifest(Runtime runtime, String entrypoint, DnsLabel pool, boolea
         List<String> config = readSettingKeyList(root, "config");
         List<String> secrets = readSettingKeyList(root, "secrets");
         List<String> httpAllow = readStringList(root, "httpAllow");
+        List<DispatchSpec> dispatches = readDispatches(root);
 
         return new Manifest(runtime, entrypoint, pool, warm, limits, endpoints, subscriptions, schedules,
-                publicRoutes, config, secrets, db, httpAllow);
+                publicRoutes, config, secrets, db, httpAllow, dispatches);
     }
 
     /// Best-effort `pool` for a manifest [#readStored] itself refused (`runtime`/
@@ -1668,6 +1865,48 @@ public record Manifest(Runtime runtime, String entrypoint, DnsLabel pool, boolea
         return Optional.of(new DbRef(new DnsLabel(nameNode.asString()), secretRefNode.asString(), poolSize));
     }
 
+    /// The tolerant reader's `dispatches`: an entry it cannot read (no connection, an address or
+    /// path that no longer parses) is dropped and logged like any other part, so a call naming it
+    /// is `DISPATCH_NOT_DECLARED`; a second entry for one `(target, path)` is dropped too, so the
+    /// first decides.
+    private static List<DispatchSpec> readDispatches(JsonNode root) {
+        JsonNode node = root.path("dispatches");
+        if (!node.isArray()) return List.of();
+        List<DispatchSpec> specs = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        for (JsonNode entry : node) {
+            Optional<DispatchSpec> spec = readDispatch(entry)
+                    .filter(s -> seen.add(s.target().render() + s.path()));
+            keepOrLog(spec, specs, "dispatch", entry);
+        }
+        return List.copyOf(specs);
+    }
+
+    private static Optional<DispatchSpec> readDispatch(JsonNode node) {
+        if (!node.isObject()) return Optional.empty();
+        JsonNode targetNode = node.path("target");
+        JsonNode pathNode = node.path("path");
+        JsonNode connectionNode = node.path("connection");
+        if (!targetNode.isString() || !pathNode.isString() || !connectionNode.isString()) return Optional.empty();
+        FunctionAddress target;
+        try {
+            target = FunctionAddress.parse(targetNode.asString());
+        } catch (UseCaseException e) {
+            return Optional.empty();
+        }
+        if (DispatchSpec.pathProblem(pathNode.asString()).isPresent()
+                || !DISPATCH_CONNECTION_CODE.matcher(connectionNode.asString()).matches()) {
+            return Optional.empty();
+        }
+        JsonNode poolNode = node.path("pool");
+        String pool = null;
+        if (poolNode.isString() && !poolNode.asString().isEmpty()) {
+            if (!DISPATCH_POOL_CODE.matcher(poolNode.asString()).matches()) return Optional.empty();
+            pool = poolNode.asString();
+        }
+        return Optional.of(new DispatchSpec(target, pathNode.asString(), connectionNode.asString(), pool));
+    }
+
     private static List<String> readStringList(JsonNode root, String key) {
         JsonNode node = root.path(key);
         if (!node.isArray()) return List.of();
@@ -1723,6 +1962,17 @@ public record Manifest(Runtime runtime, String entrypoint, DnsLabel pool, boolea
         for (DbRef ref : db) dbNode.add(dbRefToJson(ref));
         ArrayNode httpAllowNode = node.putArray("httpAllow");
         httpAllow.forEach(httpAllowNode::add);
+        ArrayNode dispatchesNode = node.putArray("dispatches");
+        for (DispatchSpec spec : dispatches) dispatchesNode.add(dispatchToJson(spec));
+        return node;
+    }
+
+    private static JsonNode dispatchToJson(DispatchSpec spec) {
+        ObjectNode node = Json.MAPPER.createObjectNode();
+        node.put("target", spec.target().render());
+        node.put("path", spec.path());
+        node.put("connection", spec.connection());
+        if (spec.pool() != null) node.put("pool", spec.pool());
         return node;
     }
 

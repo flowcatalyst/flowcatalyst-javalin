@@ -151,7 +151,11 @@ class FunctionOpenApiConformanceTest {
             FunctionPolicyApi.register(r, new FunctionPolicyApi.State(policies, clients, uow, FunctionLimits.defaults()));
             FunctionDomainApi.register(r, new FunctionDomainApi.State(domains, routeRepo, functions, uow));
             FunctionControlApi.register(r, new FunctionControlApi.State(functions, versions, hosts, uow,
-                    serviceAccounts, settings, applications, eventTypes, events, routeRepo, artifactStore));
+                    serviceAccounts, settings, applications, eventTypes, events, routeRepo, artifactStore,
+                    Optional.of(new FunctionDispatch.Wiring(
+                            new io.flowcatalyst.platform.dispatchjob.DispatchJobLifecycle(TestPg.dataSource()),
+                            dispatchPools, new io.flowcatalyst.platform.connection.ConnectionRepository(TestPg.dataSource()),
+                            io.flowcatalyst.platform.function.PoolUrlTemplate.parse("http://fn-{pool}:8080")))));
         });
     }
 
@@ -285,8 +289,13 @@ class FunctionOpenApiConformanceTest {
         String ref1 = upload1Body.get("artifactRef").asText();
 
         // 8. publishFunctionVersion (version 1)
+        // The function declares a dispatch to its own webhook endpoint (step 26b, createFunctionDispatchJob).
+        String dispatchConnection = "fn-openapi-conn-" + RUN;
         String manifest1 = "{\"runtime\":\"jvm\",\"entrypoint\":\"com.acme.Fn\",\"pool\":\"default\","
-                + "\"endpoints\":[{\"path\":\"/\",\"auth\":\"none\",\"methods\":[\"GET\"]}]}";
+                + "\"endpoints\":[{\"path\":\"/\",\"auth\":\"none\",\"methods\":[\"GET\"]},"
+                + "{\"path\":\"/hook\",\"auth\":\"webhook\"}],"
+                + "\"dispatches\":[{\"target\":\"" + appCode + ".svc.fn\",\"path\":\"/hook\",\"connection\":\""
+                + dispatchConnection + "\"}]}";
         String publish1Body = "{\"artifactRef\":\"" + ref1 + "\",\"digest\":\"" + digest1 + "\",\"manifest\":" + manifest1 + "}";
         JsonNode published1 = call("publishFunctionVersion",
                 http.post("/api/functions/" + address + "/versions", publish1Body, FULL), 201, publish1Body);
@@ -428,6 +437,31 @@ class FunctionOpenApiConformanceTest {
         String emitBody = "{\"hostId\":\"" + hostId + "\",\"address\":\"" + address + "\",\"version\":1,"
                 + "\"events\":[{\"type\":\"" + eventType + "\",\"dedupId\":\"dd-" + RUN + "\",\"data\":{\"k\":1}}]}";
         call("emitFunctionEvents", http.post("/control/functions/events", emitBody, FULL), 201, emitBody);
+
+        // 26b. createFunctionDispatchJob — v1 dispatches to its own /hook through a connection of its
+        // application; then one refusal (a path the version does not declare) for the family (O4).
+        String connectionId = io.flowcatalyst.platform.shared.tsid.EntityType.CONNECTION.generate();
+        org.jooq.impl.DSL.using(TestPg.dataSource(), org.jooq.SQLDialect.POSTGRES)
+                .insertInto(io.flowcatalyst.db.generated.Tables.MSG_CONNECTIONS)
+                .set(io.flowcatalyst.db.generated.Tables.MSG_CONNECTIONS.ID, connectionId)
+                .set(io.flowcatalyst.db.generated.Tables.MSG_CONNECTIONS.CODE, dispatchConnection)
+                .set(io.flowcatalyst.db.generated.Tables.MSG_CONNECTIONS.NAME, "openapi dispatch")
+                .set(io.flowcatalyst.db.generated.Tables.MSG_CONNECTIONS.STATUS, "ACTIVE")
+                .set(io.flowcatalyst.db.generated.Tables.MSG_CONNECTIONS.SERVICE_ACCOUNT_ID, "sac_oa" + RUN)
+                .set(io.flowcatalyst.db.generated.Tables.MSG_CONNECTIONS.APPLICATION_CODE, appCode)
+                .execute();
+        String dispatchBody = "{\"hostId\":\"" + hostId + "\",\"address\":\"" + address + "\",\"version\":1,"
+                + "\"invocationId\":\"inv-" + RUN + "\",\"dispatch\":{\"target\":\"" + address + "\",\"path\":\"/hook\","
+                + "\"metadata\":[{\"key\":\"k\",\"value\":\"v\"}]},\"payload\":\"e30=\"}";
+        JsonNode dispatched = call("createFunctionDispatchJob", http.post("/control/functions/dispatch-jobs", dispatchBody, FULL),
+                201, dispatchBody);
+        assertThat(dispatched.get("jobId").asText()).isNotBlank();
+        String undeclaredBody = dispatchBody.replace("\"path\":\"/hook\"", "\"path\":\"/other\"");
+        var undeclared = http.post("/control/functions/dispatch-jobs", undeclaredBody, FULL);
+        assertThat(undeclared.statusCode()).as(undeclared.body()).isEqualTo(403);
+        JsonNode undeclaredError = Json.MAPPER.readTree(undeclared.body());
+        assertThat(undeclaredError.get("error").asText()).isEqualTo("DISPATCH_NOT_DECLARED");
+        assertErrorConforms("createFunctionDispatchJob", 403, undeclaredError);
 
         // 27. downloadFunctionArtifact
         EXERCISED.add("downloadFunctionArtifact");

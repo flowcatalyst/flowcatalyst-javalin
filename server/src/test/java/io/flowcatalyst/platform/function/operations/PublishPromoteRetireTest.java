@@ -279,6 +279,49 @@ class PublishPromoteRetireTest {
         assertThat(versions.listByFunction(f.id())).as("mutant: skip the check — nothing must persist").isEmpty();
     }
 
+    // ── dispatches: another application's function is refused at publish ──
+
+    /// Go `TestPublish_DispatchTargets`: a target of another application is `DISPATCH_NOT_OWNED`,
+    /// including an address that merely starts with the application code; a shape problem is the
+    /// manifest's own (`DISPATCH_INVALID`, a declaration with no connection named); a function of
+    /// its own application, which need not exist yet, publishes. Mutant: drop the ownership check,
+    /// or compare by prefix.
+    @Test
+    void publishRefusesADispatchTargetOfAnotherApplication() {
+        Function f = createFunction("dispatcher", new FunctionOwner.Platform());
+        String app = f.address().application().value();
+        java.util.function.Function<String, tools.jackson.databind.JsonNode> manifest = dispatches -> Json.MAPPER.readTree(
+                "{\"runtime\":\"jvm\",\"entrypoint\":\"com.acme.Fn\",\"dispatches\":" + dispatches + "}");
+
+        assertThatThrownBy(() -> publish(ANCHOR, f.address(), "foreign", manifest.apply(
+                "[{\"target\":\"someoneelse.svc.logger\",\"path\":\"/deliver\",\"connection\":\"c\"}]")))
+                .isInstanceOf(UseCaseException.class)
+                .extracting(t -> ((UseCaseException) t).error())
+                .satisfies(err -> {
+                    assertThat(err).isInstanceOf(UseCaseError.Validation.class);
+                    assertThat(err.code()).isEqualTo("DISPATCH_NOT_OWNED");
+                    assertThat(err.message()).isEqualTo("dispatches \"someoneelse.svc.logger/deliver\" is not a function "
+                            + "of application \"" + app + "\"");
+                });
+        assertUseCaseError(() -> publish(ANCHOR, f.address(), "prefix", manifest.apply(
+                "[{\"target\":\"" + app + "2.svc.logger\",\"path\":\"/deliver\",\"connection\":\"c\"}]")),
+                UseCaseError.Validation.class, "DISPATCH_NOT_OWNED");
+        assertUseCaseError(() -> publish(ANCHOR, f.address(), "shape", manifest.apply(
+                "[{\"target\":\"https://x.com/\",\"path\":\"/deliver\",\"connection\":\"c\"}]")),
+                UseCaseError.Validation.class, "DISPATCH_INVALID");
+        assertThatThrownBy(() -> publish(ANCHOR, f.address(), "noconn", manifest.apply(
+                "[{\"target\":\"" + app + ".svc.logger\",\"path\":\"/deliver\"}]")))
+                .isInstanceOf(UseCaseException.class)
+                .hasMessageContaining("dispatches[0]: " + app + ".svc.logger/deliver declares no connection");
+        assertThat(versions.listByFunction(f.id())).as("a refused publish writes no version").isEmpty();
+
+        PublishVersion.Result ok = publish(ANCHOR, f.address(), "own", manifest.apply(
+                "[{\"target\":\"" + app + ".svc.logger\",\"path\":\"/deliver\",\"connection\":\"c\"}]"));
+        assertThat(ok.version().manifest().dispatches()).hasSize(1);
+        assertThat(versions.findById(ok.version().id()).orElseThrow().manifest().dispatches())
+                .as("the declaration is stored with the version").isEqualTo(ok.version().manifest().dispatches());
+    }
+
     // ── Out of reach ──────────────────────────────────────────────────────
 
     @Test
