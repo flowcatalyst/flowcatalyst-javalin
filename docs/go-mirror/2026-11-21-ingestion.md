@@ -876,7 +876,7 @@ The three survivors, each equivalent:
 
 ## Slice 5a: the runtime API's registration, poll, leases, reports and state
 
-The Java commit is `INGESTION_SLICE_5A_COMMIT_HASH`.
+The Java commit is `5531f11b`.
 
 Slice 5 was split in two (the brief of 2026-11-21): 5a is the half by which a runtime registers, is
 given work and reports on it; 5b (below, "the plan") the jobs, events, secret fetch and test
