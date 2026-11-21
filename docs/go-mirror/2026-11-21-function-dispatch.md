@@ -32,7 +32,7 @@ functions only, by instruction. Spec in this repository: `docs/spec/function-con
 
 ## Changes
 
-The Java commit is `FUNCTION_DISPATCH_COMMIT_HASH`. No migration (V34 = Go 082 already carries
+The Java commit is `65636f7f`. No migration (V34 = Go 082 already carries
 `msg_dispatch_jobs.connection_id`). No change to `openapi.lock.json` (control routes are outside
 it, in `functions.openapi.json`), so `LockfileTest`'s counts are unchanged.
 
