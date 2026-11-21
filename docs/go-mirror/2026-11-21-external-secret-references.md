@@ -59,7 +59,7 @@ id (`Function.secretOwner`).
 
 ## Changes
 
-The Java commit is `SECRET_REFS_COMMIT_HASH`.
+The Java commit is `8c362e80`.
 
 - `shared/secretref/` (new): `SecretReferences` (the resolver: `isReference`, `refusal` (Go
   `Allowed`), `resolve` → `Result<ResolvedSecret, SecretReferenceError>`, `checkWrite`,
