@@ -29,7 +29,7 @@ repository: `docs/spec/dispatchjob.md` §2.4 (and §2.3, "Delivery"), `docs/spec
 
 ## Changes
 
-One commit on Java branch `feat/payload-table-gaps`, not pushed: `TAKEOVER_COMMIT_HASH`.
+One commit on Java branch `feat/payload-table-gaps`, not pushed: `44f4492e`.
 
 - `DispatchJobLifecycle`: transition `RECLAIM_STALE_DELIVERY` (`PROCESSING` → `PROCESSING`) and
   `reclaimStaleDelivery(id, createdAt, claimedBefore)`; a private `passThrough` for a transition on

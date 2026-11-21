@@ -35,7 +35,8 @@ The owner's exception to the paused mirror: Go's `feat/payload-table` (hand-off
   lifecycle rule, never by the platform.
 - **Open with the owner:** bodies of up to 16 MiB are buffered before authentication on five
   ingest routes, with no bound on how many at once (ledger, "Open risk"). Not in this port: the
-  payload edit, `dispatch.create`, the ingestion runtime, the stale-claim takeover.
+  payload edit, `dispatch.create`, the ingestion runtime. The stale-claim takeover was built
+  afterwards (`docs/go-mirror/2026-11-21-stale-claim-takeover.md`).
 
 ## Event-loop check (2026-09-28)
 
