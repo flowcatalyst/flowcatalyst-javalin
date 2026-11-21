@@ -475,7 +475,7 @@ The four survivors:
 
 ## Slice 3: the definition file, the export route and sets
 
-The Java commit is `INGESTION_SLICE_3_COMMIT_HASH`.
+The Java commit is `a19f97c6`.
 
 Added in review before the commit: `GoYaml.onDeepStack` passes an `Error` of its work on to the
 caller (a stack that still overflowed would otherwise end the thread unseen and read as an empty
