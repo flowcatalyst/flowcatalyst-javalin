@@ -5,12 +5,28 @@
 > **Go -> Java mirroring is PAUSED (owner, 2026-10-16).** The outstanding Go changes (F20, F21, `fn.dispatch`,
 > fcdev, `x-sdk`, requeue-by-filter) and how to resume are in `docs/go-mirror/PENDING.md`.
 > Read it before assuming Java matches Go `main`. The payload table (below) was mirrored as the
-> owner's exception, and after it the stale-claim takeover, the payload edit and a function's
-> `dispatch.create` (below); the rest stays paused.
+> owner's exception, and after it the stale-claim takeover, the payload edit, a function's
+> `dispatch.create` and the platform-config secrets (below); the rest stays paused.
 
 Updated whenever a unit lands. A fresh session (human or agent) should be
 able to resume from this file + `CONVENTIONS.md` + `docs/backlog.md` +
 `docs/process/agent-prompts.md` without re-deriving anything.
+
+## Platform-config secrets and the config gates, mirrored from Go (2026-11-21)
+
+`docs/spec/platformconfig.md` (rewritten); ledger `docs/go-mirror/2026-11-21-platform-config-secrets.md`.
+A `SECRET` is sealed at rest in Go's bound v2 form (`encrypted:` + AES-256-GCM with the row's
+coordinate as AAD, `encryption.md` §2a), legacy rows re-sealed at start-up by compare-and-set,
+and nothing is written or revealed without `FLOWCATALYST_APP_KEY`. Every list, get and PUT
+answers `***` for a `SECRET`, for every caller; `GET /api/config/{app}/{section}/{property}/secret`
+reveals it (`platform:admin:config:reveal` at anchor tier, held by the new role
+`platform:config-secrets-admin`, or `platform:application-service:config:reveal`), `no-store`,
+one audit row per reveal or a refusal. The config routes are gated by view/manage or the
+application-service counterparts and confined by application and client; a client is named by id
+or identifier; the delete is an audited use case (`property-deleted`); list rows carry
+`clientIdentifier`; `X-On-Behalf-Of` is recorded. V40 grants the application-service role its
+three config permissions (`:manage`, not Go's `:update`). Not done: the application delete
+cascading its config (Go 091), external secret references (next slice), the SPA and SDKs.
 
 ## A function creates dispatch jobs, mirrored from Go (2026-11-21)
 

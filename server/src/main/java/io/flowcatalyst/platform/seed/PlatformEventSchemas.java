@@ -263,6 +263,9 @@ public final class PlatformEventSchemas {
         // ── platform:admin:platform-config ──────────────────────────────────
         m.put("platform:admin:platform-config:property-set", obj(
                 reqStr("configId"), reqStr("applicationCode"), reqStr("section"), reqStr("property")));
+        // Go ebdf116c: the delete is an audited use case; clientId absent for the global value.
+        m.put("platform:admin:platform-config:property-deleted", obj(
+                reqStr("configId"), reqStr("applicationCode"), reqStr("section"), reqStr("property"), optStr("clientId")));
 
         // ── platform:admin:process ──────────────────────────────────────────
         m.put("platform:admin:process:created", obj(reqStr("processId"), reqStr("code"), reqStr("name")));

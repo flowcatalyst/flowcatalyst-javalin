@@ -188,6 +188,82 @@ class EncryptionTest {
         assertThatThrownBy(() -> GO.encryptSecretRef("encrypted:not base64")).isInstanceOf(IllegalArgumentException.class);
     }
 
+    // ── §2a bound envelopes (v2) ────────────────────────────────────────
+
+    /// Go `platformconfig.secretAAD`: a fixed label, then application,
+    /// section, property and client (empty for the global value), NUL-separated.
+    static byte[] configAad(String app, String section, String property, String client) {
+        return ("fc:platform-config:v1\u0000" + app + "\u0000" + section + "\u0000" + property + "\u0000" + client)
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    }
+
+    /// Minted by a verbatim copy of Go's `encryption` package (`EncryptBound`
+    /// under GO_KEY, flowcatalyst-go `88b1914e`), stored with the `encrypted:` marker.
+    static final String GO_BOUND_GLOBAL = "encrypted:Ahyolyp1LA9kUhoy0udJTeZpWN8Nx6UDtNxTz14Exg1eqndjjBMQ2JMGZJc=";
+    static final String GO_BOUND_CLIENT = "encrypted:AsC7Cp+Ic7EkEo16SiFmfFZbFp2boO43o/aSSQn5HpQNlHBuYYWjEjWjlDU=";
+    /// Go `Encrypt("go-unbound")`: the unbound v1 form a SECRET had before binding.
+    static final String GO_UNBOUND = "encrypted:AUidQX+L9djyjKGxFw4Zkmb0RmatuDW2+7zvhVZzfvds2ctbtDrs";
+    /// Go `EncryptBound`'s body with the golden nonce, plaintext `flowcatalyst-golden`,
+    /// AAD `configAad("orders", "sftp", "password", "clt_0HZXEQ5Y8JY5Z")`.
+    static final String GO_BOUND_FIXED = "AhAREhMUFRYXGBkaG9SH1W/oGmjEJyns70utuQbp73fC9f5bislfBviArDL6OqdT";
+
+    /// Byte for byte with Go: the v2 layout is the v1 layout with version
+    /// `0x02` and the AAD in the GCM tag. Mutants: version byte 0x01; AAD not
+    /// fed to the cipher (`updateAAD` dropped) — both change the envelope.
+    @Test
+    void sealBoundWithTheGoldenNonceReproducesGoByteForByte() {
+        var envelope = Encryption.seal(Encryption.parseKey(GO_KEY), GO_NONCE, GO_PLAINTEXT, Encryption.VERSION_2_BOUND,
+                configAad("orders", "sftp", "password", "clt_0HZXEQ5Y8JY5Z"));
+        assertThat(envelope[0]).isEqualTo((byte) 0x02);
+        assertThat(Base64.getEncoder().encodeToString(envelope)).isEqualTo(GO_BOUND_FIXED);
+    }
+
+    @Test
+    void decryptBoundOpensGoMintedBoundEnvelopesOnlyWithTheirOwnAad() {
+        assertThat(GO.decryptBound(GO_BOUND_GLOBAL, configAad("orders", "sftp", "password", "")))
+                .isEqualTo(new BoundDecryption.Bound("go-bound-golden"));
+        assertThat(GO.decryptBound(GO_BOUND_CLIENT, configAad("orders", "sftp", "password", "clt_0HZXEQ5Y8JY5Z")))
+                .isEqualTo(new BoundDecryption.Bound("go-bound-client"));
+        assertThat(GO.decryptBound(GO_BOUND_FIXED, configAad("orders", "sftp", "password", "clt_0HZXEQ5Y8JY5Z")))
+                .as("the marker is optional").isEqualTo(new BoundDecryption.Bound(GO_PLAINTEXT));
+        // Another row's AAD (another client, another application) does not open it, and
+        // neither does the unbound reading.
+        assertThat(GO.decryptBound(GO_BOUND_CLIENT, configAad("orders", "sftp", "password", "")))
+                .isEqualTo(new BoundDecryption.Failed(Reason.NO_MATCHING_KEY));
+        assertThat(GO.decryptBound(GO_BOUND_GLOBAL, configAad("billing", "sftp", "password", "")))
+                .isEqualTo(new BoundDecryption.Failed(Reason.NO_MATCHING_KEY));
+        assertThat(GO.decrypt(GO_BOUND_GLOBAL)).as("a bound value never opens without its AAD")
+                .isEqualTo(new Failed(Reason.NO_MATCHING_KEY));
+    }
+
+    @Test
+    void decryptBoundReadsAnUnboundEnvelopeAndSaysSo() {
+        assertThat(GO.decryptBound(GO_UNBOUND, configAad("orders", "sftp", "password", "")))
+                .isEqualTo(new BoundDecryption.Unbound("go-unbound"));
+        assertThat(GO.decryptBound("encrypted:" + GO_V0, configAad("a", "b", "c", "")))
+                .isEqualTo(new BoundDecryption.Unbound(GO_PLAINTEXT));
+        assertThat(GO.decryptBound("encrypted:not base64", configAad("a", "b", "c", "")))
+                .isEqualTo(new BoundDecryption.Failed(Reason.MALFORMED));
+        assertThat(GO.decryptBound("plain-legacy", configAad("a", "b", "c", "")))
+                .as("plaintext is not an envelope").isInstanceOf(BoundDecryption.Failed.class);
+    }
+
+    @Test
+    void encryptBoundRoundTripsAndSurvivesARotation() {
+        byte[] aad = configAad("orders", "s", "p", "");
+        var sealed = GO.encryptBound("s3cr3t", aad);
+        assertThat(sealed).doesNotStartWith("encrypted:");
+        assertThat(Base64.getDecoder().decode(sealed)[0]).isEqualTo((byte) 0x02);
+        assertThat(GO.decryptBound(sealed, aad)).isEqualTo(new BoundDecryption.Bound("s3cr3t"));
+        assertThat(GO.decryptBound("encrypted:" + sealed, aad)).isEqualTo(new BoundDecryption.Bound("s3cr3t"));
+        assertThat(GO.encryptBound("s3cr3t", aad)).as("a fresh nonce each time").isNotEqualTo(sealed);
+        var rotated = Encryption.of(KeyRotation.of(OTHER_KEY, GO_KEY));
+        assertThat(rotated.decryptBound(sealed, aad)).as("a previous key opens it").isEqualTo(new BoundDecryption.Bound("s3cr3t"));
+        assertThat(Encryption.withKey(OTHER_KEY).decryptBound(sealed, aad)).isEqualTo(new BoundDecryption.Failed(Reason.NO_MATCHING_KEY));
+        assertThat(new BoundDecryption.Bound("s3cr3t").toString()).doesNotContain("s3cr3t");
+        assertThat(new BoundDecryption.Unbound("s3cr3t").toString()).doesNotContain("s3cr3t");
+    }
+
     // ── §6 rotation ────────────────────────────────────────────────────
 
     @Test

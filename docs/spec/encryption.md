@@ -26,7 +26,7 @@ Items tagged **[owner?]** are "load-bearing or accident?" questions.
 
 | Item | Value | Evidence |
 |---|---|---|
-| Algorithm | AES-256-GCM, 128-bit tag, **no AAD** | `encryption.go:184-200`, `Seal(nil, nonce, pt, nil)` |
+| Algorithm | AES-256-GCM, 128-bit tag, **no AAD** in v1/v0; the v2 bound envelope (§2a) carries AAD | `encryption.go:184-200`, `Seal(nil, nonce, pt, nil)`; Go `EncryptBound` |
 | Key | exactly 32 bytes; supplied as **standard-alphabet, padded base64** (44 chars) | `makeAEAD` rejects ≠ 32 bytes (`encryption_test.go:46` pins 16 bytes rejected) |
 | Current key | env `FLOWCATALYST_APP_KEY` | `FromEnv` |
 | Previous key | env `FLOWCATALYST_APP_KEY_PREVIOUS`, optional, a **comma-separated list** (entries stripped, empty entries/repeats/the current key dropped; Go 2026-11-10) | Java mirrors it: `Encryption.parsePreviousKeys`, `KeyRotation.Rotating(current, List<previous>)`; decrypt/verify try current then each previous in order; every derived key (`fc-dispatch-auth`) accepts every previous key |
@@ -119,6 +119,34 @@ only the reason differs.
 Cross-checked once the other way: envelopes from Java `encrypt` /
 `encryptSecretRef` under the same key decrypt with Go `Service.Decrypt`
 (`hello from java`, `ref from java`).
+
+## 2a. The bound envelope (v2) **[C]** (Go `ebdf116c`, 2026-11-21)
+
+For a value that must not be readable when copied to another row (platform-config
+secrets, `platformconfig.md` §1.2). `Encryption#encryptBound(plaintext, aad)` /
+`#decryptBound(stored, aad)`, Go `EncryptBound` / `DecryptBound`.
+
+| Offset | Length | Content |
+|---|---|---|
+| 0 | 1 | version byte `0x02` |
+| 1 | 12 | GCM nonce, random per encryption |
+| 13 | n | ciphertext |
+| 13+n | 16 | GCM tag, computed over `aad` as additional authenticated data |
+
+- `encryptBound` writes a bare envelope under the current key; the caller adds its
+  column's marker (`encrypted:`).
+- `decryptBound` takes the value with or without `encrypted:`, strict base64. A
+  `0x02` envelope is opened with `aad` under the current key, then each previous
+  key → `BoundDecryption.Bound`. Otherwise (and when that fails: a v0 nonce may begin
+  `0x02`) the v1/v0 readings of §2 without AAD → `Unbound` (readable; the caller
+  re-seals it bound) or `Failed(reason)`. A v2 envelope read with another `aad` is
+  `Failed(NO_MATCHING_KEY)`: GCM authenticates the AAD, so no reading opens it.
+- `decrypt`, `needsReEncryption` and `reEncrypt` (§4, §6) do not know v2: `decrypt`
+  of a bound value fails (no AAD), and the rotation job, which Java does not have,
+  would need the AAD to re-key one (Go's `fc-server reencrypt` uses `SecretAAD`).
+- Golden vectors in `EncryptionTest` (`GO_BOUND_*`) were sealed by a verbatim copy of
+  Go's `encryption` package at `88b1914e` under the §2 golden key; the fixed-nonce
+  vector reproduces Go's bytes.
 
 ## 3. Stored-string grammar (`SecretRef`) **[C]**
 
@@ -337,10 +365,11 @@ the next time its secret is presented and verified — see §3.1's
 
 ## 8. Non-goals / invariants
 
-- No AAD, no key id in the envelope; key selection is by trial (GCM tag).
+- No AAD in v1/v0 (v2 carries the caller's AAD, §2a), no key id in the envelope;
+  key selection is by trial (GCM tag).
 - Thread-safe, stateless apart from one `SecureRandom`; `Cipher` per call.
 - Never logs keys, plaintexts or envelopes; `toString` of every carrier that
-  holds one (`Decryption.Plaintext`, `SecretRef.Plain` / `Literal` /
+  holds one (`Decryption.Plaintext`, `BoundDecryption.Bound` / `Unbound`, `SecretRef.Plain` / `Literal` /
   `Encrypted` / `Hashed`, `KeyRotation.Single` / `Rotating`) is masked.
 - Random 96-bit nonces: the usual GCM bound (≈ 2^32 encryptions per key
   before nonce collision becomes a concern) applies; rotate keys long before.

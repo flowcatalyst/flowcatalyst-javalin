@@ -144,7 +144,7 @@ public final class PlatformEventTypes {
         // ruling 2026-10-12; V28 renamed the platform:iam:passkey:* rows).
         b.group("platform:admin:passkey", "registered", "authenticated", "revoked");
 
-        b.group("platform:admin:platform-config", "property-set");
+        b.group("platform:admin:platform-config", "property-set", "property-deleted");
 
         b.group("platform:admin:process", "created", "updated", "archived", "deleted");
         b.push("platform:admin:processes:synced", "Processes Synced");

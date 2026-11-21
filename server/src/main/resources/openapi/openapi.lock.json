@@ -1754,6 +1754,9 @@
           "clientId": {
             "type": "string"
           },
+          "clientIdentifier": {
+            "type": "string"
+          },
           "createdAt": {
             "format": "date-time",
             "type": "string"
@@ -6933,6 +6936,48 @@
         ],
         "type": "object"
       },
+      "SecretResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/SecretResponse.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "applicationCode": {
+            "type": "string"
+          },
+          "clientId": {
+            "type": "string"
+          },
+          "property": {
+            "type": "string"
+          },
+          "section": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "description": "The value's version: it changes whenever the secret is set. Use it to detect rotation.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "applicationCode",
+          "section",
+          "property",
+          "value",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
       "SendPasswordResetInputBody": {
         "additionalProperties": true,
         "properties": {
@@ -11950,10 +11995,21 @@
             }
           },
           {
+            "description": "Scope to one client: the client's id (clt_...) or its identifier (e.g. acme). The platform stores the id, so both name the same value. Omit for the application's global value. An unknown client is 404.",
             "explode": false,
             "in": "query",
             "name": "clientId",
             "schema": {
+              "description": "Scope to one client: the client's id (clt_...) or its identifier (e.g. acme). The platform stores the id, so both name the same value. Omit for the application's global value. An unknown client is 404.",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Who the calling service account acts for (for example the application's signed-in user), recorded in the platform's audit row. Honoured only from a service account; ignored from anyone else. At most 256 printable characters.",
+            "in": "header",
+            "name": "X-On-Behalf-Of",
+            "schema": {
+              "description": "Who the calling service account acts for (for example the application's signed-in user), recorded in the platform's audit row. Honoured only from a service account; ignored from anyone else. At most 256 printable characters.",
               "type": "string"
             }
           }
@@ -12006,10 +12062,12 @@
             }
           },
           {
+            "description": "Scope to one client: the client's id (clt_...) or its identifier (e.g. acme). The platform stores the id, so both name the same value. Omit for the application's global value. An unknown client is 404.",
             "explode": false,
             "in": "query",
             "name": "clientId",
             "schema": {
+              "description": "Scope to one client: the client's id (clt_...) or its identifier (e.g. acme). The platform stores the id, so both name the same value. Omit for the application's global value. An unknown client is 404.",
               "type": "string"
             }
           }
@@ -12069,10 +12127,21 @@
             }
           },
           {
+            "description": "Scope to one client: the client's id (clt_...) or its identifier (e.g. acme); the platform stores the id. Omit for the application's global value. An unknown client is 404.",
             "explode": false,
             "in": "query",
             "name": "clientId",
             "schema": {
+              "description": "Scope to one client: the client's id (clt_...) or its identifier (e.g. acme); the platform stores the id. Omit for the application's global value. An unknown client is 404.",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Who the calling service account acts for (for example the application's signed-in user), recorded in the platform's audit row. Honoured only from a service account; ignored from anyone else. At most 256 printable characters.",
+            "in": "header",
+            "name": "X-On-Behalf-Of",
+            "schema": {
+              "description": "Who the calling service account acts for (for example the application's signed-in user), recorded in the platform's audit row. Honoured only from a service account; ignored from anyone else. At most 256 printable characters.",
               "type": "string"
             }
           }
@@ -12110,6 +12179,89 @@
           }
         },
         "summary": "Set a platform-config property",
+        "tags": [
+          "platform-config"
+        ]
+      }
+    },
+    "/api/config/{app}/{section}/{property}/secret": {
+      "get": {
+        "operationId": "revealPlatformConfigSecret",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "app",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "section",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "property",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Scope to one client: the client's id (clt_...) or its identifier (e.g. acme). The platform stores the id, so both name the same value. Omit for the application's global value. An unknown client is 404.",
+            "explode": false,
+            "in": "query",
+            "name": "clientId",
+            "schema": {
+              "description": "Scope to one client: the client's id (clt_...) or its identifier (e.g. acme). The platform stores the id, so both name the same value. Omit for the application's global value. An unknown client is 404.",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Who the calling service account acts for (for example the application's signed-in user), recorded in the platform's audit row. Honoured only from a service account; ignored from anyone else. At most 256 printable characters.",
+            "in": "header",
+            "name": "X-On-Behalf-Of",
+            "schema": {
+              "description": "Who the calling service account acts for (for example the application's signed-in user), recorded in the platform's audit row. Honoured only from a service account; ignored from anyone else. At most 256 printable characters.",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecretResponse"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Read a SECRET platform-config value in plaintext (audited; the only endpoint that returns one)",
         "tags": [
           "platform-config"
         ]

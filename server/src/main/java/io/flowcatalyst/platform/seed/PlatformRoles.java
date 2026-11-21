@@ -246,7 +246,15 @@ public final class PlatformRoles {
             // router's own API (monitoring reads and operator actions). Appended, as above.
             mk("router-operator", "Router Operator",
                     "Monitors and operates the message router: pools, breakers, in-flight messages, publishing",
-                    List.of(ROUTER_VIEW, ROUTER_OPERATE)));
+                    List.of(ROUTER_VIEW, ROUTER_OPERATE)),
+
+            // platform:config-secrets-admin — the deliberate grant for reading
+            // platform-config secrets in plaintext (docs/spec/platformconfig.md §3.4,
+            // Go 991a50c8). platform:admin edits config but cannot reveal a secret;
+            // super-admin's wildcard can. Appended, as above.
+            mk("config-secrets-admin", "Platform Config Secrets Administrator",
+                    "View and edit platform configuration and reveal its secrets (every reveal is audited)",
+                    List.of(ADMIN_CONFIG_READ, ADMIN_CONFIG_MANAGE, ADMIN_CONFIG_REVEAL)));
 
     private PlatformRoles() {
     }

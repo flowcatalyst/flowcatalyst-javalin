@@ -12,13 +12,14 @@ import io.flowcatalyst.sdk.usecase.ExecutionContext;
 /// the per-aggregate message group `platform:platformconfig:{id}`. The
 /// access-grant aggregate and its events are withdrawn
 /// (`docs/spec/config-permissions.md` §A.3 — permissions come from roles,
-/// not a grant table). A `property-set` payload never carries the value
-/// (secrets).
+/// not a grant table). No payload ever carries the value (secrets).
 public final class PlatformConfigEvents {
 
     public static final String SOURCE = "platform:admin";
 
     public static final String PROPERTY_SET = "platform:admin:platform-config:property-set";
+
+    public static final String PROPERTY_DELETED = "platform:admin:platform-config:property-deleted";
 
     private PlatformConfigEvents() {
     }
@@ -56,6 +57,30 @@ public final class PlatformConfigEvents {
         }
 
         private record Data(String configId, String applicationCode, String section, String property) {
+        }
+    }
+
+    /// Emitted when a config value is deleted ([DeleteProperty]); `clientId`
+    /// is the deleted value's client, absent for the application-wide value.
+    public record PropertyDeleted(EventMetadata metadata, String configId, String applicationCode, String section,
+                                  String property, String clientId) implements DomainEvent {
+
+        public static PropertyDeleted of(ExecutionContext ec, PlatformConfig c) {
+            return new PropertyDeleted(metadataFor(ec, PROPERTY_DELETED, c.id()), c.id(), c.applicationCode(), c.section(),
+                    c.property(), c.clientId());
+        }
+
+        @Override
+        public String messageGroup() {
+            return messageGroupFor(configId);
+        }
+
+        @Override
+        public Object data() {
+            return new Data(configId, applicationCode, section, property, clientId);
+        }
+
+        private record Data(String configId, String applicationCode, String section, String property, String clientId) {
         }
     }
 }

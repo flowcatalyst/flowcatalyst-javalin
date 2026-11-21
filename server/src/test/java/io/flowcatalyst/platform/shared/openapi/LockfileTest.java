@@ -30,9 +30,12 @@ class LockfileTest {
         // and their AccessListResponse/AccessResponse/GrantAccessRequest schemas are withdrawn.
         // +1 path / +1 operation for the payload edit (Go 29e8cb11, ledger 2026-11-21-payload-edit.md):
         // `PUT /api/dispatch-jobs/{id}/payload` (editDispatchJobPayload), copied from Go's lock.
-        assertThat(lock.pathCount()).isEqualTo(189);
+        // +1 path / +1 operation for the platform-config secrets (Go 4d4c6c8c, ledger
+        // 2026-11-21-platform-config-secrets.md): `GET /api/config/{app}/{section}/{property}/secret`
+        // (revealPlatformConfigSecret) and its SecretResponse schema, copied from Go's lock.
+        assertThat(lock.pathCount()).isEqualTo(190);
         var ops = lock.operations();
-        assertThat(ops).hasSize(255);
+        assertThat(ops).hasSize(256);
         assertThat(ops).anyMatch(o -> o.method().equals("GET") && o.path().equals("/api/event-types"));
         assertThat(ops).anyMatch(o -> o.path().contains("{id}"));
         assertThat(lock.json().path("openapi").asText()).startsWith("3.");

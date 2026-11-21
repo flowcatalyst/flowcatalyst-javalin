@@ -175,6 +175,9 @@ public enum Permission {
     // admin / config
     CONFIG_VIEW("platform:admin:config:view"),
     CONFIG_MANAGE("platform:admin:config:manage"),
+    /// Read a `SECRET` platform-config value in plaintext (anchor tier; not
+    /// implied by view or manage — `docs/spec/platformconfig.md` §3.4).
+    CONFIG_REVEAL("platform:admin:config:reveal"),
 
     // messaging / batch
     BATCH_EVENTS_WRITE("platform:messaging:batch:events-write"),
@@ -237,6 +240,12 @@ public enum Permission {
 
     // application-service / event
     APP_SVC_EVENT_CREATE("platform:application-service:event:create"),
+
+    // application-service / config (its own application's platform config,
+    // confined to the bound applications and linked clients — platformconfig.md §3)
+    APP_SVC_CONFIG_VIEW("platform:application-service:config:view"),
+    APP_SVC_CONFIG_MANAGE("platform:application-service:config:manage"),
+    APP_SVC_CONFIG_REVEAL("platform:application-service:config:reveal"),
 
     // application-service / event-type
     APP_SVC_EVENT_TYPE_VIEW("platform:application-service:event-type:view"),

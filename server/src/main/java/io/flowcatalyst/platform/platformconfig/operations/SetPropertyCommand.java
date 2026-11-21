@@ -10,15 +10,26 @@ import java.util.Set;
 /// @param applicationCode the application the setting belongs to
 /// @param section         setting group
 /// @param property        setting name
-/// @param value           the text to store (empty allowed, absent is not)
+/// @param value           the text to store (empty allowed, absent is not; a `SECRET`
+///                        may be neither empty nor the mask `***`)
 /// @param valueType       `PLAIN` | `SECRET`; `null` keeps the current type (`PLAIN` on first set)
 /// @param description     optional; `null` clears
-/// @param clientId        the client for a `CLIENT`-scoped value; `null` means `GLOBAL`
+/// @param clientId        the **canonical** client id for a `CLIENT`-scoped value (the API
+///                        resolves an identifier first); `null` means `GLOBAL`
+/// @param onBehalfOf      who a service account acted for (`X-On-Behalf-Of`), recorded in
+///                        the audit row; `null` for none
 public record SetPropertyCommand(String applicationCode, String section, String property, String value,
-                                 String valueType, String description, String clientId) implements AuditMasked {
+                                 String valueType, String description, String clientId,
+                                 String onBehalfOf) implements AuditMasked {
 
     private static final Set<String> VALUE_MASKED = Set.of("value");
     private static final Set<String> NONE_MASKED = Set.of();
+
+    /// No `X-On-Behalf-Of`.
+    public SetPropertyCommand(String applicationCode, String section, String property, String value,
+                              String valueType, String description, String clientId) {
+        this(applicationCode, section, property, value, valueType, description, clientId, null);
+    }
 
     /// The coordinate this command addresses (scope derived from `clientId`).
     public ConfigCoordinate coordinate() {
@@ -31,6 +42,15 @@ public record SetPropertyCommand(String applicationCode, String section, String 
     @Override
     public Set<String> auditMaskedFields() {
         return maskedFieldsFor(valueType);
+    }
+
+    /// `value` is never in the record's own `toString` unless the command
+    /// says `PLAIN` — the audit rule, applied to anything that logs a command.
+    @Override
+    public String toString() {
+        return "SetPropertyCommand[applicationCode=" + applicationCode + ", section=" + section + ", property=" + property
+                + ", value=" + ("PLAIN".equals(valueType) ? value : "***") + ", valueType=" + valueType
+                + ", description=" + description + ", clientId=" + clientId + ", onBehalfOf=" + onBehalfOf + "]";
     }
 
     /// The masking rule as a function of just `valueType`, shared with the

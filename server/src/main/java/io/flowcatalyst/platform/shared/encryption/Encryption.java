@@ -27,7 +27,10 @@ import static io.flowcatalyst.platform.shared.encryption.SecretRef.HASHED_PREFIX
 /// `0x01 || nonce(12) || ciphertext || tag(16)` (v1); legacy v0 envelopes
 /// without the version byte and the `encrypted:` prefix are read
 /// transparently. [#encrypt(String)] always uses the current key and writes
-/// v1; [#decrypt(String)] tries current then each previous key in order. Keys come from
+/// v1; [#decrypt(String)] tries current then each previous key in order.
+/// [#encryptBound] / [#decryptBound] are the v2 layout (`0x02`, the v1 bytes
+/// sealed with additional authenticated data) for a value bound to the row
+/// it is stored in (platform-config secrets, spec §2a). Keys come from
 /// `FLOWCATALYST_APP_KEY` / `FLOWCATALYST_APP_KEY_PREVIOUS` ([#fromEnv]).
 ///
 /// JDK `javax.crypto` only; thread-safe (a `Cipher` per call).
@@ -44,6 +47,10 @@ public final class Encryption {
     public static final int TAG_BYTES = 16;
     /// Version byte of the current envelope layout.
     static final byte VERSION_1 = 0x01;
+    /// Version byte of the bound envelope ([#encryptBound]): the v1 layout
+    /// sealed with additional authenticated data naming what the value
+    /// belongs to (Go `boundVersion`, `docs/spec/encryption.md` §2).
+    static final byte VERSION_2_BOUND = 0x02;
     /// Smallest v0 / v1 envelope: nonce, tag, and nothing encrypted.
     static final int MIN_V0 = NONCE_BYTES + TAG_BYTES;
     static final int MIN_V1 = 1 + MIN_V0;
@@ -254,18 +261,69 @@ public final class Encryption {
 
     /// `version || nonce || AES-GCM(key, nonce, plaintext)` — the v1 layout.
     static byte[] seal(SecretKey key, byte[] nonce, String plaintext) {
+        return seal(key, nonce, plaintext, VERSION_1, null);
+    }
+
+    /// `version || nonce || AES-GCM(key, nonce, plaintext, aad)`; `aad` is
+    /// `null` for the unbound v1 layout.
+    static byte[] seal(SecretKey key, byte[] nonce, String plaintext, byte version, byte[] aad) {
         try {
             var cipher = Cipher.getInstance(TRANSFORMATION);
             cipher.init(Cipher.ENCRYPT_MODE, key, new GCMParameterSpec(TAG_BYTES * 8, nonce));
+            if (aad != null) cipher.updateAAD(aad);
             var ct = cipher.doFinal(plaintext.getBytes(StandardCharsets.UTF_8));
             var out = new byte[1 + nonce.length + ct.length];
-            out[0] = VERSION_1;
+            out[0] = version;
             System.arraycopy(nonce, 0, out, 1, nonce.length);
             System.arraycopy(ct, 0, out, 1 + nonce.length, ct.length);
             return out;
         } catch (GeneralSecurityException e) {
             throw new IllegalStateException("AES-GCM unavailable: " + e.getMessage(), e);
         }
+    }
+
+    // ── bound envelopes (v2, with additional authenticated data) ─────────
+
+    /// A bare v2 envelope of `plaintext` under the current key, bound to
+    /// `aad`: base64 of `0x02 || nonce(12) || ciphertext || tag(16)`, sealed
+    /// with `aad` as GCM additional authenticated data (Go `EncryptBound`).
+    /// [#decryptBound] opens it only with the same `aad`, so a ciphertext
+    /// copied to another row does not open there. No prefix: the caller adds
+    /// its column's marker.
+    public String encryptBound(String plaintext, byte[] aad) {
+        Objects.requireNonNull(plaintext, "plaintext");
+        Objects.requireNonNull(aad, "aad");
+        var nonce = new byte[NONCE_BYTES];
+        RANDOM.nextBytes(nonce);
+        return Base64Strict.encode(seal(keys.current(), nonce, plaintext, VERSION_2_BOUND, aad));
+    }
+
+    /// Opens a value written by [#encryptBound] with the same `aad` (current
+    /// key, then each previous one), `encrypted:` prefix optional (Go
+    /// `DecryptBound`). A value sealed before binding — a v1 or v0 envelope,
+    /// no AAD — is still read and answered [BoundDecryption.Unbound], so the
+    /// caller can re-seal it bound. A v2 envelope opened with another `aad`
+    /// is not readable: GCM authenticates the AAD, and the fall-through to
+    /// the unbound layouts (kept for a v0 envelope whose random nonce begins
+    /// `0x02`) cannot open it without one. Never throws for bad data.
+    public BoundDecryption decryptBound(String stored, byte[] aad) {
+        Objects.requireNonNull(stored, "stored");
+        Objects.requireNonNull(aad, "aad");
+        var raw = stored.startsWith(ENCRYPTED_PREFIX) ? stored.substring(ENCRYPTED_PREFIX.length()) : stored;
+        var decoded = Base64Strict.decode(raw);
+        if (decoded.isEmpty()) return new BoundDecryption.Failed(Decryption.Reason.MALFORMED);
+        var envelope = decoded.get();
+        if (envelope.length >= MIN_V1 && envelope[0] == VERSION_2_BOUND) {
+            for (var key : keys.decryptionKeys()) {
+                var pt = openWith(key, envelope, 1, aad);
+                if (pt.isPresent()) return new BoundDecryption.Bound(pt.get());
+            }
+        }
+        return switch (open(envelope)) {
+            case Decryption.Plaintext(var pt) -> new BoundDecryption.Unbound(pt);
+            case Decryption.Failed(var reason) -> new BoundDecryption.Failed(reason);
+            case Decryption.External _ -> new BoundDecryption.Failed(Decryption.Reason.MALFORMED); // open() never answers it
+        };
     }
 
     // ── decrypt ──────────────────────────────────────────────────────────
@@ -411,10 +469,16 @@ public final class Encryption {
     }
 
     private static Optional<String> openWith(SecretKey key, byte[] envelope, int offset) {
+        return openWith(key, envelope, offset, null);
+    }
+
+    /// [#openWith(SecretKey, byte[], int)] with GCM additional authenticated data (`null` for none).
+    private static Optional<String> openWith(SecretKey key, byte[] envelope, int offset, byte[] aad) {
         try {
             var cipher = Cipher.getInstance(TRANSFORMATION);
             var nonce = Arrays.copyOfRange(envelope, offset, offset + NONCE_BYTES);
             cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(TAG_BYTES * 8, nonce));
+            if (aad != null) cipher.updateAAD(aad);
             var pt = cipher.doFinal(envelope, offset + NONCE_BYTES, envelope.length - offset - NONCE_BYTES);
             return Optional.of(new String(pt, StandardCharsets.UTF_8));
         } catch (AEADBadTagException _) {

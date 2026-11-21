@@ -3,29 +3,33 @@ package io.flowcatalyst.platform.platformconfig.operations;
 import io.flowcatalyst.platform.platformconfig.ConfigCoordinate;
 import io.flowcatalyst.platform.platformconfig.ConfigValueType;
 import io.flowcatalyst.platform.platformconfig.PlatformConfig;
-import io.flowcatalyst.platform.platformconfig.PlatformConfigRepository;
+import io.flowcatalyst.platform.platformconfig.PlatformConfigRules;
 import io.flowcatalyst.platform.platformconfig.operations.PlatformConfigEvents.PropertySet;
 import io.flowcatalyst.platform.shared.auth.Auth;
-import io.flowcatalyst.platform.shared.auth.Checks;
+import io.flowcatalyst.platform.shared.httperror.HttpError;
 import io.flowcatalyst.sdk.usecase.UseCaseException;
 import io.flowcatalyst.sdk.usecase.op.Operation;
 import io.flowcatalyst.sdk.usecase.op.Plan;
 
-import static io.flowcatalyst.platform.shared.auth.Permission.CONFIG_MANAGE;
-
 /// Creates or replaces the value at a [ConfigCoordinate] and emits
-/// [PropertySet]. Gated by `CONFIG_MANAGE` (`docs/spec/config-permissions.md`
-/// §A.2) — permissions always come from roles, no per-application grant, no
-/// anchor bypass. The check runs in the authorize phase (the established
-/// envelope boundary for an operation, per the spec's "Error handling"
-/// section) rather than at the handler, because [SetPropertyCommand] carries
-/// no resource-level distinction the handler could gate on ahead of it.
+/// [PropertySet] (`docs/spec/platformconfig.md` §2, §3, §5).
+///
+/// Its authorize phase is the whole write rule, whoever runs it
+/// ([PlatformConfigRules#authorizeSet]): the application confinement, the
+/// manage permission (`CONFIG_MANAGE`, or `APP_SVC_CONFIG_MANAGE` for an
+/// application-bound service account) and the client confinement. Then a
+/// value for an application code that names no application is 404
+/// `Application_NOT_FOUND`, a `SECRET`'s value may be neither the mask
+/// `***` nor empty ([#validSecretValue]), and a `SECRET` with no
+/// encryption key configured is refused (`ENCRYPTION_NOT_CONFIGURED`),
+/// never stored in plaintext.
 public final class SetProperty {
 
     private SetProperty() {
     }
 
-    public static Operation<SetPropertyCommand, PropertySet> of(PlatformConfigRepository configs) {
+    public static Operation<SetPropertyCommand, PropertySet> of(PlatformConfigRules rules) {
+        var configs = rules.configs();
         return Operation.<SetPropertyCommand, PropertySet>named("SetProperty")
                 .validate(cmd -> {
                     UseCaseException.requireNonBlank(cmd.applicationCode(), "FIELD_REQUIRED", "applicationCode is required");
@@ -34,18 +38,47 @@ public final class SetProperty {
                     if (cmd.value() == null) {
                         throw UseCaseException.validation("FIELD_REQUIRED", "value is required");
                     }
-                    if (cmd.valueType() != null) {
-                        ConfigValueType.parseWire(cmd.valueType()); // INVALID_VALUE_TYPE before any read (Go's order)
+                    // INVALID_VALUE_TYPE before any read (Go's order); a named SECRET's value checked here.
+                    if (cmd.valueType() != null && ConfigValueType.parseWire(cmd.valueType()) == ConfigValueType.SECRET) {
+                        validSecretValue(cmd.value(), cmd.coordinate());
                     }
                 })
-                .authorize(cmd -> Checks.require(Auth.current(), CONFIG_MANAGE))
+                .authorize(cmd -> rules.authorizeSet(Auth.current(), cmd.applicationCode(), cmd.clientId()))
                 .execute((cmd, ec) -> {
+                    rules.requireApplication(cmd.applicationCode());
                     ConfigCoordinate coordinate = cmd.coordinate();
                     ConfigValueType valueType = cmd.valueType() == null ? null : ConfigValueType.parseWire(cmd.valueType());
                     PlatformConfig c = configs.findByCoordinate(coordinate)
                             .orElseGet(() -> PlatformConfig.create(coordinate, cmd.value()))
                             .set(cmd.value(), valueType, cmd.description());
+                    if (c.isSecret()) {
+                        // A SECRET kept by leaving valueType out is checked here, where the stored type is known.
+                        validSecretValue(cmd.value(), coordinate);
+                        if (!configs.storesSecrets()) {
+                            throw HttpError.badRequest("ENCRYPTION_NOT_CONFIGURED",
+                                    "a SECRET value cannot be stored: no encryption key is configured (FLOWCATALYST_APP_KEY)");
+                        }
+                    }
                     return Plan.save(c, configs, PropertySet.of(ec, c));
                 });
+    }
+
+    /// The check every `SECRET` value passes before it is written: **the one
+    /// place a secret's new value is validated** (`owner` is the row it is
+    /// written to). Refuses the mask every read answers (`SECRET_VALUE_MASKED`
+    /// — written back, it would replace the secret with `***`) and an empty
+    /// value (`SECRET_VALUE_REQUIRED`). The external-reference checks
+    /// (`aws-sm://`, `aws-ps://`: a scheme nothing resolves, an allow-list
+    /// that does not permit it for `owner`) belong here when that slice lands.
+    public static void validSecretValue(String value, ConfigCoordinate owner) {
+        switch (value.strip()) {
+            case PlatformConfig.MASKED_VALUE -> throw UseCaseException.validation("SECRET_VALUE_MASKED",
+                    "\"***\" is the mask a read returns for a secret, not its value; send the new secret value, "
+                            + "or do not set the property to leave it unchanged");
+            case "" -> throw UseCaseException.validation("SECRET_VALUE_REQUIRED", "a secret's value is required");
+            default -> {
+                // any other value is a secret the caller means to store
+            }
+        }
     }
 }

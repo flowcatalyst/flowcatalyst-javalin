@@ -1,35 +1,47 @@
 # Platform config — behavioural spec
 
 The contract for `io.flowcatalyst.platform.platformconfig`. Derived from the
-lockfile (`/api/platform-config/*`, `/api/config/{app}/{section}/{property}`)
-plus the validation rules, authorization placement, error codes and domain
-events the aggregate embodies. The Java is written *from* this; tests assert
-it. Questions marked **load-bearing or accident?** need an owner ruling —
-until ruled on, the behaviour is kept.
+lockfile (`/api/platform-config/*`, `/api/config/{app}/{section}/{property}`
+and its `/secret`) plus the validation rules, authorization placement, error
+codes and domain events the aggregate embodies. The Java is written *from*
+this; tests assert it. Questions marked **load-bearing or accident?** need an
+owner ruling — until ruled on, the behaviour is kept.
 
-## 1. Aggregates
+**2026-11-21: secrets, gates and confinement mirrored from Go** (Go
+`4d4c6c8c`, `446306f1`, `991a50c8`, `44824486`, `ebdf116c`, `cf92869f`; ledger
+`docs/go-mirror/2026-11-21-platform-config-secrets.md`). A `SECRET` is
+encrypted at rest and bound to its row (§1.2), `***` in every answer for every
+caller, and its plaintext leaves only through the audited reveal (§4); the
+routes are gated by view / manage (or the application-service counterparts)
+and confined by application and by client (§3); a client is named by id or
+identifier and stored as the id; the delete is an audited use case (§9).
+`config-permissions.md` (2026-09-23) still holds — permissions from roles, no
+access-grant table, `manage` not `update` — except its secret-masking
+sentence, which this supersedes (§4). The access-grant aggregate the original
+version of this spec described was withdrawn by `config-permissions.md` §A.3;
+its sections are gone from here.
 
-Two sibling aggregates share one table pair and one API surface:
+## 1. Aggregate
 
-- **Platform config** (`app_platform_configs`) — one system-wide setting per
-  *coordinate* `(applicationCode, section, property, scope, clientId)`.
-- **Config access** (`app_platform_config_access`) — a per-role grant: role
-  `R` may read / write the configs of application `A`.
+**Platform config** (`app_platform_configs`) — one system-wide setting per
+*coordinate* `(applicationCode, section, property, scope, clientId)`. The
+sibling table `app_platform_config_access` is no longer read or written
+(`config-permissions.md` §A.3; its drop waits for cutover).
 
 ### 1.1 Platform config
 
 | Field | Type | Notes |
 |---|---|---|
 | `id` | `pcf_` + 13-char TSID | generated on first set |
-| `applicationCode` | string, required | the application the setting belongs to (a code, not an id; **not** validated against `applications`) |
+| `applicationCode` | string, required | the application the setting belongs to (a code, not an id, no foreign key); a **set** must name an existing application (404 `Application_NOT_FOUND`) |
 | `section` | string, required | |
 | `property` | string, required | |
 | `scope` | `GLOBAL` \| `CLIENT` | **derived from `clientId`**: present ⇒ `CLIENT`, absent ⇒ `GLOBAL`. Never set independently. |
-| `clientId` | string, optional | the client a `CLIENT`-scoped value belongs to |
-| `valueType` | `PLAIN` \| `SECRET` | default `PLAIN`; `SECRET` values are masked (`***`) on read for non-anchors |
-| `value` | string, required (may be empty) | the stored text; JSON blobs (login theme) are stored as text |
+| `clientId` | string, optional | the **id** of the client a `CLIENT`-scoped value belongs to; a request may name the client by id or identifier, and the identifier is resolved to the id before anything is read or written (§3.2) |
+| `valueType` | `PLAIN` \| `SECRET` | default `PLAIN`; a `SECRET` is stored encrypted (§1.2) and answered `***` (§4) |
+| `value` | string, required (may be empty; a `SECRET` may not) | a `PLAIN` value as written; a `SECRET`'s stored form (§1.2) |
 | `description` | string, optional | |
-| `createdAt`, `updatedAt` | timestamps | `updatedAt` is stamped `now()` on every persist |
+| `createdAt`, `updatedAt` | timestamps | `updatedAt` is stamped `now()` on every persist; it is the reveal's version of a secret |
 
 The **coordinate** `(applicationCode, section, property, scope, clientId)` is
 unique (`uq_app_platform_config_key`). The lookup key used everywhere is
@@ -39,195 +51,248 @@ unique (`uq_app_platform_config_key`). The lookup key used everywhere is
 **Caveat (load-bearing or accident?):** the unique index treats `NULL`s as
 distinct, so for `GLOBAL` rows (`client_id IS NULL`) the database does *not*
 enforce the coordinate's uniqueness — only the set operation's
-find-by-coordinate-then-upsert does. Two concurrent first sets of the same
-`GLOBAL` coordinate can therefore both insert, after which a lookup at that
-coordinate fails (more than one row). Owner question 10.
+find-by-coordinate-then-upsert does. Owner question 10.
 
-Lenient enum reads: unknown `scope` → `GLOBAL`; unknown `valueType` →
-`PLAIN` — on stored rows **and** on the `valueType` a set command carries
-(`"BANANA"` is silently stored as `PLAIN`). **accident?** Kept.
+Strict enum reads (X-06): an unrecognised stored `scope` or `valueType` fails
+the read (`CorruptPlatformConfigException` with the row id, a list containing
+the row fails too); an unrecognised `valueType` on a set command is 400
+`INVALID_VALUE_TYPE` (owner ruling 2026-09-06 #19).
 
-### 1.2 Config access
+`PlatformConfig#toString` masks a `SECRET`'s value: between a set and its
+write the record holds the plaintext.
 
-| Field | Type | Notes |
-|---|---|---|
-| `id` | `cfa_` + TSID | |
-| `applicationCode` | string, required | |
-| `roleCode` | string, required | **not** validated against `iam_roles` — a grant for an unknown role is accepted (**accident?**) |
-| `canRead` | boolean | **always `true`** after a grant (a grant is a read grant at minimum); the column exists and is persisted but nothing ever writes `false` |
-| `canWrite` | boolean | from the grant |
-| `createdAt` | timestamp | insert-only |
+### 1.2 A `SECRET` at rest (Go `4d4c6c8c`, `ebdf116c`) **[C]** shared with Go
 
-`(applicationCode, roleCode)` is unique (`uq_app_config_access_role`); a
-second grant for the same pair **updates the existing row in place** (same
-id, `canWrite` replaced, including *de*-escalation `true → false`).
+| Item | Rule |
+|---|---|
+| Stored form | `encrypted:` + base64(`0x02` ‖ nonce(12) ‖ AES-256-GCM ciphertext ‖ tag(16)), the v2 envelope of `encryption.md` §2a, sealed under the current `FLOWCATALYST_APP_KEY` |
+| Binding (AAD) | `"fc:platform-config:v1" NUL app NUL section NUL property NUL clientId` (UTF-8; `clientId` empty for the global value) — Go `secretAAD` byte for byte. A ciphertext copied to another row (another application, client, section or property) does not open there |
+| Legacy forms | a row without the `encrypted:` marker is legacy plaintext; an `encrypted:` row in the v1/v0 layout is sealed but unbound. Both are read (when a key is configured) and are due to be re-sealed |
+| Start-up | `PlatformConfigRepository#encryptLegacySecrets` (wired in `Platform`, over `pools.api()`): every `SECRET` row in a legacy form is re-sealed bound; each row by a compare-and-set on the value read (`UPDATE … WHERE id = ? AND value_type = 'SECRET' AND value = <read>`), so a conversion at one replica's start cannot undo a value set meanwhile; no `updated_at` bump (the value did not change). Idempotent. A row no key opens is counted, logged at WARN and left alone |
+| Read repair | a reveal of a legacy-form secret re-seals it the same way; a failed repair is logged, never the reveal's failure |
+| No key | the platform starts; the conversion logs the number of `SECRET` rows it cannot touch (ERROR); every `SECRET` write is refused (400 `ENCRYPTION_NOT_CONFIGURED`, and the repository's `persist` refuses again as the last line), every reveal is refused (500 `REVEAL`), legacy plaintext included. A `SECRET` is never stored in plaintext |
+| `PLAIN` rows | untouched by all of the above |
+| Rotation | a bound value sealed under a key in `FLOWCATALYST_APP_KEY_PREVIOUS` still opens. Java has no re-encryption job (Go's `fc-server reencrypt` re-keys these rows; Java does not) |
 
-## 2. State machines
+Interop was checked against Go's own code: vectors sealed by a verbatim copy of
+Go's `encryption` package open in Java (`EncryptionTest`,
+`PlatformConfigSecretStorageTest#aSecretGoStoredReadsBack…`), and a fixed-nonce
+seal matches Go's bytes.
 
-There are no lifecycle states. The only transitions are:
+## 2. State machine
 
-| Aggregate | Transition | Effect |
-|---|---|---|
-| config | `set(value, valueType?, description)` | `value` replaced; `description` replaced (absent ⇒ cleared); `valueType` replaced only when given, otherwise kept (`PLAIN` on first set) |
-| access | `grant(canWrite)` | `canRead := true`, `canWrite := canWrite` |
+No lifecycle states. The transitions:
+
+| Transition | Effect |
+|---|---|
+| `set(value, valueType?, description)` | `value` replaced; `description` replaced (absent ⇒ cleared); `valueType` replaced only when given, otherwise kept (`PLAIN` on first set) |
+| delete | the row goes ([DeleteProperty], §9) |
 
 ## 3. Authorization model
 
-Platform config has **no permission codes**. Access is either anchor or a
-DB-backed grant:
+Permissions always come from roles (`permissions-from-roles.md`); anchor scope
+is reach, never authority. The rules live in `PlatformConfigRules`; the routes
+and both use cases run them.
 
-| Rule | Who passes |
+### 3.1 The application half (before any client lookup)
+
+| Call | Admin permission | Application-service permission |
+|---|---|---|
+| list, get | `platform:admin:config:view` | `platform:application-service:config:view` |
+| set, delete | `platform:admin:config:manage` | `platform:application-service:config:manage` |
+| reveal | `platform:admin:config:reveal`, at anchor tier | `platform:application-service:config:reveal` |
+
+1. An anchor-tier caller restricted to some applications (not
+   all-applications; an application's service account) touches only those:
+   an application code it is not bound to, or that names no application, is
+   one 403 `FORBIDDEN` "Not authorised for application '<code>'" (codes cannot
+   be probed). Go `ConfineApp`.
+2. The caller holds the admin permission, or the application-service
+   permission while application-scoped (an all-applications account is not
+   "its own application" and needs the admin one). Otherwise 403
+   `PERMISSION_REQUIRED` "permission required: <admin code>"; unauthenticated
+   403 `UNAUTHENTICATED`.
+3. A caller admitted by the application-service permission alone is bound to
+   the application at any tier (rule 1's check).
+4. Below anchor tier a holder of the admin permission keeps
+   `config-permissions.md` §A.2's "no per-application restriction"; its
+   client reach is §3.3's. (Go: below anchor tier the per-role access grants
+   decide; Java has none.)
+
+### 3.2 The client reference
+
+A request's `clientId` (query, or the PUT body when the query is absent) is a
+client's `clt_` id or its identifier in any case. It is resolved to the id —
+by id, then by lower-cased identifier — **only after the application half has
+passed**, so a caller without access gets the same 403 for a real and an
+unknown client; an authorised caller gets 404 `Client_NOT_FOUND`. Blank means
+the application-wide value.
+
+### 3.3 The client reach (Go `ReachFor`)
+
+| Caller | Reaches |
 |---|---|
-| **read access to app `A`** | anchor; or a non-anchor holding at least one role with a `canRead` grant on `A` |
-| **write access to app `A`** | anchor; or a non-anchor holding at least one role with a `canWrite` grant on `A` |
-| **anchor-only** | anchor |
+| below anchor tier | its own clients (the `clients` claim; `id:identifier` counts as the id); the global value readable, never writable |
+| anchor, all applications; or a person confined only to some applications | every client and the global value |
+| an application's service account (anchor, application-scoped, a principal fronting a service account) | the clients it is linked to — its explicit `client_ids` when it has any, otherwise the clients its application is enabled for (`app_client_configs.enabled`) — plus its application's global value, read and write |
 
-The role set is the principal's `roles` (the JWT claim); a principal with no
-roles never passes a grant check. Failures: unauthenticated → 403
-`UNAUTHENTICATED` (Java convention — Go's nil receiver fell through to
-`FORBIDDEN`; same status); no grant → 403 `FORBIDDEN`
-`No read access to platform config for <app>` /
-`No write access to platform config for <app>`; not anchor → 403
-`ANCHOR_REQUIRED`.
+The list shows only reachable rows; a get, set, delete or reveal of an
+unreachable value is 403 `FORBIDDEN` "Not authorised for client '<id>'"; a set
+or delete of the global value by a caller that may not write it is 403
+`FORBIDDEN` ("…pass clientId").
+
+### 3.4 The reveal
+
+Reveal is always a permission, never implied by view, manage or being an
+application's service account. In no seeded role but
+`platform:config-secrets-admin` (view + manage + reveal); super-admin's
+wildcard covers it; `platform:admin` cannot reveal. After §3.1 (with the reveal
+row of the table): the client reference is resolved; a client-scoped value
+needs `AuthContext#canAccessClient`; below anchor tier only a client-scoped
+value may be revealed (the application-wide value is 403); then §3.3.
+Refusal codes: non-anchor without either permission 403 `ANCHOR_REQUIRED`,
+anchor without either 403 `PERMISSION_REQUIRED`, an all-applications holder of
+the application-service permission 403 `FORBIDDEN`.
+
+### 3.5 Seeded roles
+
+| Role | config view | manage | reveal | application-service config view / manage / reveal |
+|---|---|---|---|---|
+| `platform:super-admin` | wildcard | wildcard | wildcard | wildcard |
+| `platform:admin` | yes | yes | **no** | no |
+| `platform:admin-readonly`, `platform:viewer` | yes | no | no | no |
+| `platform:config-secrets-admin` (new, appended) | yes | yes | yes | no |
+| `platform:application-service` | no | no | no | yes / yes / yes (V40 on an existing database) |
 
 ## 4. HTTP surface (lockfile)
 
-All routes require a bearer; every error is the `ErrorModel` envelope. Two
-path families: the legacy `/api/platform-config/…` (list + grants) and the
-SPA's `/api/config/{app}/{section}/{property}` (single property). The SPA
-passes `clientId` as a **query** parameter on the single-property routes.
+All routes require a bearer (or the session); every error is the `ErrorModel`
+envelope. The SPA passes `clientId` as a **query** parameter.
 
-| Method / path | Gate (handler) | Body → command | Success | Notes |
-|---|---|---|---|---|
-| `GET /api/platform-config/{app}` | read access to `app` | — | 200 `ConfigListResponse` `{items: [ConfigResponse]}` | ordered by `section, property`; `SECRET` values masked `***` for non-anchors |
-| `GET /api/config/{app}/{section}/{property}?clientId=` | read access to `app` | — | 200 `ConfigResponse` | 404 `Config_NOT_FOUND` (`Config not found: app/section/property`); masked as above |
-| `PUT /api/config/{app}/{section}/{property}?clientId=` | *(in the use case)* write access to `app` | `SetPropertyRequest` → `SetPropertyCommand` (path + query folded in) | 200 `ConfigResponse` (re-read after the write; **not** masked — **accident?**, the caller just supplied the value) | creates or updates the coordinate |
-| `DELETE /api/config/{app}/{section}/{property}?clientId=` | write access to `app` | — | 204 | **idempotent**: absent coordinate ⇒ 204. A direct repository delete — **no domain event, no audit row** (**load-bearing or accident?**, see §9) |
-| `GET /api/platform-config/{app}/access` | anchor-only | — | 200 `AccessListResponse` `{items: [AccessResponse]}` | ordered by `roleCode` |
-| `POST /api/platform-config/{app}/access` | anchor-only | `GrantAccessRequest` → `GrantAccessCommand(app from path)` | 201 `CreatedResponse` `{id}` | upsert by `(app, role)` |
-| `DELETE /api/platform-config/access/{id}` | anchor-only | `RevokeAccessCommand` | 204 | 404 `PlatformConfigAccess_NOT_FOUND` |
+| Method / path | Gate | Success | Notes |
+|---|---|---|---|
+| `GET /api/platform-config/{app}` | §3.1 view | 200 `ConfigListResponse` `{items}` | reachable rows (§3.3) by `section, property`; a client row carries `clientIdentifier` beside `clientId` |
+| `GET /api/config/{app}/{section}/{property}?clientId=` | §3.1 view, §3.3 | 200 `ConfigResponse` | 404 `Config_NOT_FOUND` (`Config not found: app/section/property`) |
+| `GET /api/config/{app}/{section}/{property}/secret?clientId=` | §3.4 | 200 `SecretResponse`, `Cache-Control: no-store` | 404 `Config_NOT_FOUND`; 400 `NOT_A_SECRET` for a `PLAIN` value; one audit row per reveal, or a refusal |
+| `PUT /api/config/{app}/{section}/{property}?clientId=` | §3.1 manage (before the client is resolved), then the use case's §3.1 + §3.3 | 200 `ConfigResponse` (re-read after the write) | `X-On-Behalf-Of` |
+| `DELETE /api/config/{app}/{section}/{property}?clientId=` | as PUT | 204 | **idempotent**: absent ⇒ 204; `X-On-Behalf-Of` |
 
-`clientId` query parameter: absent or empty ⇒ `GLOBAL` lookup; otherwise the
-`CLIENT` coordinate for that client. On `PUT` a non-empty query `clientId`
-**overrides** the body's `clientId`; the body's is used only when the query
-is absent. The `PUT` response is re-read at the coordinate the **command**
-addressed (query or body client) — **deviation**: Go re-read at the query
-coordinate only, so a body-only `clientId` set returned 500
-`config missing after set` after a successful write (**accident**, fixed).
-A body `clientId` of `""` is treated as absent (Go would have stored `scope=CLIENT, client_id=''` — **accident**, Java maps `""` → absent
-at the DTO boundary).
+**Masking.** A `SECRET`'s `value` is the literal `***` in every list, get and
+PUT answer, **for every caller** (Go `4d4c6c8c`). This supersedes
+`config-permissions.md` §A.2's "unmasked only to a holder of `manage`" and §4
+open question 5 (the PUT answered the value as written): the plaintext now
+leaves only through the reveal.
+
+**The reveal's audit row** (`aud_logs`): `entity_type` `PLATFORM_CONFIG`,
+`entity_id` the config id, `operation` `SECRET_REVEALED`, `operation_json`
+`{applicationCode, section, property, onBehalfOf?}` (never the value),
+`principal_id` the caller, `client_id` the value's client. Written before the
+answer, in its own statement; if it cannot be written the reveal is refused
+(500 `AUDIT`), and with no audit log wired every reveal is refused. The route
+is `API_READ` (its one write is outside a use case).
+
+**`X-On-Behalf-Of`** (set, delete, reveal): who a calling service account acts
+for, recorded in the audit row (`onBehalfOf`). Honoured only from a principal
+of type `SERVICE`, ignored from anyone else; trimmed; more than 256 characters
+or a control character is 400 `INVALID_ON_BEHALF_OF`.
 
 Wire shapes:
 
 | Schema | Fields | Notes |
 |---|---|---|
-| `SetPropertyRequest` | `value`*, `valueType` (`PLAIN`\|`SECRET`), `description`, `clientId` | |
-| `GrantAccessRequest` | `roleCode`*, `canWrite`* | a missing `canWrite` reads as `false` |
-| `ConfigResponse` | `id, applicationCode, section, property, scope, clientId?, valueType, value, description?, createdAt, updatedAt` | optional fields omitted when null; timestamps RFC 3339 with 6 fractional digits, `Z` |
-| `AccessResponse` | `id, applicationCode, roleCode, canRead, canWrite, createdAt` | |
-| `ConfigListResponse` / `AccessListResponse` | `items[]` | no pagination |
-| `CreatedResponse` | `id` | |
+| `SetPropertyRequest` | `value`*, `valueType` (`PLAIN`\|`SECRET`), `description`, `clientId` | `clientId` id or identifier |
+| `ConfigResponse` | `id, applicationCode, section, property, scope, clientId?, clientIdentifier?, valueType, value, description?, createdAt, updatedAt` | optional fields omitted when null; `clientIdentifier` on list answers only; timestamps RFC 3339 with 6 fractional digits, `Z` |
+| `SecretResponse` | `applicationCode, section, property, clientId?, value, updatedAt` | `updatedAt` is the secret's version: it changes when it is set |
+| `ConfigListResponse` | `items[]` | no pagination |
 
 ## 5. Validation (command shape, before authorization)
 
-| Command | Rule | Code (400) | Message |
-|---|---|---|---|
-| SetProperty | `applicationCode` non-blank | `FIELD_REQUIRED` | `applicationCode is required` |
-| SetProperty | `section` non-blank | `FIELD_REQUIRED` | `section is required` |
-| SetProperty | `property` non-blank | `FIELD_REQUIRED` | `property is required` |
-| SetProperty | `value` present (empty string allowed) | `FIELD_REQUIRED` | `value is required` — **deviation**: Go left this to huma's schema validation (422); Java reports it through the same code as the other required fields |
-| GrantAccess | `applicationCode` non-blank | `APPLICATION_REQUIRED` | `applicationCode is required` |
-| GrantAccess | `roleCode` non-blank | `ROLE_REQUIRED` | `roleCode is required` |
-| RevokeAccess | `id` non-blank | `ID_REQUIRED` | `id is required` |
+| Rule | Code (400) | Message |
+|---|---|---|
+| `applicationCode`, `section`, `property` non-blank (in that order) | `FIELD_REQUIRED` | `<field> is required` |
+| `value` present (empty allowed for `PLAIN`) | `FIELD_REQUIRED` | `value is required` |
+| `valueType` `PLAIN` or `SECRET` when given | `INVALID_VALUE_TYPE` | `valueType must be PLAIN or SECRET` |
+| a `SECRET`'s value is not `***` (trimmed) — checked here when the type is named, in the execute phase when it is kept | `SECRET_VALUE_MASKED` | the mask written back would replace the secret |
+| a `SECRET`'s value is not empty (same two places) | `SECRET_VALUE_REQUIRED` | `a secret's value is required` |
 
-The three SetProperty checks run in the order `applicationCode`, `section`,
-`property` (Go iterated a map — unordered; only the first failure is
-reported, so the order matters when several are blank. **accident**, fixed
-order chosen). Malformed JSON body → 400 `INVALID_JSON` (transport).
+`SetProperty.validSecretValue` is the one place a secret's new value is
+checked; the external-reference checks (a later slice) belong there. After
+authorization, in execute: 404 `Application_NOT_FOUND`, then 400
+`ENCRYPTION_NOT_CONFIGURED` for a `SECRET` with no key. Malformed JSON body →
+400 `INVALID_JSON` (transport).
 
 ## 6. Authorization placement
 
 | Where | What |
 |---|---|
-| Handler | reads (`list`, `get`): read access to `app`; `delete`: write access to `app`; grants (`listAccess`, `grant`, `revoke`): `requireAnchor`. Unauthenticated → 403 `UNAUTHENTICATED`. |
-| SetProperty — `authorize` phase | write access to `cmd.applicationCode` (anchor, or a role with a `canWrite` grant) — the rule lives in the use case because the target application is a command field and the DB-backed check must run before any persistence. |
-| GrantAccess / RevokeAccess | `publicAccess` — anchor-only at the handler; there is no per-instance dimension. |
+| Handler (list, get, reveal) | the whole rule through `PlatformConfigRules` |
+| Handler (set, delete) | §3.1 manage before the client is resolved; delete also §3.3 before the use case runs |
+| `SetProperty`, `DeleteProperty` — authorize phase | `PlatformConfigRules#authorizeSet`: §3.1 manage + §3.3 write, whoever runs them |
 
-## 7. Conflicts and not-found (execute phase)
+## 7. Not-found (execute phase)
 
 | Operation | Condition | Code | Status |
 |---|---|---|---|
-| RevokeAccess | no grant with that id | `PlatformConfigAccess_NOT_FOUND` | 404 |
-| read `get` | no config at the coordinate | `Config_NOT_FOUND` | 404 (handler) |
-
-There are no conflicts: both writes are upserts keyed by their natural key.
+| `SetProperty` | the application code names no application | `Application_NOT_FOUND` | 404 |
+| `DeleteProperty` | no value at the coordinate | `Config_NOT_FOUND` | 404 (the route answers 204) |
+| get, reveal | no value at the coordinate | `Config_NOT_FOUND` | 404 |
+| any | the client reference names no client (authorised caller) | `Client_NOT_FOUND` | 404 |
 
 ## 8. Domain events
 
 Source `platform:admin`; spec version `1.0`; subject
-`platform.platformconfig.{id}` (the config's or the grant's id — both
-aggregates share the subject namespace, so `aud_logs.entity_type` is
-`Platformconfig` for both); **message group
-`platform:platformconfig:{id}`** on every event (per-aggregate FIFO). `data`
-omits null fields.
+`platform.platformconfig.{id}` (so `aud_logs.entity_type` is `Platformconfig`
+for the use cases' rows; the reveal's own row says `PLATFORM_CONFIG`, as Go's
+does); message group `platform:platformconfig:{id}`. `data` omits null fields
+and never carries the value.
 
-| Type | Subject | `data` fields |
-|---|---|---|
-| `platform:admin:platform-config:property-set` | `platform.platformconfig.{configId}` | `configId, applicationCode, section, property` (never the value — secrets) |
-| `platform:admin:platform-config:access-granted` | `platform.platformconfig.{accessId}` | `accessId, applicationCode, roleCode, canWrite` |
-| `platform:admin:platform-config:access-revoked` | same | `accessId, applicationCode, roleCode` |
+| Type | `data` fields |
+|---|---|
+| `platform:admin:platform-config:property-set` | `configId, applicationCode, section, property` |
+| `platform:admin:platform-config:property-deleted` | `configId, applicationCode, section, property, clientId?` (new, catalogued; the seeder adds the type and schema to an existing database) |
 
-Every event writes one `msg_events` row (`deduplication_id = type-eventId`)
-and one `aud_logs` row (`entity_type = Platformconfig`, `entity_id = {id}`,
-`operation` = command record simple name — `SetPropertyCommand` /
-`GrantAccessCommand` / `RevokeAccessCommand`, `operation_json` = the command
-**including a secret `value` in clear** — **load-bearing or accident?**) in
-the same transaction as the row change.
+Every event writes one `msg_events` row and one `aud_logs` row (`operation` =
+`SetPropertyCommand` / `DeletePropertyCommand`, `operation_json` the command;
+a `SET`'s `value` is masked unless the command says `PLAIN`,
+`audit-redaction.md`; the commands carry `onBehalfOf`) in the same transaction
+as the row change.
 
 ## 9. Persistence
 
-- Config upsert `ON CONFLICT (id)` updating only `value_type, value,
-  description, updated_at`; coordinate columns and `created_at` are
-  insert-only; `updated_at` is stamped `now()` at persist time.
-- Access upsert `ON CONFLICT (id)` updating only `can_read, can_write`;
-  `created_at` insert-only.
-- Delete is by id.
-- **Property delete bypasses the envelope**: the handler deletes the row in a
-  plain transaction (no event, no audit). Precedent in this codebase:
-  `RoleApi.deletePermission`. Owner question 3.
+- Upsert `ON CONFLICT (id)` updating only `value_type, value, description,
+  updated_at`; coordinate columns and `created_at` are insert-only;
+  `updated_at` is stamped `now()` at persist time. A `SECRET`'s value is
+  sealed in `persist` (§1.2).
+- **Delete is the `DeleteProperty` use case** (Go `ebdf116c`; owner question 3
+  answered by Go): authorize phase §6, an audit row and `property-deleted`.
+- The storage repairs of §1.2 are the only writes outside the unit of work.
+- **Not done:** Go `ebdf116c` deletes an application's config values (and
+  grants) with the application and its migration 091 removes earlier
+  orphans. Java keeps `application.md`'s "nothing else is cascaded"; see the
+  ledger.
 
-## 10. Reads needed by other subsystems (not ported here)
+## 10. Reads needed by other subsystems
 
-`internal/platform/publicapi` (`/api/public/platform`,
-`/api/public/login-theme`, `/api/config/platform`) and `internal/platform/branding`
-read **one coordinate**: `findByCoordinate(GLOBAL: platform / login / theme)`
-and `findByCoordinate(GLOBAL: <branding App/Section/Property>)`, and treat a
-missing row or an empty `value` as "no theme". The Java repository exposes
-`PlatformConfigRepository.findByCoordinate(ConfigCoordinate.global(app, section, property))`
-returning `Optional<PlatformConfig>` for exactly that; nothing else is needed.
+`publicapi` and `branding` read one `PLAIN` coordinate through
+`PlatformConfigRepository#findByCoordinate`, over a repository without a key
+(they never read a `SECRET`).
 
 ## 11. Open questions for the owner (summary)
 
-1. `canRead` is always `true` — drop the column from the model (keep
-   persisting `true`) or expose a read-only grant?
-2. `roleCode` / `applicationCode` are not validated against roles /
-   applications — intended (bootstrap before the app exists)?
-3. Property **delete** emits no event and writes no audit row (and the
-   handler, not a use case, does it). Intended, or should it become
-   `DeleteProperty` with a `property-deleted` event?
-4. The audit row stores the command JSON, i.e. a `SECRET` value in clear in
-   `aud_logs.operation_json`. Intended?
-5. `PUT` answers with the unmasked value even for non-anchor writers.
-6. Unknown `valueType` on a set command is silently stored as `PLAIN`
-   rather than rejected.
-7. `value` missing from the body: Java → 400 `FIELD_REQUIRED`; Go → huma 422.
-   Keep the Java code?
-8. Body `clientId: ""` → treated as absent (Go: `CLIENT` scope with empty
-   client id).
-9. `PUT` with a body-only `clientId` now answers 200 with the client value
-   (Go: 500 after the write). Confirm the fix is wanted rather than the
-   body field being dropped.
-10. `uq_app_platform_config_key` does not enforce uniqueness for `GLOBAL`
-    rows (`client_id IS NULL`, NULLs distinct): concurrent first sets of one
-    coordinate can both insert. Accept the race, or add a `NULLS NOT DISTINCT`
-    unique index (schema change)?
+1. ~~`canRead` always true~~ — withdrawn with the access table.
+2. ~~applicationCode not validated~~ — a set now needs an existing application (Go `ebdf116c`).
+3. ~~Delete without event or audit~~ — answered: `DeleteProperty` (Go `ebdf116c`).
+4. ~~A `SECRET` value in clear in the audit row~~ — masked (`audit-redaction.md`).
+5. ~~`PUT` answers the unmasked value~~ — now `***` for everyone (Go `4d4c6c8c`; supersedes `config-permissions.md` §A.2's masking sentence; **confirm**).
+6. ~~Unknown valueType stored as PLAIN~~ — ruled 2026-09-06 #19: 400.
+7. `value` missing from the body: Java → 400 `FIELD_REQUIRED` (Go → huma 422). Keep?
+8. Body `clientId: ""` → treated as absent.
+9. `PUT` with a body-only `clientId` answers 200 with the client value.
+10. `uq_app_platform_config_key` does not enforce uniqueness for `GLOBAL` rows.
+11. **New:** the application-service write permission is named
+    `platform:application-service:config:manage` (Java's `manage` ruling)
+    where Go names it `…:config:update`. A database shared with Go carries
+    both only after each platform's own grant runs. Keep `manage`?
+12. **New:** `ENCRYPTION_NOT_CONFIGURED` for a `SECRET` write without a key is
+    400 (Java's existing code for that refusal, `encryption.md` §5); Go
+    answers 500. Keep?

@@ -73,6 +73,8 @@ class EmittedEventSchemaTest {
             // no principal linked to the account
             Map.entry("platform:iam:serviceaccount:token-minted", Set.of("servicePrincipalId")),
             Map.entry("platform:admin:passkey:registered", Set.of("name")),
+            // the application-wide value has no client (Go ebdf116c)
+            Map.entry("platform:admin:platform-config:property-deleted", Set.of("clientId")),
             // no previous secret kept
             Map.entry("platform:admin:oauth-client:secret-rotated", Set.of("previousSecretExpiresAt")),
             // the platform-catalogue sync: no application, no code list
@@ -207,6 +209,7 @@ class EmittedEventSchemaTest {
         m.put("platform:admin:role:permission-revoked", RoleEvents.RolePermissionRevoked.class);
         m.put("platform:admin:roles:synced", RoleEvents.RolesSynced.class);
         m.put("platform:admin:platform-config:property-set", PlatformConfigEvents.PropertySet.class);
+        m.put("platform:admin:platform-config:property-deleted", PlatformConfigEvents.PropertyDeleted.class);
         m.put("platform:admin:process:created", ProcessEvents.ProcessCreated.class);
         m.put("platform:admin:process:updated", ProcessEvents.ProcessUpdated.class);
         m.put("platform:admin:process:archived", ProcessEvents.ProcessArchived.class);
@@ -254,7 +257,7 @@ class EmittedEventSchemaTest {
 
     @Test
     void everyCataloguedCodeIsSampled() {
-        assertThat(EMITTERS).hasSize(141);
+        assertThat(EMITTERS).hasSize(142);
         Set<String> catalogued = PlatformEventTypes.all().stream()
                 .map(PlatformEventTypes.Definition::code).collect(Collectors.toCollection(TreeSet::new));
         assertThat(new TreeSet<>(EMITTERS.keySet())).isEqualTo(catalogued);

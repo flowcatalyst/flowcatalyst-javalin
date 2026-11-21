@@ -147,6 +147,7 @@ import io.flowcatalyst.platform.serviceaccount.operations.ServiceAccountTokenMin
 import io.flowcatalyst.platform.subscription.SubscriptionRepository;
 import io.flowcatalyst.platform.subscription.api.SubscriptionApi;
 import io.flowcatalyst.platform.platformconfig.PlatformConfigRepository;
+import io.flowcatalyst.platform.platformconfig.PlatformConfigRules;
 import io.flowcatalyst.platform.platformconfig.api.PlatformConfigApi;
 import io.flowcatalyst.platform.shared.auth.ClaimsResolver;
 import io.flowcatalyst.platform.shared.auth.CorrelationId;
@@ -435,8 +436,22 @@ public final class Platform {
         ClientApi.register(routes, new ClientApi.State(clientRepo, new ApplicationRepository(pool), new ClientConfigRepository(pool), uow));
         var subscriptionRepo = new SubscriptionRepository(pool);
         SubscriptionApi.register(routes, new SubscriptionApi.State(subscriptionRepo, uow, connectionRepo, signingReach));
-        var platformConfigRepo = new PlatformConfigRepository(pool);
-        PlatformConfigApi.register(routes, new PlatformConfigApi.State(platformConfigRepo, uow));
+        // SECRET values are encrypted at rest under the app key (docs/spec/platformconfig.md §1.2);
+        // rows written before that, or sealed before a secret was bound to its row, are brought
+        // to the current form here, once per start (idempotent, compare-and-set per row). Without
+        // a key it only logs the count: every SECRET read and write fails closed until one is set.
+        // The conversion runs at boot, outside any admission scope, so over pools.api() explicitly
+        // (same reasoning as mfaBranding above); the routes' repository uses the routed pool.
+        var platformConfigRepo = new PlatformConfigRepository(pool, Encryption.fromKeys(env.appKey(), env.appKeyPrevious()));
+        int convertedSecrets = new PlatformConfigRepository(pools.api(), Encryption.fromKeys(env.appKey(), env.appKeyPrevious()))
+                .encryptLegacySecrets();
+        if (convertedSecrets > 0) {
+            LOG.atInfo().setMessage("platform config: secrets brought to the current storage")
+                    .addKeyValue("count", convertedSecrets).log();
+        }
+        PlatformConfigApi.register(routes, new PlatformConfigApi.State(
+                new PlatformConfigRules(platformConfigRepo, clientRepo, java.util.Optional.of(new AuditLogRepository(pool)),
+                        Clock.systemUTC()), uow));
         var processRepo = new ProcessRepository(pool);
         ProcessApi.register(routes, new ProcessApi.State(processRepo, uow));
         CorsOriginApi.register(routes, new CorsOriginApi.State(corsOriginRepo, uow, corsAllowlist::invalidate));

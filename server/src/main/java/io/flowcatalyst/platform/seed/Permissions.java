@@ -157,6 +157,11 @@ public final class Permissions {
     // Config
     public static final String ADMIN_CONFIG_READ = "platform:admin:config:view";
     public static final String ADMIN_CONFIG_MANAGE = "platform:admin:config:manage";
+    /// Read a `SECRET` platform-config value in plaintext (`GET
+    /// /api/config/{app}/{section}/{property}/secret`, anchor tier, audited).
+    /// Not implied by view or manage; in no seeded role but
+    /// `platform:config-secrets-admin` (super-admin's wildcard covers it).
+    public static final String ADMIN_CONFIG_REVEAL = "platform:admin:config:reveal";
 
     // Batch
     public static final String ADMIN_BATCH_EVENTS_WRITE = "platform:messaging:batch:events-write";
@@ -237,6 +242,16 @@ public final class Permissions {
             "platform:application-service:scheduled-job:sync",
             "platform:application-service:process:view",
             "platform:application-service:process:sync",
+            // Read and write its own application's platform config (list, get, set,
+            // delete), confined to the applications the account is bound to and the
+            // clients it is linked to (docs/spec/platformconfig.md §3). `manage`, not
+            // Go's `update`: config-permissions.md §A.2 (manage replaces update).
+            "platform:application-service:config:view",
+            "platform:application-service:config:manage",
+            // Read a SECRET value of its own application in plaintext (the audited
+            // reveal), confined the same way and, below anchor tier, to client-scoped
+            // values of its own clients.
+            "platform:application-service:config:reveal",
             // Read its own application (and its client configs and roles).
             // Confined to the bound applications by Checks.requireApplicationRead;
             // not a grant to read every application.

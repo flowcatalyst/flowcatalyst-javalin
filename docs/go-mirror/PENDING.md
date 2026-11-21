@@ -56,14 +56,32 @@ The pause still holds for everything in the sections below this one.
   `ControlPlaneDispatcher`. No migration (V34 = Go 082 already carried `connection_id`). Not
   mirrored with it: `dispatch.create` for WebAssembly and JavaScript guests, the SPA's dispatch
   list (I), the SDKs' `dispatches` helpers (H). Nothing else on this page was resumed by it.
+- **Platform-config secrets and the config gates**, mirrored 2026-11-21 as a fifth explicit
+  exception, the first of two security prerequisites for the ingestion runtime (Go `4d4c6c8c`,
+  `446306f1`, `991a50c8`, `44824486`, `ebdf116c`, `cf92869f`, as they stand at `88b1914e`):
+  `2026-11-21-platform-config-secrets.md`. A `SECRET` is sealed at rest in Go's bound v2 form
+  (legacy rows converted at start-up, fail closed without a key), `***` in every answer, and
+  revealed only by `GET /api/config/{app}/{section}/{property}/secret` (audited, `no-store`);
+  list/get/set/delete gated by view/manage or the application-service counterparts and confined
+  by application and client; a client named by id or identifier; the delete an audited use case
+  with `property-deleted`; `clientIdentifier` on list rows; `X-On-Behalf-Of`; the role
+  `platform:config-secrets-admin`; V40 grants the application-service role its three config
+  permissions (Java names the write `:manage`, Go `:update`). Not mirrored with it: external
+  secret references (`aws-sm://`, `aws-ps://`, the next slice), the application delete cascading
+  its config and Go 091's orphan removal (kept out: `application.md` says nothing else is
+  cascaded), the reserved `ingest` section and the ingestion runtime's fetch, the reveal's
+  same-origin rule (security-scan L13, item M), the SPA and the SDKs. Nothing else on this page
+  was resumed by it.
 - Earlier, also outside the batches below: dispatch-job `connectionId` and idempotency keys (Go
   `c33249ee`, migrations 082 and 099 = Java V34, V35), `2026-11-06-dispatch-job-connection-idempotency.md`;
   Go's 2026-11-10 fixes (`FLOWCATALYST_APP_KEY_PREVIOUS` a list; the three statements of Go 114
   that apply here = Java V36), commit `6d0d4337`.
 
-**Migrations: Java is at V39.** V34 = Go 082, V35 = Go 099, V36 = three statements of Go 114,
-V37 = Go 122, V38 = Go 085, V39 = Go 123. The next free number is **V40**, whatever Go number it
-mirrors; the V34 the sections below reserve for A1 (Go 080) is taken, so A1 becomes V40 or later.
+**Migrations: Java is at V40.** V34 = Go 082, V35 = Go 099, V36 = three statements of Go 114,
+V37 = Go 122, V38 = Go 085, V39 = Go 123, V40 = Java-first (the application-service role's
+config permissions; Go has no migration for them). The next free number is **V41**, whatever Go
+number it mirrors; the V34 the sections below reserve for A1 (Go 080) is taken, so A1 becomes V41
+or later.
 
 ## How to resume
 
@@ -80,9 +98,9 @@ mirrors; the V34 the sections below reserve for A1 (Go 080) is taken, so A1 beco
    `server/src/main/resources/openapi/openapi.lock.json`), read the wire shapes from Go
    `docs/wire-contract.md`, and update `docs/spec/*.md` (`event.md`, `dispatchjob.md`, `role.md`,
    `application.md`, `app-managed-invitations.md`) where behaviour changes.
-5. Migrations: Java is at `V39` (corrected 2026-11-21; this said `V33` when it was written, and
-   V34 to V39 were since taken by the exceptions above). The next is **V40**: Go `080` -> Java
-   `V40` or the next free number when A1 lands (Go numbering runs ahead because Go 070-074 are
+5. Migrations: Java is at `V40` (corrected 2026-11-21; this said `V33` when it was written, and
+   V34 to V40 were since taken by the exceptions above). The next is **V41**: Go `080` -> Java
+   `V41` or the next free number when A1 lands (Go numbering runs ahead because Go 070-074 are
    event-type catalogue migrations Java did in earlier batches). Bump the counts in
    `MigratorTest`, `GoAdoptionTest`, `SchemaFingerprintTest`.
 6. Re-run `tools/frontend-drift.sh` and `tools/sdk-drift.sh` at the end of any batch that touches the

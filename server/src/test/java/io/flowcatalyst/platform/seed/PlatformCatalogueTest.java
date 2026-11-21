@@ -19,7 +19,7 @@ class PlatformCatalogueTest {
     void eventTypeCatalogueShape() {
         List<PlatformEventTypes.Definition> defs = PlatformEventTypes.all();
         assertThat(defs).hasSizeGreaterThanOrEqualTo(41);
-        assertThat(defs).hasSize(141);
+        assertThat(defs).hasSize(142);
         Set<String> seen = new HashSet<>();
         for (var d : defs) {
             assertThat(seen.add(d.code())).as("duplicate definition: %s", d.code()).isTrue();
@@ -109,6 +109,43 @@ class PlatformCatalogueTest {
                 .containsAll(writes);
     }
 
+    /// The platform-config permissions in the built-in roles (Go 991a50c8, 44824486;
+    /// `docs/spec/platformconfig.md` §3): reveal is held by name only by
+    /// `platform:config-secrets-admin` (with view and manage; super-admin's wildcard covers
+    /// it), never by `platform:admin`; the application-service role carries the three
+    /// application-service config permissions. Existing databases get the latter from V40.
+    /// Mutants: reveal given to platform:admin; a config permission left out of
+    /// application-service; the secrets-admin role without manage.
+    @Test
+    void platformConfigPermissionsInBuiltInRoles() {
+        String reveal = Permissions.ADMIN_CONFIG_REVEAL;
+        boolean seenSecretsAdmin = false;
+        boolean seenAppService = false;
+        for (RoleDefinition r : PlatformRoles.all()) {
+            switch (r.name()) {
+                case "platform:config-secrets-admin" -> {
+                    seenSecretsAdmin = true;
+                    assertThat(r.permissions()).containsExactly(Permissions.ADMIN_CONFIG_READ,
+                            Permissions.ADMIN_CONFIG_MANAGE, reveal);
+                }
+                case "platform:application-service" -> {
+                    seenAppService = true;
+                    assertThat(r.permissions()).contains("platform:application-service:config:view",
+                            "platform:application-service:config:manage", "platform:application-service:config:reveal")
+                            .doesNotContain(reveal, Permissions.ADMIN_CONFIG_READ, Permissions.ADMIN_CONFIG_MANAGE);
+                }
+                default -> assertThat(r.permissions()).as("%s must not hold %s by name", r.name(), reveal)
+                        .doesNotContain(reveal);
+            }
+        }
+        assertThat(seenSecretsAdmin).isTrue();
+        assertThat(seenAppService).isTrue();
+        assertThat(java.util.Arrays.stream(io.flowcatalyst.platform.shared.auth.Permission.values())
+                .map(io.flowcatalyst.platform.shared.auth.Permission::code))
+                .contains(reveal, "platform:application-service:config:view",
+                        "platform:application-service:config:manage", "platform:application-service:config:reveal");
+    }
+
     @Test
     void noWebhookOrDeliveryEvents() {
         for (var d : PlatformEventTypes.all()) {
@@ -128,14 +165,15 @@ class PlatformCatalogueTest {
     @Test
     void roleCatalogueShape() {
         List<RoleDefinition> roles = PlatformRoles.all();
-        assertThat(roles).hasSize(18);
+        assertThat(roles).hasSize(19);
         assertThat(roles).extracting(RoleDefinition::name).containsExactly(
                 "platform:super-admin", "platform:admin", "platform:admin-readonly",
                 "platform:iam-admin", "platform:iam-readonly", "platform:client-admin",
                 "platform:auth-admin", "platform:auth-readonly", "platform:ai-agent-readonly",
                 "platform:messaging-admin", "platform:viewer", "platform:portal-administrator",
                 "platform:developer", "platform:application-service", "platform:router",
-                "platform:function-publisher", "platform:function-host", "platform:router-operator");
+                "platform:function-publisher", "platform:function-host", "platform:router-operator",
+                "platform:config-secrets-admin");
         int total = 0;
         for (RoleDefinition r : roles) {
             assertThat(r.source()).isEqualTo("CODE");
@@ -145,7 +183,7 @@ class PlatformCatalogueTest {
             assertThat(r.permissions()).isNotEmpty().doesNotHaveDuplicates();
             total += r.permissions().size();
         }
-        assertThat(total).isEqualTo(218);
+        assertThat(total).isEqualTo(224);
         assertThat(roles.get(0).permissions()).containsExactly(Permissions.ADMIN_ALL);
         // router-api-auth.md rule 3: the application-service permissions, then router:view for
         // the SDK's in-flight check — and nothing that operates the router.

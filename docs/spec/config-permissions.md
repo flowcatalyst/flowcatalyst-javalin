@@ -40,6 +40,19 @@ permissions always come from roles; anchor is reach, not authority.
 - **Secret masking:** a `SECRET` value is returned unmasked only to a holder
   of `manage` (was: anchors). `view` alone sees the mask. The PUT response
   keeps answering the value as written (spec §4 open question 5 unchanged).
+  **Superseded 2026-11-21** (Go `4d4c6c8c`, `platformconfig.md` §4): a
+  `SECRET` is `***` in every list, get and PUT answer for every caller,
+  `manage` and super-admin included; its plaintext leaves only through the
+  audited reveal, which needs `platform:admin:config:reveal` (in no seeded
+  role but `platform:config-secrets-admin`).
+- **2026-11-21 additions** (Go `44824486`, `991a50c8`; `platformconfig.md`
+  §3): an application-bound service account is admitted by
+  `platform:application-service:config:view` / `:manage` / `:reveal` (Go
+  names the write `:update`; Java keeps this ruling's `manage`), confined to
+  its applications and linked clients; an application-scoped anchor caller is
+  confined to its applications; below anchor tier a caller reaches only its
+  own clients' values and never writes the application-wide value. The rest
+  of this section stands.
 - `/api/config/platform` (public, `PublicApi`) is a different route and is
   **unchanged**.
 

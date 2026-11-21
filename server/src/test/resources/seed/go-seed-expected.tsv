@@ -58,6 +58,12 @@
 # hand-added, read verbatim from Go `internal/platform/seed/{roles,event_types,event_schemas}.go`
 # on branch feat/payload-table (`88b1914e`); the schema is the one after Go 123, with the two
 # optional payload ids. A live-database re-dump was not run.
+# Go 4d4c6c8c, 991a50c8, 44824486, ebdf116c (2026-11-21, docs/go-mirror/2026-11-21-platform-config-secrets.md):
+# the platform:config-secrets-admin role and its three perm rows, the three
+# platform:application-service:config:{view,manage,reveal} perm rows (Go names the write
+# ':config:update'; Java's is ':manage', config-permissions.md §A.2) and the
+# platform:admin:platform-config:property-deleted eventtype/schema rows are hand-added, read from Go
+# internal/platform/seed/{roles,permissions,event_types,event_schemas}.go at 88b1914e.
 role	platform:super-admin	Platform Super Admin	Full access to all platform operations	CODE	platform	false
 role	platform:admin	Platform Admin	Manages clients, applications, and platform configuration	CODE	platform	false
 role	platform:admin-readonly	Platform Admin Read-Only	View-only access to clients, applications, and platform configuration	CODE	platform	false
@@ -76,6 +82,7 @@ role	platform:router	Router	Fetches the dispatch router configuration	CODE	platf
 role	platform:function-publisher	Function Publisher	Publishes and promotes function versions	CODE	platform	false
 role	platform:function-host	Function Host	Fetches desired state and reports heartbeats for the function host	CODE	platform	false
 role	platform:router-operator	Router Operator	Monitors and operates the message router: pools, breakers, in-flight messages, publishing	CODE	platform	false
+role	platform:config-secrets-admin	Platform Config Secrets Administrator	View and edit platform configuration and reveal its secrets (every reveal is audited)	CODE	platform	false
 perm	platform:super-admin	platform:*:*:*
 perm	platform:admin	platform:admin:client:view
 perm	platform:admin	platform:admin:client:create
@@ -265,6 +272,9 @@ perm	platform:application-service	platform:application-service:docs:sync
 perm	platform:application-service	platform:application-service:scheduled-job:sync
 perm	platform:application-service	platform:application-service:process:view
 perm	platform:application-service	platform:application-service:process:sync
+perm	platform:application-service	platform:application-service:config:view
+perm	platform:application-service	platform:application-service:config:manage
+perm	platform:application-service	platform:application-service:config:reveal
 perm	platform:application-service	platform:application-service:application:view
 perm	platform:application-service	platform:application-service:application-openapi:sync
 perm	platform:application-service	platform:messaging:batch:events-write
@@ -282,6 +292,9 @@ perm	platform:viewer	platform:messaging:router:view
 perm	platform:application-service	platform:messaging:router:view
 perm	platform:router-operator	platform:messaging:router:view
 perm	platform:router-operator	platform:messaging:router:operate
+perm	platform:config-secrets-admin	platform:admin:config:view
+perm	platform:config-secrets-admin	platform:admin:config:manage
+perm	platform:config-secrets-admin	platform:admin:config:reveal
 perm	platform:admin	platform:iam:service-account:view
 perm	platform:admin	platform:iam:service-account:create
 perm	platform:admin	platform:iam:service-account:update
@@ -393,6 +406,7 @@ eventtype	platform:admin:role:permission-granted	Role Permission Granted	CURRENT
 eventtype	platform:admin:role:permission-revoked	Role Permission Revoked	CURRENT	UI	false	platform	admin	role
 eventtype	platform:admin:roles:synced	Roles Synced	CURRENT	UI	false	platform	admin	roles
 eventtype	platform:admin:platform-config:property-set	Platform Config Property Set	CURRENT	UI	false	platform	admin	platform-config
+eventtype	platform:admin:platform-config:property-deleted	Platform Config Property Deleted	CURRENT	UI	false	platform	admin	platform-config
 eventtype	platform:admin:process:created	Process Created	CURRENT	UI	false	platform	admin	process
 eventtype	platform:admin:process:updated	Process Updated	CURRENT	UI	false	platform	admin	process
 eventtype	platform:admin:process:archived	Process Archived	CURRENT	UI	false	platform	admin	process
@@ -534,6 +548,7 @@ schema	platform:admin:role:permission-granted	1.0	application/schema+json	JSON_S
 schema	platform:admin:role:permission-revoked	1.0	application/schema+json	JSON_SCHEMA	CURRENT	{"$schema":"http://json-schema.org/draft-07/schema#","additionalProperties":false,"properties":{"permission":{"type":"string"},"roleId":{"type":"string"},"roleName":{"type":"string"}},"required":["roleId","roleName","permission"],"type":"object"}
 schema	platform:admin:roles:synced	1.0	application/schema+json	JSON_SCHEMA	CURRENT	{"$schema":"http://json-schema.org/draft-07/schema#","additionalProperties":false,"properties":{"applicationCode":{"type":["string","null"]},"created":{"minimum":0,"type":"integer"},"removed":{"minimum":0,"type":"integer"},"syncedCodes":{"items":{"type":"string"},"type":"array"},"total":{"minimum":0,"type":"integer"},"updated":{"minimum":0,"type":"integer"}},"required":["created","updated","removed","total"],"type":"object"}
 schema	platform:admin:platform-config:property-set	1.0	application/schema+json	JSON_SCHEMA	CURRENT	{"$schema":"http://json-schema.org/draft-07/schema#","additionalProperties":false,"properties":{"applicationCode":{"type":"string"},"configId":{"type":"string"},"property":{"type":"string"},"section":{"type":"string"}},"required":["configId","applicationCode","section","property"],"type":"object"}
+schema	platform:admin:platform-config:property-deleted	1.0	application/schema+json	JSON_SCHEMA	CURRENT	{"$schema":"http://json-schema.org/draft-07/schema#","additionalProperties":false,"properties":{"applicationCode":{"type":"string"},"clientId":{"type":["string","null"]},"configId":{"type":"string"},"property":{"type":"string"},"section":{"type":"string"}},"required":["configId","applicationCode","section","property"],"type":"object"}
 schema	platform:admin:process:created	1.0	application/schema+json	JSON_SCHEMA	CURRENT	{"$schema":"http://json-schema.org/draft-07/schema#","additionalProperties":false,"properties":{"code":{"type":"string"},"name":{"type":"string"},"processId":{"type":"string"}},"required":["processId","code","name"],"type":"object"}
 schema	platform:admin:process:updated	1.0	application/schema+json	JSON_SCHEMA	CURRENT	{"$schema":"http://json-schema.org/draft-07/schema#","additionalProperties":false,"properties":{"name":{"type":"string"},"processId":{"type":"string"}},"required":["processId","name"],"type":"object"}
 schema	platform:admin:process:archived	1.0	application/schema+json	JSON_SCHEMA	CURRENT	{"$schema":"http://json-schema.org/draft-07/schema#","additionalProperties":false,"properties":{"code":{"type":"string"},"processId":{"type":"string"}},"required":["processId","code"],"type":"object"}

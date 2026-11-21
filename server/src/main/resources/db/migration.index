@@ -37,3 +37,4 @@ V36__drop_transactional_foreign_keys.sql
 V37__payload_table.sql
 V38__dispatch_job_write_permissions.sql
 V39__payload_edited_payload_ids.sql
+V40__application_service_config_permissions.sql
