@@ -668,7 +668,7 @@ input. Go has the same two paths; kept as Go has it.
 
 ## Slice 4: config entries and the secrets an ingestion binds
 
-The Java commit is `INGESTION_SLICE_4_COMMIT_HASH`.
+The Java commit is `94d93b92`.
 
 ### What Go this mirrors
 
