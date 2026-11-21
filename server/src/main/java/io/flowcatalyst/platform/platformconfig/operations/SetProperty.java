@@ -13,7 +13,8 @@ import io.flowcatalyst.sdk.usecase.op.Operation;
 import io.flowcatalyst.sdk.usecase.op.Plan;
 
 /// Creates or replaces the value at a [ConfigCoordinate] and emits
-/// [PropertySet] (`docs/spec/platformconfig.md` §2, §3, §5).
+/// [PropertySet] (`docs/spec/platformconfig.md` §2, §3, §5). The reserved
+/// section (ingestion settings) is refused: 400 `CONFIG_SECTION_RESERVED`.
 ///
 /// Its authorize phase is the whole write rule, whoever runs it
 /// ([PlatformConfigRules#authorizeSet]): the application confinement, the
@@ -38,6 +39,7 @@ public final class SetProperty {
                     UseCaseException.requireNonBlank(cmd.applicationCode(), "FIELD_REQUIRED", "applicationCode is required");
                     UseCaseException.requireNonBlank(cmd.section(), "FIELD_REQUIRED", "section is required");
                     UseCaseException.requireNonBlank(cmd.property(), "FIELD_REQUIRED", "property is required");
+                    PlatformConfigRules.requireWritableSection(cmd.section());
                     if (cmd.value() == null) {
                         throw UseCaseException.validation("FIELD_REQUIRED", "value is required");
                     }
@@ -75,8 +77,18 @@ public final class SetProperty {
     /// `gcp-sm://`, `vault://`, `env://` are `SECRET_REFERENCE_UNSUPPORTED`, and
     /// an `aws-sm://` / `aws-ps://` reference the allow-list does not admit for
     /// `owner`'s application and client is `SECRET_REFERENCE_NOT_ALLOWED`. The
-    /// ingestion configuration's secrets, when that is ported, pass it too.
+    /// secrets an ingestion's config write supplies pass it too
+    /// (`SetIngestionConfig`, owner the ingestion's application and client).
     public static void validSecretValue(String value, ConfigCoordinate owner, SecretReferences references) {
+        validSecretShape(value);
+        references.checkWrite(value, PlatformConfigRules.ownerOf(owner));
+    }
+
+    /// The part of [#validSecretValue] that needs no row (Go `ValidSecretShape`):
+    /// neither the mask (`SECRET_VALUE_MASKED`) nor empty (`SECRET_VALUE_REQUIRED`).
+    /// A caller that does not know the row yet runs it with
+    /// [SecretReferences#precheckWrite], and [#validSecretValue] once it does.
+    public static void validSecretShape(String value) {
         switch (value.strip()) {
             case PlatformConfig.MASKED_VALUE -> throw UseCaseException.validation("SECRET_VALUE_MASKED",
                     "\"***\" is the mask a read returns for a secret, not its value; send the new secret value, "
@@ -86,6 +98,5 @@ public final class SetProperty {
                 // any other value is a secret the caller means to store
             }
         }
-        references.checkWrite(value, PlatformConfigRules.ownerOf(owner));
     }
 }

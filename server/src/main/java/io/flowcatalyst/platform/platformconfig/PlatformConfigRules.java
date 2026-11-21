@@ -94,6 +94,52 @@ public final class PlatformConfigRules {
         return new SecretOwner(c.applicationCode(), c.clientId());
     }
 
+    // ── The reserved section (spec §1.3) ──────────────────────────────────
+
+    /// The section that holds the per-environment settings of ingestions (Go
+    /// `ReservedSection`, `docs/spec/ingestion.md` §11). Its entries are
+    /// written only through the ingestion that names them, which checks them
+    /// against every ingestion that does: the generic writes refuse it
+    /// ([#requireWritableSection]). A read is as for any section, except that
+    /// an entry's value is shown only to a caller who can update ingestions
+    /// ([#shownValue(AuthContext, PlatformConfig)]).
+    public static final String RESERVED_SECTION = "ingest";
+
+    /// Whether `section` is [#RESERVED_SECTION], as Go's `strings.EqualFold`
+    /// compares it: case ignored by Unicode's simple folding (the long s
+    /// counts as an s; the dotted and dotless i do not count as an i).
+    public static boolean isReserved(String section) {
+        int[] cps = section.codePoints().toArray();
+        if (cps.length != RESERVED_SECTION.length()) return false;
+        for (int n = 0; n < cps.length; n++) {
+            int want = RESERVED_SECTION.charAt(n);
+            int c = cps[n];
+            boolean same = c == want || c == Character.toUpperCase(want) || (want == 's' && c == 0x17F);
+            if (!same) return false;
+        }
+        return true;
+    }
+
+    /// 400 `CONFIG_SECTION_RESERVED` for a write or delete of the reserved
+    /// section (Go `RequireWritableSection`; surrounding white space ignored).
+    public static void requireWritableSection(String section) {
+        if (isReserved(io.flowcatalyst.platform.ingestion.GoText.trimSpace(section))) {
+            throw UseCaseException.validation("CONFIG_SECTION_RESERVED", "section '" + RESERVED_SECTION
+                    + "' holds ingestion settings, which are changed on the ingestion (PUT /api/ingestions/{id}/config), not here");
+        }
+    }
+
+    /// [#shownValue(PlatformConfig)] for the caller `ac` of a list or get: the
+    /// value of a reserved-section entry is `***` to a caller who cannot update
+    /// ingestions (owner ruling 2026-10-27): the settings name accounts and
+    /// endpoints, and who merely views is told the entry exists, not its content.
+    public String shownValue(AuthContext ac, PlatformConfig c) {
+        if (isReserved(c.section()) && (ac == null || !ac.hasPermission(Permission.INGESTION_UPDATE))) {
+            return PlatformConfig.MASKED_VALUE;
+        }
+        return shownValue(c);
+    }
+
     /// What a list, get or PUT answer shows as `c`'s value (spec §4): a
     /// `PLAIN` value as it is; a `SECRET` as [PlatformConfig#MASKED_VALUE],
     /// unless its plaintext is an external secret reference, which is shown

@@ -330,8 +330,7 @@ the same. Regenerate after a Go change to the model and see what moved.
 
 ## 7. Not here (later slices)
 
-Config entries and the effective definition
-(with the secrets a resume checks and what the answer shows of an entry), the runtime API (poll,
+The runtime API (poll,
 leases, fair share, report, state, jobs, secrets, tests, `FC_INGESTION_LEASE_SECONDS`), retention,
 traces, metrics and the unheld count (the other half of a runtime notice), the pages, the SDKs and
 `fcdev ingest`. Each will extend this spec.
@@ -398,8 +397,8 @@ message group `platform:ingestion:<id>`; data field for field Go's:
 | `…:ingestion:failure-dismissed` | `ingestionId, code, failureId, category` | dismiss |
 
 Catalogued (event type and `1.0` schema) because they are emitted; slice 3 adds `managed` and the
-two set events (§10.7). Go also catalogues, and later slices will emit and catalogue: `:config-set` (`ingestionId, code, key, settings[], ingestions[]`; `secretsSet` is
-emitted but not in Go's schema), `:config-deleted` (`ingestionId, code, key, ingestions[]`), `platform:ingestion:trace:enabled`
+two set events (§10.7), slice 4 `:config-set` and `:config-deleted` (§11.8). Go also catalogues, and
+slice 6 will emit and catalogue: `platform:ingestion:trace:enabled`
 (`ingestionId, code, windowId, windowSecs, sampleEverySecs, hardStop?`), `:trace:disabled`
 (`ingestionId, code, windowId`).
 
@@ -452,12 +451,9 @@ skipped with a throttled WARN. Rows are read in runtime id order (Go's query has
 INVALID`; `runnable` is INLINE or SET; `redacted(reference)` keeps the status, problems and time and
 puts back the reference (INLINE unchanged); `warnings()` is `CONFIG_MISSING: the config entry is not
 set for this client in this environment; the ingestion does not run until it is (entry <key>)` for
-MISSING, then the runnable definition's own warnings. **This build reads no entry**:
-`ConfigEntries.resolve` answers INLINE for inline settings and MISSING (key `config.keyFor(code)`)
-for a reference, Go's answer when the entry is not there. A reference therefore saves with the
-warning, is judged by the authoring checks as the reference (it names no secret), and cannot be
-resumed. The config slice replaces `ConfigEntries` with the real read; nothing runs a definition
-before then (the runtime API comes after it).
+MISSING, then the runnable definition's own warnings. Slice 2 read no entry (a stand-in answered
+MISSING for every reference); slice 4 reads them: `ConfigEntries` and the effective definition are
+§11.
 
 ### 8.8 The resolver (`IngestionResolver`)
 
@@ -508,7 +504,7 @@ first save when it is not runnable), then §8.5. `requirePromote`: 403 `INGESTIO
 | `UpdateIngestion` (`UpdateCommand`) | id, definition | open | editable; `expectedVersion` is the live one (409 `INGESTION_VERSION_CONFLICT` "expected live version N but it is M; read the ingestion again and retry"); the table below |
 | `SaveVersion` (`SaveVersionCommand`) | id, definition | promote when live (`saving a version as live needs …; save it with live: false`) | editable; the table below (no expected version) |
 | `MakeVersionLive` (`MakeVersionLiveCommand`) | id | open | editable; the version (404 `INGESTION_VERSION_NOT_FOUND` "Ingestion <code> has no version N"); authoring judged against the version live now, no shape check; `version-live` |
-| `PauseIngestion`, `ResumeIngestion` (both `PauseCommand`) | id | open | load (a set-owned one too); resume refuses a reference whose entry is not set or valid (409 `INGESTION_CONFIG_NOT_SET` "the config entry <key> is not set for client <id>; set it before resuming"); `paused`/`resumed`, written again when already so |
+| `PauseIngestion`, `ResumeIngestion` (both `PauseCommand`) | id | open | load (a set-owned one too); resume refuses a reference whose entry is not set or valid, and one whose entry binds secrets that have no value (§11.5); `paused`/`resumed`, written again when already so |
 | `DeleteIngestion` (`DeleteCommand`) | id | open | editable; `deleted` |
 | `DismissFailure` (`DismissFailureCommand`) | id; `FAILURE_ID_REQUIRED` | open | load; the failure of this ingestion (404 `INGESTION_FAILURE_NOT_FOUND` "Ingestion <id> has no failure <fid>"); dismissed already: answered as it is, nothing written; else `failure-dismissed` |
 
@@ -558,13 +554,13 @@ updatedAt`. `config` shows an entry's settings only to a holder of update (§8.7
 runtime carries; Go's second notice (a polled ingestion no runtime has held since a time) needs the
 unheld count (slice 7) and is never set here. `notices`/`latestNotice*` are §8.9's.
 
-Not here: `/config` and `/secrets` (slice 4), `/trace`, `/trace-log` (slice 6),
-`/api/ingestion-tests` (slice 5). The set routes are §10.6.
+Not here: `/trace`, `/trace-log` (slice 6), `/api/ingestion-tests` (slice 5). The set routes are
+§10.6, the config and secrets routes §11.7.
 
 ### 8.13 `FC_INGESTION_ENABLED`
 
-Default false for fc-server, true for fcdev (unless set), Go's defaults. On, the routes of §8.12 and
-§10.6 are mounted; off, none is, so each answers 404 as an unknown route. `GET /api/config/platform` and
+Default false for fc-server, true for fcdev (unless set), Go's defaults. On, the routes of §8.12,
+§10.6 and §11.7 are mounted; off, none is, so each answers 404 as an unknown route. `GET /api/config/platform` and
 `/api/public/platform` answer `features.ingestion` with the value (the console shows its ingestion
 pages only then). The permissions, roles, event types and tables exist either way.
 
@@ -807,5 +803,216 @@ checked before the items).
 | `platform:ingestion:set:applied` | `platform.ingestion-set.<id>`, `platform:ingestion-set:<id>` | `setId, name, applyId, goingBackTo?, created, changed, adopted, removed` | an apply that changed something, after its ingestions' events |
 | `platform:ingestion:set:released` | as above | `setId, name, released` | a release |
 
-Catalogued with Go's schemas (153 platform event types).
+Catalogued with Go's schemas (153 platform event types; 155 with slice 4's, §11.8).
 
+
+## 11. Slice 4: config entries and the secrets an ingestion binds
+
+Go `config.go`, `config_schema.go` (`CheckSettings`, `KindSchema`, `SchemaOf`), `secrets.go`
+(`SecretNamesOf`), the read half of `secretfetch.go`, `operations/config.go`, `api/config.go`,
+`api/secrets.go`; the reserved section of platform config (`platformconfig.md` §1.3). Ledger:
+`docs/go-mirror/2026-11-21-ingestion.md`, "Slice 4".
+
+### 11.1 The entry (`ConfigEntry`, `ConfigEntries`)
+
+A source that names an entry (`{kind, config: true | "<key>"}`, §2.7) keeps its settings in platform
+config: application = the ingestion's application's code, section `ingest` (`ConfigEntries.SECTION`,
+which platform config reserves), scope `CLIENT` at the ingestion's client, property = the key
+(`config: true` is the ingestion's own code). One entry may serve several ingestions of one
+application and client. A row of the section that is a `SECRET` is not an entry: it reads as
+INVALID ("the entry is a secret value; an ingestion's settings are a PLAIN entry holding a JSON
+object") and its stored form is not kept. A `GLOBAL` row of the section is never an entry.
+
+Reads (`ConfigEntries`, over the routed pool): `entry(app, client, key)`; `resolve(app, client, code,
+def)` (no read for inline settings); `missingSecrets(app, client, names)`: the names with no `SECRET`
+value in the application's `secrets` section at the client (no global fallback, a `PLAIN` row does not
+count: where the runtime's fetch looks), in name order, each once; `namingConfig(applicationId,
+clientId, key)`: the ingestions of that application and client whose live or latest saved version
+names the key (by the key as a JSON string, or by `config: true` with the ingestion's code; the key
+`"true"` is not `config: true`), in id order; `configNamed(i)`: the live version's definition and key
+when it names one, else the latest saved version's, else none; `resolveListed(items)`: for the
+runtime API's poll, every entry read once, an ingestion naming one given its effective definition and
+left out while it is not runnable (a runtime never sees a reference).
+
+### 11.2 The effective definition (`ConfigEntries.apply`, Go `ApplyConfig`)
+
+| The definition | The entry | Status | Definition answered |
+|---|---|---|---|
+| holds its settings | (not read) | INLINE | itself |
+| names an entry | none | MISSING | the reference |
+| names an entry | its value makes a valid definition | SET | the effective definition |
+| names an entry | anything else, a `SECRET` row included | INVALID, with problems | the reference |
+
+The value is read as `encoding/json` reads it into `map[string]json.RawMessage`: not JSON, not an
+object, `null`, trailing data, or nested deeper than 10,000 is `config` "must be a JSON object: the
+kind's settings, and optionally targetUrl". `targetUrl` is taken out: text is the delivery URL, `null`
+is none, anything else `config.targetUrl` "must be text: the delivery URL". `kind` or `config` in the
+value is `config.<name>` "is not a setting: the definition names the kind and the entry". A lone
+surrogate escape reads as U+FFFD. Then:
+
+- a built-in kind: the settings plus `kind` are read strictly as an inline source (§3.3). A failure is
+  one problem at `config` that never quotes the value: a wrong type is `settings.<path> must be of
+  type <Go type>` (`settings.credential.name must be of type string`, `settings.headers.0 must be of
+  type ingestion.Header`: Go's field path, with list indices and map keys), an unknown field `settings
+  has an unknown field "<name>"`, anything else `the settings do not fit the kind: a field has the
+  wrong type or shape`;
+- an extension kind: the value is the settings object, each value as Go's `any` (a number beyond a
+  float64 is `encoding/json`'s error at `config`);
+- the delivery URL: an event target takes none (the entry's is ignored); else exactly one of the
+  definition and the value gives it: both is `target.targetUrl` "is given in the definition and in
+  the config entry: give the delivery URL in one of them", neither "is required: give the delivery URL
+  in the definition or as targetUrl in the config entry";
+- the effective definition is validated (§4, the source address guard included); its problems follow
+  the URL's.
+
+`warnings()` of a SET are the effective definition's own (an sftp source that checks no host key);
+`redacted` (§8.7) hides them. An entry nested deeper than 500 (Jackson's read limit) is resolved on a
+thread with a deep stack. Held to Go by `IngestionConfigGoVectorsTest` (§11.8).
+
+### 11.3 Where the definition is read against its entry
+
+The real read replaces slice 2's stand-in everywhere: every save's authoring check (§8.10: an INVALID
+entry refuses the save with its problems prefixed `(config entry <key>) `; a live version whose entry
+is not runnable is judged as a first save), the get and list answers' `config` and `warnings`
+(redacted for a caller without update, §8.7), resume's readiness (§11.5), a set apply (an item naming
+an INVALID entry is refused with the entry's problems; a MISSING one is a `CONFIG_MISSING` warning on
+the change, and a create that does not say `active` is paused), and the config routes (§11.7).
+
+### 11.4 The settings of an extension kind (`SettingsCheck`, `Re2`)
+
+`IngestionRuntimeKinds.schemaOf(kind)` is the field list of the runtime report `liveKinds` keeps for
+the kind, when it parses (§2.8's `SettingField.parse`); unchecked while no live runtime reports the
+kind with fields. `secretNamesOf(src)`: for an extension kind with a schema, only the settings typed
+`SECRET` name a secret; otherwise every text setting (the authoring check keeps the cautious count).
+
+`SettingsCheck.check(fields, settings)` (Go `CheckSettings`), problems at `config.<name>`, `INVALID`:
+first each setting the kind does not have ("is not a setting of the kind"), in Go's key order; then
+each field in reported order. Not given, `null`, or blank text (Go's white space) except for
+`MULTILINE` is "is required" when required without a default. Otherwise by type (a type the
+platform does not know checks nothing):
+
+| Type | Refused with |
+|---|---|
+| `TEXT` | not text "must be text"; not matching "must match <pattern>" |
+| `MULTILINE` | not text "must be text" |
+| `INTEGER` | not a whole number (a fraction, beyond ±1e18, text not `-?[0-9]{1,18}`) "must be a whole number"; outside `min`/`max` (Go `ParseInt`) "must be <min> to <max>", "must be at least <min>", "must be at most <max>" |
+| `BOOLEAN` | "must be true or false" |
+| `DURATION` | not an ISO duration (§2.6) "must be a duration such as PT30S"; outside the bounds as `INTEGER` |
+| `URL` | not an http(s) URL with a host (Go `url.Parse`) "must be an http or https address" |
+| `SECRET` | not text "must be a secret's name, such as api-password" |
+| `CHOICE` | "must be one of <choices joined by ', '>" |
+| `LIST` | not a list "must be a list of text"; too few or many "must hold <bounds> items"; an item not text "item <n> (<Go %v>) must be text", not matching "item <n> (<text>) must match <pattern>" |
+
+`rule`, when given, replaces the plain message (not the list bounds). A pattern is matched whole
+(`^(?:p)$`) as Go's `regexp` (RE2) reads it: `Re2.compile` parses it with Go's syntax rules and writes
+the language as a Java pattern (literals as code points, classes as explicit ranges, Go's `\s`, `.`
+without `\n`, case folding by Go's simple-fold orbits, `^`/`$`/`\b` as Go means them). A pattern Go
+does not compile is not checked (Go leaves it to the runtime); one this reader does not read (none in
+the vectors) is not checked either; a match that needs more than 2,000,000 reads of the text is left to
+the runtime instead of holding the request.
+
+### 11.5 Resume's readiness (`ResumeIngestion`)
+
+Inline settings: not checked. A reference: MISSING is 409 `INGESTION_CONFIG_NOT_SET` "the config entry
+<key> is not set for client <id>; set it before resuming", INVALID the same with "is not valid"; then
+the secrets `secretNamesOf` the effective source names that have no value (`missingSecrets`): 409
+`INGESTION_SECRET_MISSING` "the secrets the ingestion binds are not set for client <id>: <a, b>; set
+each on the platform config page (application <app>, section secrets, client <id>, type SECRET) before
+resuming". Names only, never a value.
+
+### 11.6 Writing and deleting an entry (`SetIngestionConfig`, `DeleteIngestionConfig`)
+
+`SetIngestionConfig` (audit command `SetConfigCommand {id, value, secrets?, secretFields?}`, with
+`value`, `secrets`, `secretFields` masked in the audit row):
+
+1. Validate (before anything is read): `ID_REQUIRED`; `value` required (400 `INGESTION_CONFIG_INVALID`);
+   each `secrets` name a valid secret name ("secrets: <name> is not a secret name (lowercase letters,
+   digits and '-')"), each `secretFields` path a dotted setting path ("secretFields: <path> is not the
+   path of a setting, such as password or auth.clientSecret"); each value neither the mask nor blank
+   (`SECRET_VALUE_MASKED`, `SECRET_VALUE_REQUIRED`) nor a reference no allow-list entry could admit
+   (`SecretReferences.precheckWrite`), each refusal `<which>: <message>` with its code.
+2. Load with reach (a set-owned ingestion is not refused: the entry is the environment's part of it);
+   the key `configNamed` gives, else 400 `INGESTION_CONFIG_NOT_NAMED` "the ingestion's source holds
+   its settings inline; name an entry with source.config first".
+3. Each secret value through `SetProperty.validSecretValue` for its row (owner: the ingestion's
+   application and client): an external reference outside the allow-list is `SECRET_REFERENCE_NOT_ALLOWED`.
+4. `secretFields`, in path order: the name is the one the value gives at the path, else the one the
+   current entry has there, else `<key>-<path in kebab case>`; it is written into a copy of the value
+   (plain text for an extension kind, `{"name": …}` for a built-in one); a name given two different
+   values is "secrets: <name> is given two different values".
+5. The value is stored as Go's `json.Marshal` of a `map[string]any` writes it (keys sorted at every
+   level, numbers as float64, HTML characters escaped).
+6. Judge it against every ingestion naming the key (`namingConfig`, and this one): each one's live and
+   latest-saved definitions that name the key are read against the new value; INVALID problems are
+   collected, each message prefixed `ingestion <code>: `; for an extension kind with a schema the
+   settings are checked (§11.4), without one a `SCHEMA_UNCHECKED: no live runtime reports the settings
+   of <type>, so the value was not checked against them; the runtime checks it before it builds the
+   route` warning (once per type); a delivery URL the value gives is resolved as a target; the caller
+   must be allowed to save it over the live version under the old value (§8.5; a supplied secret is the
+   author's own when it has no value yet or an ingestion of the entry binds it now). Any refusal names
+   the ingestion. Then each supplied secret the new value does not bind is "secrets.<name>: not a
+   secret this entry uses" (the first only). All problems refuse together: 400 `INGESTION_INVALID`.
+7. Write: without secrets, the entry row (`PLAIN`, the description kept) with `config-set`; with
+   secrets, refused first with 400 `ENCRYPTION_NOT_CONFIGURED` when no key is configured, then one
+   transaction: the entry row and each secret row (`SECRET`, sealed, application's `secrets` section at
+   the ingestion's client), each with its `platform-config:property-set` event naming it (never a
+   value), `config-set` as the rollup.
+
+`DeleteIngestionConfig` (audit `DeleteConfigCommand {id}`): load with reach, the key (400
+`INGESTION_CONFIG_NOT_NAMED`), the entry (404 `INGESTION_CONFIG_NOT_FOUND` "the config entry <key> is
+not set"); deleted with `config-deleted` naming every ingestion that names it (now MISSING). No
+definition is judged: update is enough.
+
+### 11.7 Routes (`IngestionConfigApi`)
+
+| Method, path | Permission | Answer |
+|---|---|---|
+| `GET /api/ingestions/{id}/config` | view | 200 `IngestionConfigResponse` |
+| `PUT /api/ingestions/{id}/config` | update | 200 `IngestionConfigWritten`: the GET's answer plus `ingestions` (every ingestion checked) and `warnings?` |
+| `DELETE /api/ingestions/{id}/config` | update | 200 `IngestionConfigDeletedResponse` `{key, ingestions}` |
+| `GET /api/ingestions/{id}/secrets` | view | 200 `IngestionSecretListResponse` |
+
+`IngestionConfigResponse` = `key?, status, problems?, updatedAt?, value?, valueHidden?, schemaChecked,
+secrets?`. Inline: `{"status":"INLINE","schemaChecked":false}`. `value` is the entry read into a
+`map[string]any`, for a caller who can update ingestions (`canSeeEntries`), and absent when it is not
+an object (or nested deeper than 500); for any other caller an entry that exists is `valueHidden:
+true`. `schemaChecked` is true for a built-in kind, and for an extension's while a live runtime reports
+its fields. `secrets` (an updater only): for an extension kind the settings its schema types `SECRET`,
+for a built-in kind the secret slots of the effective source while runnable: `{field, name?, set,
+updatedAt?}` where `set` says the secret has a `SECRET` value at the client and `updatedAt` is its
+time, RFC 3339 to the second. Never a value.
+
+`IngestionSecretListResponse` = `{secrets: [{name, bound, fetches: [{runtimeId, version,
+principalId?, lastFetchedAt, fetchCount}]}], namesHidden?}`: a reference's names are withheld from a
+caller who cannot update (`{secrets: [], namesHidden: true}`). Otherwise the names `secretNamesOf`
+gives for the effective live source (none while nothing is live or the entry is not runnable), in
+name order, each `bound: true`, then names a runtime fetched under an earlier live version (`bound:
+false`), each with its fetch rows (`ing_secret_fetches`, newest first; the runtime API writes them).
+
+### 11.8 Events
+
+| Type | Data | Emitted by |
+|---|---|---|
+| `platform:ingestion:ingestion:config-set` | `ingestionId, code, key, settings[]` (the value's top-level names, `targetUrl` included), `ingestions[]` | a write |
+| `platform:ingestion:ingestion:config-deleted` | `ingestionId, code, key, ingestions[]` | a delete |
+
+On the ingestion's subject (its history). Go's `config-set` also carries `secretsSet` (the names a
+write set; `null` when none), which Go's own catalogued schema (`additionalProperties: false`) does
+not admit; this port leaves it out and the secrets' own `property-set` events name them. 155 platform
+event types.
+
+### 11.9 Verification against Go
+
+`tools/ingestion-go-vectors/gen-config.sh` copies Go's `config.go` (its pure part) and
+`config_schema.go` into the scratch module of §6 and writes
+`server/src/test/resources/ingestion/go-config-vectors.jsonl.gz`: 8,845 definitions read against an
+entry (every valid inline source of the model vectors turned into a reference and an entry, then each
+field of the entry given each wrong value, removed, joined by an unknown one; the URL in either, both,
+neither; `SECRET` rows; values that are not objects; deep and out-of-range values; Go's own tests'
+cases) with Go's status, key, problems, effective definition and warnings; 2,289 settings checks
+(every field type and constraint over 70 values, several fields at once, reports that are not field
+lists); 14,283 pattern and text pairs (207 patterns at the RE2 and Java regex edges). 
+`IngestionConfigGoVectorsTest` holds this port to every answer: the effective definition byte for byte,
+every problem word for word (the words of a number beyond a float64 compared without the number), every
+pattern refused where Go refuses it and matching where Go matches. Known: the integer `-0` reads as `0`
+(§3, one vector each).

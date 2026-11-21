@@ -13,7 +13,8 @@ import io.flowcatalyst.sdk.usecase.op.Plan;
 /// question 3 answered by Go `ebdf116c`). Its authorize phase is the whole
 /// write rule ([PlatformConfigRules#authorizeSet]), so no caller relies on
 /// its own checks. A value that is not there is 404 `Config_NOT_FOUND`; the
-/// route treats that as done (the delete stays idempotent on the wire).
+/// route treats that as done (the delete stays idempotent on the wire). The
+/// reserved section (ingestion settings) is refused: 400 `CONFIG_SECTION_RESERVED`.
 public final class DeleteProperty {
 
     /// The code of the not-found [DeleteProperty] raises for an absent value.
@@ -29,6 +30,7 @@ public final class DeleteProperty {
                     UseCaseException.requireNonBlank(cmd.applicationCode(), "FIELD_REQUIRED", "applicationCode is required");
                     UseCaseException.requireNonBlank(cmd.section(), "FIELD_REQUIRED", "section is required");
                     UseCaseException.requireNonBlank(cmd.property(), "FIELD_REQUIRED", "property is required");
+                    PlatformConfigRules.requireWritableSection(cmd.section());
                 })
                 .authorize(cmd -> rules.authorizeSet(Auth.current(), cmd.applicationCode(), cmd.clientId()))
                 .execute((cmd, ec) -> {

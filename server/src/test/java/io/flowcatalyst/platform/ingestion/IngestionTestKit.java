@@ -1,6 +1,14 @@
 package io.flowcatalyst.platform.ingestion;
 
 import io.flowcatalyst.platform.application.Application;
+import io.flowcatalyst.platform.audit.AuditLogRepository;
+import io.flowcatalyst.platform.platformconfig.ConfigCoordinate;
+import io.flowcatalyst.platform.platformconfig.ConfigValueType;
+import io.flowcatalyst.platform.platformconfig.PlatformConfig;
+import io.flowcatalyst.platform.platformconfig.PlatformConfigRepository;
+import io.flowcatalyst.platform.platformconfig.PlatformConfigRules;
+import io.flowcatalyst.platform.shared.encryption.Encryption;
+import io.flowcatalyst.platform.shared.secretref.SecretReferences;
 import io.flowcatalyst.platform.application.ApplicationRepository;
 import io.flowcatalyst.platform.application.ApplicationType;
 import io.flowcatalyst.platform.client.Client;
@@ -53,15 +61,42 @@ public final class IngestionTestKit {
     public static final IngestionFailureRepository FAILURES = new IngestionFailureRepository(DS);
     public static final IngestionRuntimeKinds RUNTIME_KINDS = new IngestionRuntimeKinds(DS);
     public static final IngestionResolver RESOLVER = new IngestionResolver(APPS, CLIENTS, POOLS, CONNECTIONS, ACCOUNTS, EVENT_TYPES);
+    /// The key `SECRET` values are sealed under in these tests.
+    public static final Encryption KEY = Encryption.withKey(Encryption.generateKey());
+    public static final PlatformConfigRepository PLATFORM_CONFIGS = new PlatformConfigRepository(DS, Optional.of(KEY));
+    public static final ConfigEntries CONFIGS = new ConfigEntries(DS, REPO);
 
     private static final AtomicLong SEQ = new AtomicLong(System.nanoTime());
 
     private IngestionTestKit() {
     }
 
-    /// The services the operations run on.
+    /// The services the operations run on, with secret references off.
     public static IngestionServices services() {
-        return new IngestionServices(REPO, FAILURES, RESOLVER, RUNTIME_KINDS, new ConfigEntries(), Clock.systemUTC());
+        return services(SecretReferences.disabled());
+    }
+
+    /// The services the operations run on, resolving and checking secret references with `references`.
+    public static IngestionServices services(SecretReferences references) {
+        return new IngestionServices(REPO, FAILURES, RESOLVER, RUNTIME_KINDS, CONFIGS, new PlatformConfigRules(PLATFORM_CONFIGS,
+                CLIENTS, Optional.of(new AuditLogRepository(DS)), Clock.systemUTC(), references), Clock.systemUTC());
+    }
+
+    /// Writes the config entry `key` of the application at the client, as the
+    /// platform config repository stores it (a `PLAIN` value).
+    public static void entry(String applicationCode, String clientId, String key, String value) {
+        var at = ConfigCoordinate.of(applicationCode, ConfigEntries.SECTION, key, clientId);
+        PlatformConfig c = PLATFORM_CONFIGS.findByCoordinate(at).map(e -> e.set(value, ConfigValueType.PLAIN, null))
+                .orElseGet(() -> PlatformConfig.create(at, value));
+        tx(t -> PLATFORM_CONFIGS.persist(c, t));
+    }
+
+    /// Writes the secret `name` of the application at the client, sealed, as SetProperty would.
+    public static void secret(String applicationCode, String clientId, String name, String value) {
+        var at = ConfigCoordinate.of(applicationCode, SecretSlots.SECRETS_SECTION, name, clientId);
+        PlatformConfig c = PLATFORM_CONFIGS.findByCoordinate(at).map(e -> e.set(value, ConfigValueType.SECRET, null))
+                .orElseGet(() -> PlatformConfig.create(at, value).set(value, ConfigValueType.SECRET, null));
+        tx(t -> PLATFORM_CONFIGS.persist(c, t));
     }
 
     public static String unique() {

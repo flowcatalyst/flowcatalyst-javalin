@@ -69,7 +69,7 @@ The pause still holds for everything in the sections below this one.
   permissions (Java names the write `:manage`, Go `:update`). Not mirrored with it: external
   secret references (`aws-sm://`, `aws-ps://`, the next slice), the application delete cascading
   its config and Go 091's orphan removal (kept out: `application.md` says nothing else is
-  cascaded), the reserved `ingest` section and the ingestion runtime's fetch, the reveal's
+  cascaded), the reserved `ingest` section (since mirrored with ingestion slice 4) and the ingestion runtime's fetch, the reveal's
   same-origin rule (security-scan L13, item M), the SPA and the SDKs. Nothing else on this page
   was resumed by it.
 - **External secret references (`aws-sm://`, `aws-ps://`)**, mirrored 2026-11-21 as a sixth
@@ -116,6 +116,16 @@ The pause still holds for everything in the sections below this one.
   from Go's lock (`LockfileTest` 207 paths, 277 operations); three event types (153 in all); no
   migration. Left for the later slices: config entries (slice 4: an item naming one still answers
   MISSING), `fcdev ingest` and the pages. Nothing else on this page was resumed by it.
+- **Ingestion, slice 4: config entries and the secrets an ingestion binds** (Go `config.go`, the rest
+  of `config_schema.go`, `secrets.go`'s `SecretNamesOf`, the read half of `secretfetch.go`,
+  `operations/config.go`, `api/config.go`, `api/secrets.go`; and the reserved `ingest` section of
+  platform config, Go `9bda81fd`), `2026-11-21-ingestion.md` §"Slice 4". The entries read and the
+  effective definition everywhere slice 2's stand-in stood; the settings check with an RE2 reader;
+  the entry and its secrets written through the ingestion; four routes from Go's lock (`LockfileTest`
+  209 paths, 281 operations); two event types (155); no migration. Held to Go's own answers by a third
+  vector file. Left for the later slices: the runtime's fetch of a bound secret and its
+  `ing_secret_fetches` writes, the poll's use of `resolveListed`, tests of an unsaved definition (slice
+  5). Nothing else on this page was resumed by it.
 - Earlier, also outside the batches below: dispatch-job `connectionId` and idempotency keys (Go
   `c33249ee`, migrations 082 and 099 = Java V34, V35), `2026-11-06-dispatch-job-connection-idempotency.md`;
   Go's 2026-11-10 fixes (`FLOWCATALYST_APP_KEY_PREVIOUS` a list; the three statements of Go 114

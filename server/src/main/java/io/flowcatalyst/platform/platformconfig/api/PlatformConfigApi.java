@@ -45,6 +45,9 @@ import java.util.Objects;
 /// caller, unless it is an external secret reference, which is shown
 /// ([PlatformConfigRules#shownValue]); the reveal is the only route that
 /// answers its plaintext (a reference resolved to the secret it points at).
+/// The value of an entry of the reserved section `ingest` (an ingestion's
+/// settings) is `***` to a caller who cannot update ingestions, and the
+/// section is refused by the PUT and the DELETE (`CONFIG_SECTION_RESERVED`).
 public final class PlatformConfigApi {
 
     private static final Logger LOG = LoggerFactory.getLogger(PlatformConfigApi.class);
@@ -81,16 +84,18 @@ public final class PlatformConfigApi {
     private static void list(Exchange ctx, State s) {
         var rows = s.rules().list(Auth.current(), ctx.pathParam("app"));
         var identifiers = s.rules().clientIdentifiers(rows.stream().map(PlatformConfig::clientId).toList());
+        AuthContext ac = Auth.current();
         ctx.json(new ConfigListResponse(rows.stream()
                 .map(c -> ConfigResponse.from(c, c.clientId() == null ? null : identifiers.get(c.clientId()),
-                        s.rules().shownValue(c)))
+                        s.rules().shownValue(ac, c)))
                 .toList()));
     }
 
     private static void get(Exchange ctx, State s) {
-        var c = s.rules().get(Auth.current(), ctx.pathParam("app"), ctx.pathParam("section"), ctx.pathParam("property"),
+        AuthContext ac = Auth.current();
+        var c = s.rules().get(ac, ctx.pathParam("app"), ctx.pathParam("section"), ctx.pathParam("property"),
                 ctx.queryParam("clientId"));
-        ctx.json(ConfigResponse.from(c, null, s.rules().shownValue(c)));
+        ctx.json(ConfigResponse.from(c, null, s.rules().shownValue(ac, c)));
     }
 
     /// The application rule runs before the client is resolved (no

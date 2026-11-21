@@ -128,6 +128,38 @@ public final class IngestionRuntimeKinds implements IngestionAuthoring.KindRequi
                 .orElse("");
     }
 
+    /// What the live runtimes say of the extension kind `kind`'s settings (Go
+    /// `SchemaOf`): the field list of the runtime whose report of the kind
+    /// [#liveKinds] keeps, when it is one; unchecked while no live runtime
+    /// reports the kind with fields. A built-in kind needs none: its
+    /// definition, strictly read and validated, is its schema.
+    public SettingsCheck.KindSchema schemaOf(String kind) {
+        for (RuntimeKind k : liveKinds()) {
+            if (!k.kind().equals(kind)) continue;
+            var fields = SettingField.parse(k.settings());
+            if (fields.isPresent()) return new SettingsCheck.KindSchema(fields.get(), true);
+        }
+        return SettingsCheck.KindSchema.unchecked();
+    }
+
+    /// The secrets a source needs set (Go `SecretNamesOf`): [SecretSlots#secretNames],
+    /// except that for an extension kind a live runtime reports, only the
+    /// settings its schema types `SECRET` name one (a URL or a user name is no
+    /// secret). This says which secrets an ingestion needs and whether they are
+    /// set; the authorship check keeps [SecretSlots#secretNames], which can
+    /// only count too many, and that cautious count stands while no runtime
+    /// reports the kind.
+    public List<String> secretNamesOf(Source src) {
+        if (!(src instanceof Source.Custom c)) return SecretSlots.secretNames(src);
+        SettingsCheck.KindSchema schema = schemaOf(c.type());
+        if (!schema.checked()) return SecretSlots.secretNames(src);
+        List<String> names = new ArrayList<>();
+        for (SecretSlots.Slot slot : SecretSlots.customSlots(schema.fields(), c.settings())) {
+            if (!slot.name().isEmpty()) names.add(slot.name());
+        }
+        return List.copyOf(names);
+    }
+
     /// Whether some live runtime carries each kind ([SourceKinds#carriedKinds]):
     /// false is "no runtime carries this kind", which is not a failure of the
     /// ingestion, only of there being nobody to run it yet.

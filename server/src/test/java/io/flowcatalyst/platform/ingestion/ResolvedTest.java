@@ -11,9 +11,9 @@ import static io.flowcatalyst.platform.ingestion.IngestionFixtures.parse;
 import static io.flowcatalyst.platform.ingestion.IngestionFixtures.withoutUrl;
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// [Resolved] and [ConfigEntries] (`docs/spec/ingestion.md` §8.7; Go
-/// `config.go`'s `Resolved`, `Runnable`, `Redacted`, `Warnings` and what
-/// `Resolve` answers for an entry that is not there).
+/// [Resolved] (`docs/spec/ingestion.md` §8.7; Go `config.go`'s `Resolved`,
+/// `Runnable`, `Redacted`, `Warnings`, and `ApplyConfig` for inline settings
+/// and an entry that is not there).
 class ResolvedTest {
 
     private static final Definition INLINE = parse(definition("{\"kind\":\"sqs\",\"region\":\"eu-west-1\",\"queue\":\"orders\"}", NONE));
@@ -22,20 +22,20 @@ class ResolvedTest {
     private static final Definition SFTP_NO_KEY = parse(definition("{\"kind\":\"sftp\",\"host\":\"sftp.example.com\",\"port\":22,"
             + "\"directory\":\"/in\",\"username\":\"u\",\"credential\":{\"name\":\"pw\"},\"every\":\"PT5M\"}", NONE));
 
-    /// Inline settings read nothing and are their own; a reference answers
-    /// MISSING (no entry is read in this build) under the key it names.
+    /// Inline settings are their own; a reference with no entry answers
+    /// MISSING under the key it names.
     @Test
-    void entriesAreNotReadYet() {
-        var entries = new ConfigEntries();
-        Resolved inline = entries.resolve("acme", "clt_1", "orders", INLINE);
+    void inlineAndMissing() {
+        Resolved inline = ConfigEntries.apply(INLINE, "orders", null);
         assertThat(inline.status()).isEqualTo(Resolved.ConfigStatus.INLINE);
         assertThat(inline.key()).isNull();
         assertThat(inline.definition()).isSameAs(INLINE);
-        Resolved own = entries.resolve("acme", "clt_1", "orders", REFERENCE);
+        Resolved own = ConfigEntries.apply(REFERENCE, "orders", null);
         assertThat(own.status()).isEqualTo(Resolved.ConfigStatus.MISSING);
         assertThat(own.key()).as("config: true is the ingestion's code").isEqualTo("orders");
         assertThat(own.definition()).isSameAs(REFERENCE);
-        assertThat(entries.resolve("acme", "clt_1", "orders", KEYED).key()).isEqualTo("shared-feed");
+        assertThat(own.updatedAt()).isNull();
+        assertThat(ConfigEntries.apply(KEYED, "orders", null).key()).isEqualTo("shared-feed");
     }
 
     /// Runnable: inline and set; not missing and invalid.

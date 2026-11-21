@@ -74,6 +74,16 @@ public final class IngestionRepository implements Persist<Ingestion> {
 
     // ── Reads ──────────────────────────────────────────────────────────────
 
+    /// The ingestion's secret fetch rows, by secret name, then newest first
+    /// (Go `ListSecretFetches`). The runtime API writes them.
+    public List<SecretFetch> listSecretFetches(String ingestionId) {
+        var F = ING_SECRET_FETCHES;
+        return dsl.selectFrom(F).where(F.INGESTION_ID.eq(ingestionId))
+                .orderBy(F.SECRET_NAME, F.LAST_FETCHED_AT.desc(), F.RUNTIME_ID)
+                .fetch(r -> new SecretFetch(r.getIngestionId(), r.getSecretName(), r.getRuntimeId(), r.getVersion(),
+                        r.getPrincipalId(), r.getLastFetchedAt().toInstant(), r.getFetchCount()));
+    }
+
     public Optional<Ingestion> findById(String id) {
         return findOne(I.ID.eq(id));
     }

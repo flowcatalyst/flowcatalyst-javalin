@@ -37,9 +37,12 @@ class LockfileTest {
         // slice 2): /api/ingestions and its by-id, pause, resume, versions, live, history,
         // failures and dismiss routes, and /api/ingestion-source-kinds, with their schemas,
         // copied from Go's lock without x-sdk; UpdateApplicationRequest gains Go's `type`.
-        assertThat(lock.pathCount()).isEqualTo(207);
+        // +7 paths / +7 operations for slice 3 (the definition file and the six set routes).
+        // +2 paths / +4 operations for slice 4: /api/ingestions/{id}/config (get, put, delete) and
+        // /api/ingestions/{id}/secrets, with their eight schemas, copied from Go's lock without x-sdk.
+        assertThat(lock.pathCount()).isEqualTo(209);
         var ops = lock.operations();
-        assertThat(ops).hasSize(277);
+        assertThat(ops).hasSize(281);
         assertThat(ops).anyMatch(o -> o.method().equals("GET") && o.path().equals("/api/event-types"));
         assertThat(ops).anyMatch(o -> o.path().contains("{id}"));
         assertThat(lock.json().path("openapi").asText()).startsWith("3.");

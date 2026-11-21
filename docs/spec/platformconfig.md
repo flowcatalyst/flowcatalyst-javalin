@@ -28,6 +28,10 @@ is checked at the write (§5), sealed like any secret (§1.2), shown as the
 reference where a secret is masked (§4), and revealed as the secret it points
 at, resolved after decryption (§3.4, §4).
 
+**2026-11-21: the reserved section `ingest`** (Go `9bda81fd` and the ingestion config writes; ledger
+`docs/go-mirror/2026-11-21-ingestion.md`, slice 4). The generic writes refuse section `ingest`, and
+its values are shown only to a caller who can update ingestions (§1.3).
+
 ## 1. Aggregate
 
 **Platform config** (`app_platform_configs`) — one system-wide setting per
@@ -85,6 +89,25 @@ Interop was checked against Go's own code: vectors sealed by a verbatim copy of
 Go's `encryption` package open in Java (`EncryptionTest`,
 `PlatformConfigSecretStorageTest#aSecretGoStoredReadsBack…`), and a fixed-nonce
 seal matches Go's bytes.
+
+### 1.3 The reserved section `ingest` (Go `ReservedSection`)
+
+Section `ingest` holds the per-environment settings of ingestions (`ingestion.md` §11): each entry is
+written only through the ingestion that names it (`PUT /api/ingestions/{id}/config`), which checks it
+against every ingestion that does. So:
+
+- `SetProperty` and `DeleteProperty` refuse it in their validate phase, after the required fields:
+  400 `CONFIG_SECTION_RESERVED` "section 'ingest' holds ingestion settings, which are changed on the
+  ingestion (PUT /api/ingestions/{id}/config), not here". The section is compared as Go's
+  `strings.EqualFold` compares it, surrounding white space ignored (`INGEST`, ` Ingest `, `ingeſt`
+  are reserved; `İngest` and `ıngest` are not). The DELETE route does not treat it as done.
+- A read is as for any section, except that the value of an entry in the list and the get is `***` to
+  a caller who does not hold `platform:ingestion:ingestion:update` (owner ruling 2026-10-27): the
+  settings name accounts and endpoints, and who merely views is told the entry exists.
+- An ingestion writes its entry (`PLAIN`) and the secrets it binds (`SECRET`, section `secrets`, the
+  ingestion's application, `CLIENT` at its client) through `PlatformConfigRepository` in its own unit
+  of work; every secret value passes `SetProperty.validSecretValue` for its row and is sealed as §1.2
+  says, with a `property-set` event per row.
 
 ## 2. State machine
 

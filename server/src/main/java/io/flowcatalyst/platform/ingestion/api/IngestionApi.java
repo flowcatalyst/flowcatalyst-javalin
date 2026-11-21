@@ -90,6 +90,8 @@ import java.util.function.Predicate;
 /// | GET | `/api/ingestions/{id}/failures` | view | 200 |
 /// | POST | `/api/ingestions/{id}/failures/{failureId}/dismiss` | update | 200 |
 /// | GET | `/api/ingestion-source-kinds` | view | 200 |
+///
+/// The config entry's and secrets' routes are [IngestionConfigApi]'s, mounted with these.
 public final class IngestionApi {
 
     /// The notice of a running ingestion whose kind no live runtime carries.
@@ -132,6 +134,7 @@ public final class IngestionApi {
         routes.get("/api/ingestions/{id}/failures", Auth.scoped(ctx -> failures(ctx, s)));
         write.post("/api/ingestions/{id}/failures/{failureId}/dismiss", Auth.scoped(ctx -> dismissFailure(ctx, s)));
         routes.get("/api/ingestion-source-kinds", Auth.scoped(ctx -> sourceKinds(ctx, s)));
+        IngestionConfigApi.register(routes, s);
     }
 
     // ── Handlers ───────────────────────────────────────────────────────────
@@ -371,8 +374,7 @@ public final class IngestionApi {
     /// which the warnings then follow.
     private static Resolved shown(AuthContext ac, State s, String applicationCode, Ingestion i) {
         Resolved res = s.services().configs().resolve(applicationCode, i.clientId(), i.code(), i.definition());
-        boolean canSeeEntries = ac != null && ac.hasPermission(Permission.INGESTION_UPDATE);
-        return canSeeEntries ? res : res.redacted(i.definition());
+        return IngestionConfigApi.canSeeEntries(ac) ? res : res.redacted(i.definition());
     }
 
     /// The notice of a running ingestion that runs nowhere: no live runtime

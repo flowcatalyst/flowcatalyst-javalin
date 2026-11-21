@@ -4531,6 +4531,124 @@
         ],
         "type": "object"
       },
+      "IngestionConfigDeletedResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/IngestionConfigDeletedResponse.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "ingestions": {
+            "description": "The codes of every ingestion that names the entry; each is now MISSING and does not run until the entry is set again",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "key": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "ingestions"
+        ],
+        "type": "object"
+      },
+      "IngestionConfigResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/IngestionConfigResponse.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "key": {
+            "description": "The entry's key; absent while the settings are inline",
+            "type": "string"
+          },
+          "problems": {
+            "description": "Why the entry is INVALID",
+            "items": {
+              "$ref": "#/components/schemas/FieldError"
+            },
+            "type": "array"
+          },
+          "schemaChecked": {
+            "description": "A value is checked against the kind's schema when written: always for a built-in kind, for an extension's only while a live runtime reports its settings",
+            "type": "boolean"
+          },
+          "secrets": {
+            "description": "The secret settings of the entry, for a caller who can update ingestions: the path of each setting, the name of its secret and whether the secret has a value. Never a value. Write a value with secretFields (by field) or secrets (by name)",
+            "items": {
+              "$ref": "#/components/schemas/IngestionConfigSecret"
+            },
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "INLINE",
+              "SET",
+              "MISSING",
+              "INVALID"
+            ],
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "value": {
+            "additionalProperties": {},
+            "description": "The entry: the kind's settings as an inline source holds them (an extension kind's settings are the object itself), and optionally targetUrl. Absent when there is no entry, when it is not an object, and when valueHidden",
+            "type": "object"
+          },
+          "valueHidden": {
+            "description": "The entry exists but its value is withheld: it is shown only to a caller who can update ingestions (ingestion:update). The status and problems are shown regardless",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "schemaChecked",
+          "status"
+        ],
+        "type": "object"
+      },
+      "IngestionConfigSecret": {
+        "additionalProperties": false,
+        "properties": {
+          "field": {
+            "description": "The path of the setting in the entry, such as password or auth.clientSecret",
+            "type": "string"
+          },
+          "name": {
+            "description": "The name of the secret the entry gives the setting; absent when it names none",
+            "type": "string"
+          },
+          "set": {
+            "description": "The secret has a value at this client",
+            "type": "boolean"
+          },
+          "updatedAt": {
+            "description": "When the value was last set, RFC 3339; absent when not set",
+            "type": "string"
+          }
+        },
+        "required": [
+          "field",
+          "set"
+        ],
+        "type": "object"
+      },
       "IngestionConfigStatus": {
         "additionalProperties": false,
         "properties": {
@@ -4560,6 +4678,84 @@
           }
         },
         "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "IngestionConfigWritten": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/IngestionConfigWritten.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "ingestions": {
+            "description": "The codes of every ingestion of the application and client that names the entry, which the value was checked against",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "key": {
+            "description": "The entry's key; absent while the settings are inline",
+            "type": "string"
+          },
+          "problems": {
+            "description": "Why the entry is INVALID",
+            "items": {
+              "$ref": "#/components/schemas/FieldError"
+            },
+            "type": "array"
+          },
+          "schemaChecked": {
+            "description": "A value is checked against the kind's schema when written: always for a built-in kind, for an extension's only while a live runtime reports its settings",
+            "type": "boolean"
+          },
+          "secrets": {
+            "description": "The secret settings of the entry, for a caller who can update ingestions: the path of each setting, the name of its secret and whether the secret has a value. Never a value. Write a value with secretFields (by field) or secrets (by name)",
+            "items": {
+              "$ref": "#/components/schemas/IngestionConfigSecret"
+            },
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "INLINE",
+              "SET",
+              "MISSING",
+              "INVALID"
+            ],
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "value": {
+            "additionalProperties": {},
+            "description": "The entry: the kind's settings as an inline source holds them (an extension kind's settings are the object itself), and optionally targetUrl. Absent when there is no entry, when it is not an object, and when valueHidden",
+            "type": "object"
+          },
+          "valueHidden": {
+            "description": "The entry exists but its value is withheld: it is shown only to a caller who can update ingestions (ingestion:update). The status and problems are shown regardless",
+            "type": "boolean"
+          },
+          "warnings": {
+            "description": "SCHEMA_UNCHECKED when no live runtime reports the kind's settings, so the value was not checked against them",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "ingestions",
+          "schemaChecked",
           "status"
         ],
         "type": "object"
@@ -4917,6 +5113,92 @@
           "version",
           "awaitingPromote",
           "message"
+        ],
+        "type": "object"
+      },
+      "IngestionSecretFetchResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "fetchCount": {
+            "description": "How many times this runtime has fetched it",
+            "format": "int64",
+            "type": "integer"
+          },
+          "lastFetchedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "principalId": {
+            "description": "The runtime's service account that made it",
+            "type": "string"
+          },
+          "runtimeId": {
+            "type": "string"
+          },
+          "version": {
+            "description": "The live version the last fetch was made under",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "runtimeId",
+          "version",
+          "lastFetchedAt",
+          "fetchCount"
+        ],
+        "type": "object"
+      },
+      "IngestionSecretListResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/IngestionSecretListResponse.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "namesHidden": {
+            "description": "The source's settings are in a config entry and the secret names it binds are withheld: they are shown only to a caller who can update ingestions (ingestion:update)",
+            "type": "boolean"
+          },
+          "secrets": {
+            "items": {
+              "$ref": "#/components/schemas/IngestionSecretResponse"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "secrets"
+        ],
+        "type": "object"
+      },
+      "IngestionSecretResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "bound": {
+            "description": "The live definition names it, so its runtime may fetch it; false for a name only fetched under an earlier live version",
+            "type": "boolean"
+          },
+          "fetches": {
+            "description": "Per runtime, newest first; empty when no runtime has fetched it",
+            "items": {
+              "$ref": "#/components/schemas/IngestionSecretFetchResponse"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "bound",
+          "fetches"
         ],
         "type": "object"
       },
@@ -8348,6 +8630,43 @@
         "required": [
           "path",
           "content"
+        ],
+        "type": "object"
+      },
+      "SetIngestionConfigRequest": {
+        "additionalProperties": true,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/SetIngestionConfigRequest.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "secretFields": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Secret values by the path of the setting they belong to (password, credential.secretAccessKey, auth.clientSecret). The platform names the secret: the name the value gives the setting, else the one the entry has now, else the entry's key and the path in kebab case (mix-positions-client-secret), writes the name into the value and the secret under it",
+            "type": "object"
+          },
+          "secrets": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Secret values by secret name, written with the entry as SECRET values of the application's secrets section at the ingestion's client. Each name must be one the value names. Needs no bind-secrets permission for a name the write gives a value",
+            "type": "object"
+          },
+          "value": {
+            "additionalProperties": {},
+            "description": "The entry: the kind's settings as an inline source holds them, and optionally targetUrl. A secret setting holds the secret's name",
+            "type": "object"
+          }
+        },
+        "required": [
+          "value"
         ],
         "type": "object"
       },
@@ -17566,6 +17885,135 @@
         ]
       }
     },
+    "/api/ingestions/{id}/config": {
+      "delete": {
+        "operationId": "deleteIngestionConfig",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestionConfigDeletedResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Delete the config entry the ingestion's source names; the ingestions that name it wait for it",
+        "tags": [
+          "ingestions"
+        ]
+      },
+      "get": {
+        "operationId": "getIngestionConfig",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestionConfigResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Get the config entry the ingestion's source names (its settings in this environment)",
+        "tags": [
+          "ingestions"
+        ]
+      },
+      "put": {
+        "operationId": "setIngestionConfig",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetIngestionConfigRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestionConfigWritten"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Write the config entry the ingestion's source names, after checking it against every ingestion that names it",
+        "tags": [
+          "ingestions"
+        ]
+      }
+    },
     "/api/ingestions/{id}/definition": {
       "get": {
         "operationId": "getIngestionDefinition",
@@ -17892,6 +18340,47 @@
           }
         },
         "summary": "Resume a paused ingestion",
+        "tags": [
+          "ingestions"
+        ]
+      }
+    },
+    "/api/ingestions/{id}/secrets": {
+      "get": {
+        "operationId": "listIngestionSecrets",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestionSecretListResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "List the secrets the live definition binds and when each runtime last fetched them (names only, never values)",
         "tags": [
           "ingestions"
         ]

@@ -268,6 +268,8 @@ class EmittedEventSchemaTest {
         m.put(IngestionEvents.FAILURE_DISMISSED, IngestionEvents.IngestionFailureDismissed.class);
         // Slice 3: the set events and the change of owner.
         m.put(IngestionEvents.MANAGED, IngestionEvents.IngestionManaged.class);
+        m.put(IngestionEvents.CONFIG_SET, IngestionEvents.IngestionConfigSet.class);
+        m.put(IngestionEvents.CONFIG_DELETED, IngestionEvents.IngestionConfigDeleted.class);
         m.put(IngestionEvents.SET_APPLIED, IngestionEvents.IngestionSetApplied.class);
         m.put(IngestionEvents.SET_RELEASED, IngestionEvents.IngestionSetReleased.class);
         return m;
@@ -275,7 +277,7 @@ class EmittedEventSchemaTest {
 
     @Test
     void everyCataloguedCodeIsSampled() {
-        assertThat(EMITTERS).hasSize(153);
+        assertThat(EMITTERS).hasSize(155);
         Set<String> catalogued = PlatformEventTypes.all().stream()
                 .map(PlatformEventTypes.Definition::code).collect(Collectors.toCollection(TreeSet::new));
         assertThat(new TreeSet<>(EMITTERS.keySet())).isEqualTo(catalogued);

@@ -53,8 +53,20 @@ final class DefinitionCodec {
     /// unknown fields), and a description of the same mismatch where they are
     /// `encoding/json`'s.
     static final class Failure extends RuntimeException {
+        /// Go's `json.UnmarshalTypeError` the reading ended on, when it did:
+        /// its field path (`credential.name`) and Go's name of the type the
+        /// field wants (`int`, `ingestion.SecretRef`); `null` otherwise.
+        final String typeField;
+        final String goType;
+
         Failure(String message) {
+            this(message, null, null);
+        }
+
+        Failure(String message, String typeField, String goType) {
             super(message, null, false, false);
+            this.typeField = typeField;
+            this.goType = goType;
         }
     }
 
@@ -199,6 +211,50 @@ final class DefinitionCodec {
                     st.finish();
                     return new Split.Xml(element.value);
                 }));
+    }
+
+    /// The source a config entry's settings make for the built-in kind `base`
+    /// (Go `effectiveDefinition`): the settings with the kind added, read as an
+    /// inline source is, strictly.
+    static Source entrySource(BuiltInKind base, ObjectNode settings) {
+        ObjectNode body = NODES.objectNode();
+        settings.properties().forEach(e -> body.set(e.getKey(), e.getValue()));
+        body.put("kind", base.wire());
+        return source(body);
+    }
+
+    /// An extension's source from a config entry: the entry's settings are the
+    /// object itself, each value as Go's `any` holds it. A number beyond a
+    /// float64 is `encoding/json`'s error (Go reads the settings in key order,
+    /// each value in its own order), its value as this port renders it.
+    static Source.Custom entryCustom(String type, ObjectNode settings) {
+        List<String> keys = new ArrayList<>(settings.propertyNames());
+        keys.sort(SettingValue.GO_KEY_ORDER);
+        Map<String, SettingValue> out = new LinkedHashMap<>();
+        for (String k : keys) {
+            outOfRange(settings.get(k), "." + k, false);
+            out.put(k, new Strict().settingValue(settings.get(k), "settings." + k));
+        }
+        return new Source.Custom(type, out);
+    }
+
+    private static void outOfRange(JsonNode v, String path, boolean indexed) {
+        if (v.isNumber() && Double.isInfinite(v.isBigDecimal() ? v.decimalValue().doubleValue() : v.doubleValue())) {
+            String lit = v.isBigDecimal() ? goNumber(v.decimalValue()) : v.asString();
+            throw new Failure("json: cannot unmarshal number " + lit + " into " + (indexed ? "" : "Go struct field ") + path
+                    + " of type float64");
+        }
+        if (v.isArray()) {
+            for (int i = 0; i < v.size(); i++) outOfRange(v.get(i), path + "." + i, true);
+        } else if (v.isObject()) {
+            for (Map.Entry<String, JsonNode> e : v.properties()) outOfRange(e.getValue(), path + "." + e.getKey(), indexed);
+        }
+    }
+
+    /// A decimal as JSON wrote it, as near as it is kept: `1e400`.
+    private static String goNumber(java.math.BigDecimal d) {
+        if (d.scale() >= 0) return d.toPlainString();
+        return d.unscaledValue() + "e" + (-d.scale());
     }
 
     private static Source configured(JsonNode node) {
@@ -477,12 +533,13 @@ final class DefinitionCodec {
         for (JsonNode item : v) {
             var name = new Slot<>("");
             var value = new Slot<>("");
+            String at = "headers." + out.size();
             if (item.isObject()) {
                 st.fields(item, "Header", List.of(
-                        field("name", x -> st.string(x, "headers.name", name)),
-                        field("value", x -> st.string(x, "headers.value", value))));
+                        field("name", x -> st.string(x, "headers.name", at + ".name", name)),
+                        field("value", x -> st.string(x, "headers.value", at + ".value", value))));
             } else if (!item.isNull()) {
-                st.mismatch(item, "headers", "Header");
+                st.mismatch(item, "headers", at, "Header");
             }
             out.add(new Source.Header(name.value, value.value));
         }
@@ -630,7 +687,7 @@ final class DefinitionCodec {
         try {
             return decode.apply(rest);
         } catch (Failure f) {
-            throw new Failure(what + " " + kind + ": " + f.getMessage());
+            throw new Failure(what + " " + kind + ": " + f.getMessage(), f.typeField, f.goType);
         }
     }
 
@@ -665,13 +722,15 @@ final class DefinitionCodec {
     /// kept and the pass goes on; [#finish] answers it.
     private static final class Strict {
         private String saved;
+        private String savedField;
+        private String savedType;
 
         void save(String message) {
             if (saved == null) saved = message;
         }
 
         void finish() {
-            if (saved != null) throw new Failure(saved);
+            if (saved != null) throw new Failure(saved, savedField, savedType);
         }
 
         /// Reads the fields of an object in its own order (a union member's are
@@ -703,15 +762,40 @@ final class DefinitionCodec {
         }
 
         void mismatch(JsonNode v, String field, String type) {
+            mismatch(v, field, field, type);
+        }
+
+        /// A mismatch whose `encoding/json` field path (`typeField`, with the
+        /// index of a list item and the key of a map value) differs from the
+        /// field this port names in its message.
+        void mismatch(JsonNode v, String field, String typeField, String type) {
             String what = v.isString() ? "string" : v.isBoolean() ? "bool" : v.isArray() ? "array"
                     : v.isObject() ? "object" : v.isNumber() ? "number " + v.asString() : "value";
+            if (saved == null) {
+                savedField = typeField;
+                savedType = goTypeName(type);
+            }
             save("json: cannot unmarshal " + what + " into " + (field.isEmpty() ? "a value" : "field " + field) + " of type " + type);
         }
 
+        /// Go's `reflect.Type.String()` of the type named here: a type of the
+        /// ingestion package is qualified (`ingestion.SecretRef`, `[]ingestion.Header`),
+        /// `any` is `interface {}`.
+        private static String goTypeName(String type) {
+            String elem = type.startsWith("[]") ? type.substring(2) : type;
+            String prefix = type.substring(0, type.length() - elem.length());
+            if (!elem.isEmpty() && Character.isUpperCase(elem.charAt(0))) return prefix + "ingestion." + elem;
+            return type.replace("any", "interface {}");
+        }
+
         void string(JsonNode v, String field, Slot<String> slot) {
+            string(v, field, field, slot);
+        }
+
+        void string(JsonNode v, String field, String typeField, Slot<String> slot) {
             if (v.isNull()) return;
             if (v.isString()) slot.set(v.asString());
-            else mismatch(v, field, "string");
+            else mismatch(v, field, typeField, "string");
         }
 
         void optionalString(JsonNode v, String field, Slot<String> slot) {
@@ -790,7 +874,7 @@ final class DefinitionCodec {
                 if (item.isString()) {
                     out.add(item.asString());
                 } else {
-                    if (!item.isNull()) mismatch(item, field, "string");
+                    if (!item.isNull()) mismatch(item, field, field + "." + out.size(), "string");
                     out.add("");
                 }
             }
@@ -809,7 +893,7 @@ final class DefinitionCodec {
                 if (x.isString()) {
                     out.put(e.getKey(), x.asString());
                 } else {
-                    if (!x.isNull()) mismatch(x, field, "string");
+                    if (!x.isNull()) mismatch(x, field, field + "." + e.getKey(), "string");
                     out.put(e.getKey(), "");
                 }
             }

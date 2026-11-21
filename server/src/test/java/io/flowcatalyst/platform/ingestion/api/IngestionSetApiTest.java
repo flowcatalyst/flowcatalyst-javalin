@@ -750,6 +750,32 @@ class IngestionSetApiTest {
         assertThat(e.byCode(code)).as("still there").isNotNull();
     }
 
+    // ── the config entry an item names (slice 4) ───────────────────────────
+
+    /// An apply judges an item on its effective definition: an entry that is
+    /// there but invalid refuses the item (and the apply) with the entry's
+    /// problems; once the entry is valid the item applies with no warning, and
+    /// is still created paused while its active is not said.
+    @Test
+    void anItemNamingAnInvalidEntryIsRefused() {
+        Env e = env();
+        String name = setName(), code = "ent-" + unique(), key = "key-" + unique();
+        ObjectNode configured = e.item(code, "q");
+        configured.set("source", obj("{\"kind\":\"sqs\",\"config\":\"" + key + "\"}"));
+        IngestionTestKit.entry(e.appA().code(), e.clientA().id(), key, "{\"region\":\"eu-west-1\",\"queu\":\"q\"}");
+        var r = putSet(name, configured);
+        assertThat(r.statusCode()).as(r.body()).isEqualTo(400);
+        assertThat(error(r)).isEqualTo("INGESTION_INVALID");
+        assertThat(json(r).get("message").asString()).contains("(config entry " + key + ") settings has an unknown field \"queu\"");
+        assertThat(e.byCode(code)).as("nothing was created").isNull();
+
+        IngestionTestKit.entry(e.appA().code(), e.clientA().id(), key, "{\"region\":\"eu-west-1\",\"queue\":\"q\"}");
+        r = putSet(name, configured);
+        assertThat(r.statusCode()).as(r.body()).isEqualTo(200);
+        assertThat(json(r).get("changes").get(0).has("warnings")).as("the entry is set: no CONFIG_MISSING").isFalse();
+        assertThat(e.byCode(code).active()).as("a referencing source is created paused").isFalse();
+    }
+
     // ── active, and what a file that does not say leaves ───────────────────
 
     /// A file that does not say keeps a pause made since; one that says

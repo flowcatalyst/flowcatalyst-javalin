@@ -6,12 +6,32 @@
 > fcdev, `x-sdk`, requeue-by-filter) and how to resume are in `docs/go-mirror/PENDING.md`.
 > Read it before assuming Java matches Go `main`. The payload table (below) was mirrored as the
 > owner's exception, and after it the stale-claim takeover, the payload edit, a function's
-> `dispatch.create`, the platform-config secrets, external secret references and the first three slices
+> `dispatch.create`, the platform-config secrets, external secret references and the first four slices
 > of ingestion (below); the rest stays paused.
 
 Updated whenever a unit lands. A fresh session (human or agent) should be
 able to resume from this file + `CONVENTIONS.md` + `docs/backlog.md` +
 `docs/process/agent-prompts.md` without re-deriving anything.
+
+## Ingestion, slice 4: config entries and the secrets an ingestion binds (2026-11-21)
+
+Spec `docs/spec/ingestion.md` §11, `docs/spec/platformconfig.md` §1.3; ledger
+`docs/go-mirror/2026-11-21-ingestion.md` §"Slice 4". `ConfigEntries` reads the entries a source names
+(platform config, section `ingest`, `CLIENT` at the ingestion's client) and computes the effective
+definition (Go `ApplyConfig`), replacing slice 2's stand-in everywhere: saves, make-live, the get and
+list answers, resume (now also the secrets the entry binds: `INGESTION_SECRET_MISSING`), set applies.
+`SettingsCheck` checks an extension kind's settings against the fields a live runtime reports, its
+patterns read as RE2 (`Re2`, a reader of Go's regexp syntax that writes a Java pattern of the same
+language). `SetIngestionConfig` / `DeleteIngestionConfig` write the entry through the ingestion, judged
+against every ingestion naming the key, with the secrets it binds as sealed `SECRET` values in the same
+transaction (every value through `SetProperty.validSecretValue`, references held to the allow-list for
+the ingestion's application and client). Four routes (`/api/ingestions/{id}/config` get, put, delete;
+`/secrets`); events `config-set`, `config-deleted` (155 event types; Go's `secretsSet` left out of the
+data, which Go's schema does not admit). Platform config reserves section `ingest`: its generic writes
+refuse it (`CONFIG_SECTION_RESERVED`), its values are `***` to a caller who cannot update ingestions.
+Held to Go's own answers by a third vector file (8,845 entries, 2,289 settings checks, 13,317 pattern
+matches). Lock: 209 paths, 281 operations. No migration. Open with the owner: `secretsSet` (both
+platforms' schema), and the deviations the ledger lists.
 
 ## Ingestion, slice 3: definition files, the export route and sets (2026-11-21)
 

@@ -24,6 +24,8 @@ public final class IngestionEvents {
     public static final String VERSION_LIVE = "platform:ingestion:ingestion:version-live";
     public static final String FAILURE_DISMISSED = "platform:ingestion:ingestion:failure-dismissed";
     public static final String MANAGED = "platform:ingestion:ingestion:managed";
+    public static final String CONFIG_SET = "platform:ingestion:ingestion:config-set";
+    public static final String CONFIG_DELETED = "platform:ingestion:ingestion:config-deleted";
     public static final String SET_APPLIED = "platform:ingestion:set:applied";
     public static final String SET_RELEASED = "platform:ingestion:set:released";
 
@@ -232,6 +234,66 @@ public final class IngestionEvents {
         }
 
         private record Data(String setId, String name, int released) {
+        }
+    }
+    // ── The config entry an ingestion names (spec §11.8) ───────────────────
+    // The ingestion's events, on its subject, so the change reads in its
+    // history; they name the settings the entry holds, never a value.
+
+    /// The entry the ingestion names was written. `ingestions` are the codes of
+    /// every ingestion of the application and client that names it, all of
+    /// which the value was checked against. `secretsSet` (the secrets the same
+    /// write set) and `warnings` are for the caller, not the event: Go's
+    /// `config-set` carries `secretsSet`, which its own catalogued schema does
+    /// not admit, so this port leaves it out of the data; each secret written
+    /// has its own `platform-config:property-set` event naming it.
+    public record IngestionConfigSet(EventMetadata metadata, String ingestionId, String code, String key,
+                                     java.util.List<String> settings, java.util.List<String> secretsSet,
+                                     java.util.List<String> ingestions, java.util.List<String> warnings) implements DomainEvent {
+
+        public IngestionConfigSet {
+            settings = java.util.List.copyOf(settings);
+            secretsSet = java.util.List.copyOf(secretsSet);
+            ingestions = java.util.List.copyOf(ingestions);
+            warnings = java.util.List.copyOf(warnings);
+        }
+
+        public static IngestionConfigSet of(ExecutionContext ec, Ingestion i, String key, java.util.List<String> settings,
+                                            java.util.List<String> secretsSet, java.util.List<String> ingestions,
+                                            java.util.List<String> warnings) {
+            return new IngestionConfigSet(metadataFor(ec, CONFIG_SET, i.id()), i.id(), i.code(), key, settings, secretsSet,
+                    ingestions, warnings);
+        }
+
+        @Override
+        public Object data() {
+            return new Data(ingestionId, code, key, settings, ingestions);
+        }
+
+        private record Data(String ingestionId, String code, String key, java.util.List<String> settings,
+                            java.util.List<String> ingestions) {
+        }
+    }
+
+    /// The entry the ingestion names was deleted; every ingestion in
+    /// `ingestions` now waits for it (MISSING).
+    public record IngestionConfigDeleted(EventMetadata metadata, String ingestionId, String code, String key,
+                                         java.util.List<String> ingestions) implements DomainEvent {
+
+        public IngestionConfigDeleted {
+            ingestions = java.util.List.copyOf(ingestions);
+        }
+
+        public static IngestionConfigDeleted of(ExecutionContext ec, Ingestion i, String key, java.util.List<String> ingestions) {
+            return new IngestionConfigDeleted(metadataFor(ec, CONFIG_DELETED, i.id()), i.id(), i.code(), key, ingestions);
+        }
+
+        @Override
+        public Object data() {
+            return new Data(ingestionId, code, key, ingestions);
+        }
+
+        private record Data(String ingestionId, String code, String key, java.util.List<String> ingestions) {
         }
     }
 }

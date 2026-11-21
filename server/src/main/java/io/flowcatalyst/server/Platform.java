@@ -447,10 +447,16 @@ public final class Platform {
         SubscriptionApi.register(routes, new SubscriptionApi.State(subscriptionRepo, uow, connectionRepo, signingReach));
         // Ingestions (docs/spec/ingestion.md §8.13): mounted only while FC_INGESTION_ENABLED
         // is on, so off they answer 404. The permissions, roles and tables exist either way.
+        // Platform config (docs/spec/platformconfig.md): the rules every write of a value runs,
+        // shared by its own routes and by an ingestion's config entry and secrets (ingestion.md §11).
+        // SECRET values are encrypted at rest under the app key (docs/spec/platformconfig.md §1.2).
+        var platformConfigRepo = new PlatformConfigRepository(pool, Encryption.fromKeys(env.appKey(), env.appKeyPrevious()));
+        var platformConfigRules = new PlatformConfigRules(platformConfigRepo, clientRepo,
+                java.util.Optional.of(new AuditLogRepository(pool)), Clock.systemUTC(), secretReferences);
         if (env.ingestionEnabled()) {
             var ingestions = ingestionState(pool, uow, applicationRepo, clientRepo, dispatchPoolRepo,
                     connectionRepo, new ServiceAccountRepository(pool, Encryption.fromKeys(env.appKey(), env.appKeyPrevious())),
-                    eventTypeRepo);
+                    eventTypeRepo, platformConfigRules);
             IngestionApi.register(routes, ingestions);
             // A set keeps what each apply was given in the artifact store (FC_FN_ARTIFACT_STORE,
             // beside the function artifacts; spec ingestion.md §10.4). Without one, an apply that
@@ -462,22 +468,19 @@ public final class Platform {
             io.flowcatalyst.platform.ingestion.api.IngestionSetApi.register(routes, new io.flowcatalyst.platform.ingestion.api.IngestionSetApi.State(
                     ingestions.services(), new io.flowcatalyst.platform.ingestion.IngestionSetRepository(pool), setArchive, uow));
         }
-        // SECRET values are encrypted at rest under the app key (docs/spec/platformconfig.md §1.2);
-        // rows written before that, or sealed before a secret was bound to its row, are brought
-        // to the current form here, once per start (idempotent, compare-and-set per row). Without
-        // a key it only logs the count: every SECRET read and write fails closed until one is set.
-        // The conversion runs at boot, outside any admission scope, so over pools.api() explicitly
-        // (same reasoning as mfaBranding above); the routes' repository uses the routed pool.
-        var platformConfigRepo = new PlatformConfigRepository(pool, Encryption.fromKeys(env.appKey(), env.appKeyPrevious()));
+        // Rows written before SECRET values were encrypted, or sealed before a secret was bound to
+        // its row, are brought to the current form here, once per start (idempotent, compare-and-set
+        // per row). Without a key it only logs the count: every SECRET read and write fails closed
+        // until one is set. The conversion runs at boot, outside any admission scope, so over
+        // pools.api() explicitly (same reasoning as mfaBranding above); the routes' repository uses
+        // the routed pool.
         int convertedSecrets = new PlatformConfigRepository(pools.api(), Encryption.fromKeys(env.appKey(), env.appKeyPrevious()))
                 .encryptLegacySecrets();
         if (convertedSecrets > 0) {
             LOG.atInfo().setMessage("platform config: secrets brought to the current storage")
                     .addKeyValue("count", convertedSecrets).log();
         }
-        PlatformConfigApi.register(routes, new PlatformConfigApi.State(
-                new PlatformConfigRules(platformConfigRepo, clientRepo, java.util.Optional.of(new AuditLogRepository(pool)),
-                        Clock.systemUTC(), secretReferences), uow));
+        PlatformConfigApi.register(routes, new PlatformConfigApi.State(platformConfigRules, uow));
         var processRepo = new ProcessRepository(pool);
         ProcessApi.register(routes, new ProcessApi.State(processRepo, uow));
         CorsOriginApi.register(routes, new CorsOriginApi.State(corsOriginRepo, uow, corsAllowlist::invalidate));
@@ -962,14 +965,15 @@ public final class Platform {
     static IngestionApi.State ingestionState(javax.sql.DataSource pool, io.flowcatalyst.sdk.usecase.jdbc.UnitOfWork uow,
                                              ApplicationRepository apps, ClientRepository clients,
                                              DispatchPoolRepository pools, ConnectionRepository connections,
-                                             ServiceAccountRepository serviceAccounts, EventTypeRepository eventTypes) {
+                                             ServiceAccountRepository serviceAccounts, EventTypeRepository eventTypes,
+                                             PlatformConfigRules platformConfig) {
         var runtimeKinds = new io.flowcatalyst.platform.ingestion.IngestionRuntimeKinds(pool);
         var resolver = new io.flowcatalyst.platform.ingestion.IngestionResolver(apps, clients, pools, connections,
                 serviceAccounts, eventTypes);
-        var services = new io.flowcatalyst.platform.ingestion.operations.IngestionServices(
-                new io.flowcatalyst.platform.ingestion.IngestionRepository(pool),
+        var repo = new io.flowcatalyst.platform.ingestion.IngestionRepository(pool);
+        var services = new io.flowcatalyst.platform.ingestion.operations.IngestionServices(repo,
                 new io.flowcatalyst.platform.ingestion.IngestionFailureRepository(pool), resolver, runtimeKinds,
-                new io.flowcatalyst.platform.ingestion.ConfigEntries(), Clock.systemUTC());
+                new io.flowcatalyst.platform.ingestion.ConfigEntries(pool, repo), platformConfig, Clock.systemUTC());
         return new IngestionApi.State(services, runtimeKinds, apps, clients, new AuditLogRepository(pool), uow);
     }
 }

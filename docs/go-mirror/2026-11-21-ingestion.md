@@ -50,9 +50,9 @@ files and sets; **4** config entries and the secrets an ingestion binds; **5** t
 | `sourceguard.go` | 295 | **ported, slice 1** (`SourceAddressGuard`, `GoAddr`, `GoUrl`; Go's `netguard.CheckIP` with private networks allowed) |
 | `configref.go` | 176 | **ported, slice 1** (`ConfigRef`, `Source.Configured`, the reference checks) |
 | `secretslots.go` | 186 | **ported, slice 1** (`SecretSlots`) |
-| `secrets.go` | 69 | partly, slice 1: `SecretNames`, `SecretsSection`. `SecretNamesOf` (needs a live runtime's schema) → slice 4 |
+| `secrets.go` | 69 | **ported**: slice 1 `SecretNames`, `SecretsSection`; **slice 4** `SecretNamesOf` (`IngestionRuntimeKinds#secretNamesOf`) |
 | `kinds.go` | 233 | partly, slice 1: `RuntimeKind`, `RunKind`, `BaselineBuiltInKinds`, `CarriedKinds`, `Carries`, the built-in requirement of `camel-route` (`SourceKinds`). **Slice 2:** `AnyLiveRuntimeCarries`, `LiveKinds`, `RequiredPermission`, `decodeCarried`/`decodeBuiltin` (`IngestionRuntimeKinds`, read side, the default lease). `rememberRequirements` (the write) and `FC_INGESTION_LEASE_SECONDS` → slice 5 |
-| `config_schema.go` | 272 | partly, slice 1: `SettingField`, the setting types, `ParseSettingFields`. `CheckSettings`, `KindSchema`, `SchemaOf` → slice 4 |
+| `config_schema.go` | 272 | **ported**: slice 1 `SettingField`, the setting types, `ParseSettingFields`; **slice 4** `CheckSettings`, `KindSchema` (`SettingsCheck`, the patterns through `Re2`), `SchemaOf` (`IngestionRuntimeKinds#schemaOf`) |
 | `authoring.go` | 241 | **ported**: slice 1 the facts (`SecretSteering`); **slice 2** `CheckAuthor`, `RequireKindPermission`, `HoldsKindPermission` (`IngestionAuthoring`) |
 | `repository.go` | 412 | partly, slice 1: `FindByID`, `FindByCode`, `CountByApplication`, `List` with `ListFilter`/`ListItem`/`Page`, `Persist`, `Delete`, `FindVersion`, `FindVersionByDefinition`, `ListVersions` (`IngestionRepository`). `WithLease`/`Lease` → slice 5 |
 | `reach.go` | 42 | **ported, slice 2** (`IngestionReach`) |
@@ -60,7 +60,7 @@ files and sets; **4** config entries and the secrets an ingestion binds; **5** t
 | `file.go` | 331 | **ported, slice 3** (`IngestionFile`; the YAML through `GoYaml` and `GoYamlEmitter`, go-yaml v3.0.6's decoding, resolution and emitter) |
 | `set.go` | 165 | **ported, slice 3** (`IngestionSet` with `Action`, `Change`, `ApplySummary`, `Apply`, `SetFile`, `Archive`; `Definition#changedFields`; the store as `SetArchiveStore`) |
 | `set_repository.go` | 162 | **ported, slice 3** (`IngestionSetRepository`; `IngestionRepository#listManagedBy`) |
-| `config.go` | 395 | partly, slice 2: `ConfigStatus`, `Resolved` with `Runnable`, `Redacted`, `Warnings` (`Resolved`), and `Resolve`'s answer for an entry that is not there (`ConfigEntries`, which reads no entry). The entries, `ApplyConfig`, the effective definition, `ResolveOf`'s read, `MissingSecrets`, `NamingConfig`, `ConfigNamed`, `resolveListed` → slice 4 |
+| `config.go` | 395 | **ported**: slice 2 `ConfigStatus`, `Resolved` with `Runnable`, `Redacted`, `Warnings`; **slice 4** the entries, `ApplyConfig` and the effective definition, `Resolve`/`ResolveOf`, `ConfigEntry`, `MissingSecrets`, `NamingConfig`, `ConfigNamed`, `resolveListed`, `DescribeProblems` (`ConfigEntry`, `ConfigEntries`; `resolveListed` waits for slice 5's poll to call it) |
 | `activity.go` | 86 | slice 5 (route states and activity; no route of slice 2 reads it: Go's pages do) |
 | `runtime.go` | 520 | slice 5 (contract versions, poll, fair share, leases, the instance guard, health-aware placement) |
 | `lease.go` | 72 | slice 5 |
@@ -68,7 +68,7 @@ files and sets; **4** config entries and the secrets an ingestion binds; **5** t
 | `release.go` | 82 | slice 5 |
 | `report.go` | 273 | slice 5 |
 | `failures.go` | 214 | partly, slice 2: `Failure`, the categories, `ListFailuresFiltered`, `FindFailure`, `NoticesOf`, the dismissal's `FailureStore` (`IngestionFailure`, `IngestionFailureRepository`). `StripNUL` and the runtime's writes → slice 5 |
-| `secretfetch.go` | 131 | slice 5 (`ing_secret_fetches`) |
+| `secretfetch.go` | 131 | partly, **slice 4**: the read, `SecretFetch`, `ListSecretFetches`, `BoundSecret`/`BoundSecrets` (`SecretFetch`, `IngestionRepository#listSecretFetches`), for the secrets route. `RecordSecretFetch` and the metrics → slice 5 |
 | `testrequest.go` | 196 | slice 5 (pull-based test connection) |
 | `unheld.go` | 168 | slice 7 (the unheld count, its gauge and WARN line; also the second half of an answer's `runtimeNotice`, which slice 2 leaves unset) |
 | `retention.go` | 195 | slice 7 |
@@ -83,17 +83,17 @@ Tests of package `ingestion`:
 | `validate_test.go` | **ported, slice 1** (`DefinitionValidationTest`, `IngestionFixtures.SOURCE_CASES` case for case) |
 | `wire_test.go` | **ported, slice 1** (`DefinitionCodecTest`) |
 | `secretslots_test.go`, `secrets_test.go` | **ported, slice 1** (`SecretSlotsTest`) |
-| `event_target_test.go` | partly, slice 1: every validation test (`DefinitionValidationTest`). **Slice 3:** `TestFileRoundTripOfTheNewFields`, `TestFileRefusesAnUnknownTargetField` (`IngestionFileTest#theNewFieldsRoundTrip`). `TestEventTargetIgnoresTheEntrysTargetURL` → slice 4 |
-| `config_test.go` | partly, slice 1: the reference tests (`TestReference*` but the file-form ones, `TestDeliveryUrlMayBeLeftOutOnlyByAReference`). **Slice 3:** `TestReferenceInTheFlatFileForm`, `TestReferenceInTheFileFormForBuiltInKindsAndOwnCode`, `TestFlatFileRefusesSettingsBesideConfig` (`IngestionFileTest#aReferenceInTheFlatForm`); the effective-definition tests (`TestInlineDefinitionIsItsOwnEffectiveDefinition` onward) → slice 4 |
+| `event_target_test.go` | **ported**: slice 1 every validation test (`DefinitionValidationTest`); **slice 3** `TestFileRoundTripOfTheNewFields`, `TestFileRefusesAnUnknownTargetField` (`IngestionFileTest#theNewFieldsRoundTrip`); **slice 4** `TestEventTargetIgnoresTheEntrysTargetURL` (`ConfigEntriesTest#eventTargetIgnoresTheEntrysTargetUrl`) |
+| `config_test.go` | partly, slice 1: the reference tests (`TestReference*` but the file-form ones, `TestDeliveryUrlMayBeLeftOutOnlyByAReference`). **Slice 3:** `TestReferenceInTheFlatFileForm`, `TestReferenceInTheFileFormForBuiltInKindsAndOwnCode`, `TestFlatFileRefusesSettingsBesideConfig` (`IngestionFileTest#aReferenceInTheFlatForm`); **slice 4** the effective-definition tests (`TestInlineDefinitionIsItsOwnEffectiveDefinition` onward: `ConfigEntriesTest`, test for test) |
 | `hardening_test.go` | partly, slice 1: `TestCheckSourceHost`, `TestValidate_SourceAddresses` (`SourceAddressGuardTest`), `TestSteersSecrets_ExtensionSettings`, `TestSteersSecretsExcept_ExtensionSettings`, `TestUsesRuntimeIdentity`, the validation half of `TestSftpHostKey` (`SecretSteeringTest`), `TestCarriedKinds` (`SourceKindsTest`). **Slice 2:** `TestCheckAuthor`, `TestCheckAuthor_SuppliedSecrets`, `TestRequireKindPermission_*`, the authoring half of `TestSftpHostKey` (`IngestionAuthoringTest`). `TestStripNUL` → slice 5 |
 | `runtime_test.go` | partly, slice 1: `TestCarries`, `TestRunKind` (`SourceKindsTest`). `TestSupportedContract`, `TestTestRequest_EffectiveStatus` → slice 5 |
 | `repository_pg_test.go` | **ported**: slice 1 every `TestRepository_*` (`IngestionRepositoryTest`); slice 2 every `TestResolver_*` (`IngestionResolverTest`) |
 | `foreign_key_cleanup_pg_test.go` | partly, slice 1: `TestRepository_DeleteRemovesTheRuntimeRows` (in `IngestionRepositoryTest.deleteTakesTheVersionsStateAndRuntimeRowsWithIt`). `TestPrune_RemovesRowsOfIngestionsThatNoLongerExist` → slice 7 |
 | `application_type_pg_test.go` | **ported, slice 2** (`ApplicationTypeGuardTest`; with Go `d061e387`'s type on update, which Java did not have) |
 | `reach_test.go` | **ported, slice 2** (`IngestionReachTest`) |
-| `config_schema_test.go` | partly, slice 1: `TestParseSettingFieldsOfWhatARuntimeReports` (in `SecretSlotsTest`). The `TestCheckSettings*` tests → slice 4 |
+| `config_schema_test.go` | **ported**: slice 1 `TestParseSettingFieldsOfWhatARuntimeReports` (in `SecretSlotsTest`); **slice 4** the `TestCheckSettings*` tests (`SettingsCheckTest`, test for test) |
 | `file_test.go`, `set_test.go` | **ported, slice 3** (`IngestionFileTest`, test for test; `IngestionFileGoVectorsTest` holds the reader and writer to Go's answers) |
-| `config_pg_test.go` | slice 4 |
+| `config_pg_test.go` | partly, **slice 4**: `TestSectionNameIsTheOneThePlatformConfigReserves`, `TestResolveReadsTheEntryOfTheIngestionsClient`, `TestNamingConfig_*`, `TestConfigNamed_*` (`ConfigEntriesRepositoryTest`), and the resolution `TestPoll_ListsAnIngestionOnlyWhileItsEntryIsUsable` and `TestPoll_AnEntryIsPerClient` rely on (`#resolveListedGivesTheEffectiveDefinitionAndLeavesOutTheUnusable`). The poll and fair-share tests themselves (`TestPoll_*`, `TestFairShare_DoesNotCountAnIngestionWhoseEntryIsNotUsable`) → slice 5 |
 | `runtime_pg_test.go`, `fairshare_pg_test.go`, `fairshare_test.go`, `hardening_pg_test.go`, `robustness_pg_test.go` | slice 5 |
 | `trace_test.go`, `trace_pg_test.go` | slice 6 |
 
@@ -101,12 +101,12 @@ Tests of package `ingestion`:
 
 | File | Lines | Slice |
 |---|---|---|
-| `events.go` | 371 | **partly, slice 2**: the eight events of its operations (`IngestionEvents`); **slice 3**: `IngestionManaged`, `IngestionSetApplied`, `IngestionSetReleased`; `IngestionConfigSet`/`Deleted` → 4; the trace events → 6 |
+| `events.go` | 371 | **partly, slice 2**: the eight events of its operations (`IngestionEvents`); **slice 3**: `IngestionManaged`, `IngestionSetApplied`, `IngestionSetReleased`; **slice 4**: `IngestionConfigSet` (without `secretsSet` in its data), `IngestionConfigDeleted`; the trace events → 6 |
 | `load.go` | 150 | **ported, slice 2** (`operations/Access`) |
-| `create.go`, `update.go`, `save.go`, `version.go`, `delete.go`, `pause.go` | 92, 110, 129, 138, 40, 121 | **ported, slice 2**; `pause.go`'s `requireReady` checks the entry, its secret check → 4 |
+| `create.go`, `update.go`, `save.go`, `version.go`, `delete.go`, `pause.go` | 92, 110, 129, 138, 40, 121 | **ported, slice 2**; `pause.go`'s `requireReady` secret check **slice 4** |
 | `dismiss.go` | 77 | **ported, slice 2** |
 | `set_apply.go`, `set_release.go` | 479, 77 | **ported, slice 3** (`ApplySet`, `ReleaseSet`) |
-| `config.go` | 521 | 4 |
+| `config.go` | 521 | **ported, slice 4** (`SetIngestionConfig`, `SetConfigCommand`, `DeleteIngestionConfig`, `DeleteConfigCommand`) |
 | `trace.go` | 178 | 6 |
 
 ### package `api`
@@ -116,11 +116,11 @@ Tests of package `ingestion`:
 | `api.go`, `dto.go` | 641, 441 | **partly, slice 2**: every route but `getIngestionDefinition`; `dto.go` but the set and test (5) shapes. **Slice 3:** `getIngestionDefinition`, the set shapes (`IngestionSetApi`) |
 | `tests.go` | 220 | 5 (test connection needs the runtime's pull) |
 | `sets.go` | 264 | **ported, slice 3** (`IngestionSetApi`) |
-| `config.go`, `secrets.go` | 211, 95 | 4 |
+| `config.go`, `secrets.go` | 211, 95 | **ported, slice 4** (`IngestionConfigApi`) |
 | `trace.go` | 231 | 6 |
 | tests: `api_pg_test.go`, `hardening_pg_test.go`, `client_ref_test.go` | | **ported, slice 2** (`IngestionApiTest`), the definition file's checks **slice 3**; `TestSourceAddressGuard`'s test-connection half (5) |
 | tests: `sets_pg_test.go` | | **ported, slice 3** (`IngestionSetApiTest`, test for test) |
-| tests: `config_pg_test.go`, `config_secrets_pg_test.go`, `ready_pg_test.go` | | 4 |
+| tests: `config_pg_test.go`, `config_secrets_pg_test.go`, `ready_pg_test.go` | | **ported, slice 4** (`IngestionConfigApiTest`, test for test but `ready_pg_test.go`'s `TestSetApplyActiveIsTriState`, whose set behaviour slice 3 ported as `IngestionSetApiTest#activeIsEnforcedOnlyWhenTheFileSaysIt`; see "Slice 4") |
 | tests: `trace_pg_test.go` | | 6 |
 
 ### package `runtimeapi`
@@ -129,7 +129,7 @@ Tests of package `ingestion`:
 |---|---|---|
 | `api.go`, `dto.go`, `jobs.go`, `events.go`, `secrets.go` | 522, 234, 266, 155, 192 | 5 (`secrets.go` is also where the secret reference resolver meets the runtime: `shared.secretref` is ready) |
 | `traces.go` | 254 | 6 |
-| tests: `api_pg_test.go`, `api_test.go`, `jobs_pg_test.go`, `jobs_test.go`, `events_pg_test.go`, `hardening_pg_test.go`, `robustness_pg_test.go`, `payload_pg_test.go`, `secrets_ref_pg_test.go`, `config_pg_test.go` | | 5 (`config_pg_test.go` after slice 4) |
+| tests: `api_pg_test.go`, `api_test.go`, `jobs_pg_test.go`, `jobs_test.go`, `events_pg_test.go`, `hardening_pg_test.go`, `robustness_pg_test.go`, `payload_pg_test.go`, `secrets_ref_pg_test.go`, `config_pg_test.go` | | 5; of `config_pg_test.go`, slice 4 ported the ten tests that make no runtime call (`IngestionConfigApiTest`), the four that poll, fetch a secret, build jobs or queue a test (`TestConfig_PollGivesTheRuntimeTheEffectiveSource`, `_SecretsCallAllowsOnlyNamesOfTheEffectiveLiveSource`, `_JobsUseTheValuesTargetUrl`, `_TestsAreQueuedWithTheEffectiveDefinition`) are slice 5's, and the polls inside two ported ones were left out |
 | tests: `traces_pg_test.go`, `traces_test.go` | | 6 |
 
 Outside the four packages and not in any slice above: the pages (`internal/ui/pages/ingestion*`,
@@ -666,13 +666,214 @@ input. Go has the same two paths; kept as Go has it.
 - `fcdev ingest` (which reads files with this reader) is not ported; the reader is exercised by the
   vectors and the tests only.
 
+## Slice 4: config entries and the secrets an ingestion binds
+
+The Java commit is `INGESTION_SLICE_4_COMMIT_HASH`.
+
+### What Go this mirrors
+
+| Go | Part | State in this port |
+|---|---|---|
+| `config.go` | the entries, `ApplyConfig` and the effective definition, `Resolve`/`ResolveOf`, `MissingSecrets`, `NamingConfig`, `ConfigNamed`, `resolveListed`, `DescribeProblems` | mirrored (`ConfigEntry`, `ConfigEntries`); `resolveListed` is built and tested, the poll that calls it is slice 5's |
+| `config_schema.go` | `CheckSettings`, `KindSchema`, `SchemaOf`; the patterns as Go's `regexp` reads them | mirrored (`SettingsCheck`, `Re2`, `IngestionRuntimeKinds#schemaOf`) |
+| `secrets.go` | `SecretNamesOf` | mirrored (`IngestionRuntimeKinds#secretNamesOf`) |
+| `secretfetch.go` | the read: `SecretFetch`, `ListSecretFetches`, `BoundSecrets` | mirrored for the secrets route (`SecretFetch`, `IngestionRepository#listSecretFetches`); the write and the metrics are slice 5's |
+| `operations/config.go` | `SetIngestionConfig` (with `secrets` and `secretFields`), `DeleteIngestionConfig` | mirrored |
+| `operations/pause.go` | `requireReady`'s secret check | mirrored (`ResumeIngestion`) |
+| `operations/events.go` | `IngestionConfigSet`, `IngestionConfigDeleted` | mirrored and catalogued, `secretsSet` left out of the data (deviation 1) |
+| `api/config.go`, `api/secrets.go`, `api/api.go`'s `canSeeEntries` | four routes | mirrored (`IngestionConfigApi`) |
+| `platformconfig` `ReservedSection`, `RequireWritableSection`, `hideReservedValue` (Go `9bda81fd`) | the reserved section `ingest` | mirrored (`PlatformConfigRules`, `SetProperty`, `DeleteProperty`, `PlatformConfigApi`) |
+
+### Changes
+
+- `platform/ingestion/` (new): `ConfigEntry`; `ConfigEntries` (was the stand-in; now the reads, the
+  effective definition, `marshalValue`, `valueOf`, `resolveListed`); `SettingsCheck` (with
+  `KindSchema`); `Re2` (Go's regexp syntax read and written as a Java pattern of the same language,
+  with a bound on a match's work); `SecretFetch`. `operations/`: `SetIngestionConfig`,
+  `SetConfigCommand`, `DeleteIngestionConfig`, `DeleteConfigCommand`, two events in
+  `IngestionEvents`. `api/IngestionConfigApi` (mounted by `IngestionApi.register`).
+- Slice 1 to 3 code touched: `DefinitionCodec` (a failure carries Go's type-error field path and type
+  name, with list indices and map keys; `entrySource`, `entryCustom`); `IngestionRuntimeKinds`
+  (`schemaOf`, `secretNamesOf`); `IngestionRepository#listSecretFetches`; `IngestionServices` (the
+  concrete `IngestionRuntimeKinds`, `ConfigEntries` with its data source, `PlatformConfigRules`);
+  `ResumeIngestion` (the secret check); `IngestionApi` (`canSeeEntries` is `IngestionConfigApi`'s).
+- `platform/platformconfig/`: `PlatformConfigRules` (`RESERVED_SECTION`, `isReserved`,
+  `requireWritableSection`, `shownValue(AuthContext, PlatformConfig)`), `SetProperty`
+  (`validSecretShape` split out of `validSecretValue`; the reserved section refused), `DeleteProperty`
+  (refused), `PlatformConfigApi` (the list and get hide a reserved value).
+- `seed/PlatformEventTypes`, `PlatformEventSchemas`: `config-set`, `config-deleted` in Go's place and
+  with Go's schemas (155 event types).
+- `server/Platform`: the platform config rules built once, before the ingestion routes, and shared.
+- `openapi.lock.json`: 2 paths / 4 operations and 8 schemas copied from Go's lock without `x-sdk` by a
+  script that checks each copied entry equals Go's, no old entry changed and the file's own format is
+  reproduced; a patience diff is insertions only (489 lines).
+- No migration (the entries and secrets are `app_platform_configs` rows; `ing_secret_fetches` exists
+  since V44).
+- Tools: `tools/ingestion-go-vectors/gen-config.sh` and `config/main.go`; resource
+  `ingestion/go-config-vectors.jsonl.gz`.
+- Tests (new): `IngestionConfigGoVectorsTest`, `ConfigEntriesTest`, `SettingsCheckTest`,
+  `ConfigEntriesRepositoryTest`, `api/IngestionConfigApiTest`, `platformconfig/PlatformConfigReservedSectionTest`.
+  Changed: `IngestionTestKit` (the services with platform config, a sealing key and secret references;
+  `entry`, `secret`), `ResolvedTest` (the stand-in's test replaced by `ConfigEntries.apply`'s),
+  `IngestionSetApiTest` (`anItemNamingAnInvalidEntryIsRefused`), `PlatformCatalogueTest`, `SeederTest`,
+  `EmittedEventSchemaTest` (155), `go-seed-expected.tsv` (2 eventtype, 2 schema rows), `LockfileTest`
+  (209 paths, 281 operations), `LockfileCoverageTest` (25 ingestion routes).
+
+### How the parity was checked
+
+`gen-config.sh` records Go's answers (spec §11.9): 8,845 definitions read against an entry, 2,289
+settings checks, 14,283 pattern and text pairs. `IngestionConfigGoVectorsTest` holds this port to each:
+the status, key, problems word for word and in order, the effective definition byte for byte, the
+warnings; every check's problems; every pattern refused where Go refuses it and matching each text
+where Go matches it. The corpus is every valid inline source of slice 1's vectors turned into a
+reference and an entry, each field of the entry (at any depth) given sixteen wrong values, removed and
+joined by an unknown field, the delivery URL in either place, both and neither, values that are not
+objects, `SECRET` rows, numbers beyond a float64, lone surrogates, a setting 600 deep; settings of
+every field type and constraint over 70 values; 207 patterns at the edges where RE2 and Java's regex
+differ (POSIX classes, `\s`, `.`, case folding with the Kelvin sign, the long s and the dotted and
+dotless i, possessive and nested repetition, lookarounds, backreferences, octal, named groups, flags,
+`\Q…\E`, Unicode classes, `{n,m}` bounds) against 69 texts. The vectors found, and this port now
+matches: Go's type-error paths carry list indices and map keys (`settings.headers.0.name`), Go reads a
+lone surrogate escape as U+FFFD, Go compiles `(?)` and duplicate group names, and refuses `\C` and
+escapes inside a class it does not know.
+
+### Go tests and their Java homes
+
+| Go | Java |
+|---|---|
+| `config_test.go` `TestInlineDefinitionIsItsOwnEffectiveDefinition` … `TestRedactedResolvedKeepsTheStatusAndNotTheEntry` (11) | `ConfigEntriesTest`, test for test |
+| `event_target_test.go` `TestEventTargetIgnoresTheEntrysTargetURL` | `ConfigEntriesTest#eventTargetIgnoresTheEntrysTargetUrl` |
+| `config_schema_test.go` `TestCheckSettings*` (6) | `SettingsCheckTest`, test for test |
+| `config_pg_test.go` `TestSectionNameIsTheOneThePlatformConfigReserves`, `TestResolveReadsTheEntryOfTheIngestionsClient`, `TestNamingConfig_*`, `TestConfigNamed_*` | `ConfigEntriesRepositoryTest`, test for test; `TestPoll_*` and `TestFairShare_*` are slice 5's (the poll), their resolution is `#resolveListedGivesTheEffectiveDefinitionAndLeavesOutTheUnusable` |
+| `api/config_pg_test.go` (2), `api/config_secrets_pg_test.go` (4), `api/ready_pg_test.go` `TestResumeChecksReadiness`, `TestResumeChecksOnlyTheSecretsAReportedKindDeclares`, `TestResumeInlineSourceIsNotChecked` | `IngestionConfigApiTest`, test for test (a runtime's fetch of the secret, `FetchBoundSecretForIngestionRuntime`, is replaced by reading the sealed row back: the fetch is slice 5's; Go's check that an event names `secretsSet` by the `property-set` event that names the secret, deviation 1) |
+| `api/ready_pg_test.go` `TestSetApplyActiveIsTriState` | not repeated: its set behaviour is slice 3's `IngestionSetApiTest#activeIsEnforcedOnlyWhenTheFileSaysIt`; its write-and-resume step is `#resumeChecksReadiness`. New: `IngestionSetApiTest#anItemNamingAnInvalidEntryIsRefused` |
+| `runtimeapi/config_pg_test.go` `TestConfig_SaveWithMissingEntryIsSavedWithAWarning`, `_PutNeedsBindSecretsToPointASecretSomewhereNew`, `_PutIsCheckedAgainstEveryIngestionNamingTheKey`, `_InlineIngestionHasNoEntry`, `_DeleteMakesTheNamingIngestionsMissing`, `_PutIsAuditedOnTheIngestionAndEmitsAnEvent`, `TestMakeLive_JudgedOnTheEffectiveSourceAgainstWhatIsLiveNow`, `_ExtensionKindSchemaIsCheckedWhileARuntimeReportsIt`, `_PutWorksOnAnIngestionASetOwns` | `IngestionConfigApiTest`, without their polls (slice 5) and the set dry run (slice 3 tests `CONFIG_MISSING` on a change); the runtime's report is a row in `ing_runtimes` |
+| `runtimeapi/config_pg_test.go` `TestConfig_GenericSetPropertyRefusesTheSection` | `PlatformConfigReservedSectionTest#setAndDeletePropertyRefuseTheReservedSection` |
+| `platformconfig/reserved_test.go`, `operations/ops_pg_test.go` `TestSetAndDeleteProperty_RefuseTheReservedSection`, `service_pg_test.go` `TestServiceReads_HideReservedValueFromWhoCannotUpdateIngestions` | `PlatformConfigReservedSectionTest`, test for test (the reads over HTTP) |
+
+New beyond Go: the permission matrix of the four routes; reach both ways (a client-tier caller and an
+application's service account refused another client's and another application's entry and secrets,
+and what an account writes landing only at its ingestion's application and client); secret references
+held to the allow-list for the ingestion's application and client (`{app}/{client}`); a refused value
+checked before the ingestion is read; every status and transition as a table through the routes; a
+save naming an invalid entry refused (P22); a save judged against the effective live definition
+(P23b); the entry's warnings withheld from a viewer (H1); no answer, event, audit row or log line (at
+TRACE) holding a secret's value; no secret stored without a key; the deep-entry and nesting bounds;
+`marshalValue`; the match bound; every answer against the lockfile's schema.
+
+### Tests
+
+Run on this tree while working: `make test-one T='IngestionConfigGoVectorsTest,ConfigEntriesTest,SettingsCheckTest,ConfigEntriesRepositoryTest,IngestionConfigApiTest,PlatformConfigReservedSectionTest'`
+and the suites the change touches (`io.flowcatalyst.platform.ingestion.**.*Test`,
+`io.flowcatalyst.platform.platformconfig.**.*Test`, `IngestionSwitchIntegrationTest`,
+`PlatformCatalogueTest`, `SeederTest`, `EmittedEventSchemaTest`, `LockfileTest`, `LockfileCoverageTest`,
+`RouteGroupTest`). The slice's new classes: `IngestionConfigGoVectorsTest` 3 (8,845 entries, 2,289 checks,
+14,283 pattern matches), `ConfigEntriesTest` 15, `SettingsCheckTest` 9, `ConfigEntriesRepositoryTest` 8,
+`IngestionConfigApiTest` 29, `PlatformConfigReservedSectionTest` 3; `IngestionSetApiTest` 24.
+The full reactor (`mvn -o clean test -fae`): server 6,954 tests with no failure (one skipped by design),
+function-host 494, fcdev 279 with the one known failure of untouched HEAD (`ConnectionSyncEndToEndTest`),
+parity 56; sdk 93, usecase 47, function-api 148, eventloop-check 16.
+
+**Mutants: 102** defined, each applied alone, the named classes run (`-Dsurefire.timeout=600`), the
+file restored from a copy outside the repository (runner and definitions kept in the session's scratch
+directory, not committed; the tree was compared with a snapshot afterwards). **99 killed, 3 survived.**
+Eight survivors of the first run were killed by tests added for them: C16 (a stored value's numbers not
+made float64: a 20-digit integer), C19 (`namingConfig` not filtered by client: an ingestion of the same
+application at another client), S12 (a bound read in other digits: `٣`), R5, R8, R13 (the dotted and
+dotless i folded, a multi-line `^` after a final line break, `\w` under case folding: patterns added to
+the Go corpus, which the reader already answered as Go does), A5 (an entry's secret settings shown to a
+viewer), A8 (a `PLAIN` value under a secret's name counted as set).
+
+| Mutants | Killed by |
+|---|---|
+| effective definition: MISSING as INLINE; a SECRET row read; `targetUrl` left among the settings; `null` URL refused; `kind`/`config` keys allowed; both URLs allowed; an event target taking the entry's URL; the effective definition not validated; a problem quoting the decoder's words; an unknown field told generically; Go's 10,000 nesting bound off; no deep stack; lone surrogates kept; a number beyond a float64 not refused; stored keys unsorted; numbers not float64 (C1–C16) | `ConfigEntriesTest`, `IngestionConfigGoVectorsTest` |
+| reads: `"true"` as `config: true`; the latest version ignored; the client not filtered; `configNamed` without the draft; a PLAIN secret counted; another scope's secret counted; a GLOBAL entry read; an unusable entry listed; a kind reported without fields checked; every text setting a secret despite the schema (C17–C26) | `ConfigEntriesRepositoryTest`, `IngestionConfigApiTest` |
+| settings check: unknown settings; blank multiline; defaults; ±1e18; 19 digits; duration bounds; URL scheme; list bounds; `%v`; `rule`; the match bound; bounds in other digits; `%g`'s exponent threshold (S1–S13) | `SettingsCheckTest`, `IngestionConfigGoVectorsTest` |
+| RE2: `.` and `\n`; Java's `\s`; an unknown POSIX class; no folding; the dotted and dotless i; repeat counts over 1,000; multi-line `^`; `$` as Java's; letter escapes; a single-digit backreference; `(?)`; `\w` folded; `-` before `]` (R1–R5, R7–R14) | `IngestionConfigGoVectorsTest` |
+| codec: list indices out of the type path; Go type names unqualified (K1, K2) | `IngestionConfigGoVectorsTest` |
+| write: secret name, path, shape and owner checks; the current entry's name; two values for one name; problems not naming the ingestion; `SCHEMA_UNCHECKED`; `CheckSettings`; the authoring check; authored secrets (only missing, all); "not a secret this entry uses"; secrets written PLAIN or application-wide; no-key check; the audit row unmasked; `ingestions` only this one; `secretFields` ignored; an INVALID value accepted (O1–O6, O8–O10, O12–O18, O20–O22) | `IngestionConfigApiTest` |
+| delete: a missing entry deleted; the naming ingestions not listed (D1, D2) | `IngestionConfigApiTest` |
+| resume: no secret check; the cautious names (RS1, RS2) | `IngestionConfigApiTest` |
+| routes: value to a viewer; names to a viewer; names of the stored definition; PUT or DELETE with view; secret states to a viewer; `schemaChecked` always true; `updatedAt` not RFC 3339; a PLAIN row as set; `canSeeEntries` on view (A1–A10) | `IngestionConfigApiTest` |
+| slice 2's survivors: H1 (an entry's warnings to a viewer), P22 (an invalid entry not refused), P23b (a runnable live version not judged as live) | `IngestionConfigApiTest#entryContentIsNotInAnyOtherViewersAnswer`, `#aSaveNamingAnInvalidEntryIsRefused`, `#aSaveIsJudgedAgainstTheEffectiveLiveDefinition` (and `IngestionSetApiTest#anItemNamingAnInvalidEntryIsRefused`) |
+| platform config: Set and Delete not refusing the section; reads not hiding it; case, white space and the long s (PC1–PC6) | `PlatformConfigReservedSectionTest` |
+| events: `secretsSet` in the data; `config-set`'s schema without `settings` (E1, E2) | `EmittedEventSchemaTest`, `SeederTest` |
+
+The three survivors, each equivalent:
+
+- **P23, a live version that runs nowhere judged as live** (slice 2's survivor). Judging the reference
+  as the live version decides as judging no live version: a reference names no secret, no address and
+  no identity, so every authoring rule that compares with the live version (runtime identity, any host
+  key, steered secrets) finds it different from any next definition, as it finds no live version. Kept,
+  as Go has it. Its counterpart, P23b (a runnable live version judged as none), is killed.
+- **R6, a nested repetition not refused explicitly**: after a quantifier the parser refuses any further
+  one as a missing argument, so the explicit check was a second guard. It was removed, as slice 3 removed
+  a duplicate check; R6's text no longer exists.
+- **O19, the ingestion written through not added to those judged when missing**: `configNamed` and
+  `namingConfig` find it by the same versions and key, so it is never missing. Go has the same line.
+
+### Deviations from Go
+
+1. **`config-set` leaves out `secretsSet`.** Go writes it (the names a write set, `null` when none) but
+   its own catalogued schema of the event (`additionalProperties: false`) does not admit it, and nothing
+   in Go checks an emitted event against its schema; this port's `EmittedEventSchemaTest` does. As with
+   `application:updated` in slice 2, the data keeps to the schema; each secret written has its own
+   `platform-config:property-set` event naming it, in the same transaction. For the owner below.
+2. **A secret write with no encryption key is 400 `ENCRYPTION_NOT_CONFIGURED`** before anything is
+   written (Java's platform-config rule, `SetProperty`'s); Go's repository refuses inside the
+   transaction and answers 500 `PERSIST_BATCH`. Neither stores anything.
+3. **Patterns.** A runtime's pattern is read by a Java reader of RE2's syntax (`Re2`), not by RE2; the
+   vectors find no pattern Go reads that it does not, but one outside what it reads would be left to the
+   runtime unchecked where Go checks it. A match that needs more than 2,000,000 reads of the text
+   (Java backtracks; RE2 does not) is left to the runtime too.
+4. **The integer `-0`** reads as `0` (slice 1's deviation): an extension setting `-0` is written `0` in
+   the effective definition and told `(0)` as a list item (one vector each).
+5. **A number beyond a float64 in an extension's setting** is refused with `encoding/json`'s words, its
+   number as this port keeps it (`1e400`, not always as written).
+6. **Nesting.** An entry is read to Go's 10,000, but the GET answer leaves out the value of an entry
+   nested deeper than 500 (such an entry is always INVALID, and its problem says why), and a PUT body
+   nested deeper than 500 is refused by the request validation (Jackson's limit; Go reads to 10,000).
+7. **The order of the command's own refusals**: Go checks `secrets` and `secretFields` in map order,
+   so which bad one is reported first varies; this port checks them by name and by path.
+8. As before: huma's 422 is 400 `VALIDATION` (`value` missing or not an object, a secret value not
+   text); the delivery URL an entry gives is resolved as a target but not guarded (slice 2's ruling).
+
+### Found in Go and mirrored as it is
+
+- **`config-set`'s `settings` are the value's top-level names, `targetUrl` included.**
+- **A write without secrets emits no `property-set` event** for the entry row (only `config-set`); a
+  write with secrets emits one for every row, the entry's included.
+- **"not a secret this entry uses"** is reported for the first such name only, and only when nothing
+  else is wrong.
+- **The entry's delivery URL is resolved only when the value gave it**; a definition's own URL is
+  resolved when the definition is saved.
+- **P23 is equivalent in Go too**: a live version whose entry is not usable is judged as no live
+  version, but judging the reference as live would decide the same, since a reference names no secret,
+  address or identity.
+
+### Decisions for the owner
+
+1. **`secretsSet`**: add it to the schema of `config-set` on both platforms (an optional string list,
+   by a migration of the catalogue) and emit it here, or drop it from Go's event (deviation 1).
+2. **A runtime's patterns are Java patterns** (the runtime is Java), read on the platform as RE2: where
+   the two differ, Go's platform and the runtime disagree about a value. Keep RE2 as Go does, or check
+   with Java's own regex on both platforms' side where the runtime is Java?
+
+### Not verified
+
+- No Go process read a Java-written entry or secret row; the entry's bytes are Go's by construction and
+  the vectors, the secret's sealing is slice "platform-config secrets"' (tested against Go's code then).
+- The runtime's fetch of a bound secret, and anything that runs a definition, are slice 5's: nothing
+  here was run by a runtime.
+- The SDKs, the console and fcdev's `ingest config` were not regenerated or run against the routes.
+
 ## The remaining slices
 
 | Slice | Scope | Depends on |
 |---|---|---|
 | 2 | **done** (above) | 1 |
 | 3 | **done** (above) | 2 |
-| 4 | `config.go` (replace `ConfigEntries` with the real read; `Resolved` exists), the rest of `config_schema.go` (`CheckSettings`: runtime-reported patterns are RE2), `secrets.go`'s `SecretNamesOf`, `operations/config.go`, `api/config.go`, `api/secrets.go`, the reserved `ingest` section in platform config, resume's secret check (`ResumeIngestion.requireReady`), the redaction of `config` for viewers (now observable), the events `config-set` (mind `secretsSet` vs Go's schema) and `config-deleted`. Slice 3 learned: a set apply judges each item on its effective definition through `Access.checkAuthor` and resolves the effective target, so the real read changes what an apply refuses (an INVALID entry) and warns (`CONFIG_MISSING` in a change's `warnings`, tested today); `ApplySet.createActive` creates a referencing source paused. Also found: `Json.MAPPER` refuses JSON nested deeper than 500 (Jackson's default), so a stored definition whose settings nest deeper, which Go reads to 10,000, would read here as a corrupt row; the definition file's reader uses a mapper without that limit (`IngestionFile.DEEP`) | 2 (`LiveKinds` is done), 3 |
-| 5 | `runtime.go`, `lease.go`, `jobs.go`, `release.go`, `report.go`, the writes of `failures.go` (`StripNUL`; `IngestionFailure`/`Category` exist), `secretfetch.go`, `testrequest.go`, `activity.go`, `kinds.go`'s `rememberRequirements`, `FC_INGESTION_LEASE_SECONDS` (pass it to `IngestionRuntimeKinds`), `runtimeapi/*` but traces, `api/tests.go` (and `TestSourceAddressGuard`'s test half) | 2, 4 (the effective definition), the payload table (done) and `shared.secretref` (done) |
+| 4 | **done** (above) | 3 |
+| 5 | `runtime.go`, `lease.go`, `jobs.go`, `release.go`, `report.go`, the writes of `failures.go` (`StripNUL`; `IngestionFailure`/`Category` exist), the write half of `secretfetch.go` (`RecordSecretFetch`, the fetch metrics; the read is slice 4's), `testrequest.go`, `activity.go`, `kinds.go`'s `rememberRequirements`, `FC_INGESTION_LEASE_SECONDS` (pass it to `IngestionRuntimeKinds`), `runtimeapi/*` but traces, `api/tests.go` (and `TestSourceAddressGuard`'s test half), the four runtime tests of `runtimeapi/config_pg_test.go` slice 4 left. Slice 4 learned: the poll calls `ConfigEntries#resolveListed` (built and tested) so a runtime never sees a reference; the runtime's fetch of a bound secret needs Go's `FetchBoundSecretForIngestionRuntime` in platform config: `PlatformConfigRules#handedOut` (the one place a plaintext leaves, resolving a reference for the row's application and client) is private, so slice 5 adds the fetch beside the reveal there, keeping that rule (no audit row: a runtime's fetch is telemetry, the `ing_secret_fetches` row and a log line); the fetch checks the cautious `SecretSlots.secretNames` (Go's comment on `SecretNamesOf`), the pages and resume `secretNamesOf`; a test of an unsaved definition reads its entry when queued (`ConfigEntries#resolve`) | 2, 4 (done), the payload table (done) and `shared.secretref` (done) |
 | 6 | `trace.go`, `repository_trace.go`, `operations/trace.go`, `api/trace.go`, `runtimeapi/traces.go` | 5 |
 | 7 | `retention.go`, `unheld.go` (and the second `runtimeNotice` in `IngestionApi.runtimeNotices`), the metrics registry, the prune of `foreign_key_cleanup_pg_test.go` | 5, 6 |
