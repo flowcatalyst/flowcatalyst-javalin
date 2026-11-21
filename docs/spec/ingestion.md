@@ -11,14 +11,16 @@ Source of the behaviour: the Go platform, `internal/platform/ingestion` at `88b1
 `docs/go-mirror/2026-11-21-ingestion.md` lists every Go file and which slice takes it. **This spec
 covers slice 1 (the schema, the definition model with its validation, and the definition
 repository, §1–§6) and slice 2 (the permissions, roles and events, reach and authoring, the
-resolver, the operations, the routes and `FC_INGESTION_ENABLED`, §8).** Later slices extend it (§7). Rulings that hold for the whole port: ingestion is
+resolver, the operations, the routes and `FC_INGESTION_ENABLED`, §8), slice 3 (definition files
+and sets, §9, §10), slice 4 (config entries and bound secrets, §11) and slice 5a (the runtime API's
+register, poll, leases, reports and state, §12).** Later slices extend it (§7). Rulings that hold for the whole port: ingestion is
 internal (operators and applications' service accounts, no client users); vendor sources are
 build-time extensions of the ingestor, not built-in kinds; Java loaded into the ingestor runtime is
 our own code; an ingestion's secrets are platform-config `SECRET` values and may be external
 references (`docs/spec/platformconfig.md`, `docs/spec/secret-references.md`).
 
-The routes are mounted only while `FC_INGESTION_ENABLED` is on (§8.13); the tables, permissions,
-roles and event types exist either way.
+The routes are mounted only while `FC_INGESTION_ENABLED` is on (§8.13), the runtime API's (§12.7)
+included; the tables, permissions, roles and event types exist either way.
 
 ## 1. Parity is the contract
 
@@ -330,10 +332,9 @@ the same. Regenerate after a Go change to the model and see what moved.
 
 ## 7. Not here (later slices)
 
-The runtime API (poll,
-leases, fair share, report, state, jobs, secrets, tests, `FC_INGESTION_LEASE_SECONDS`), retention,
-traces, metrics and the unheld count (the other half of a runtime notice), the pages, the SDKs and
-`fcdev ingest`. Each will extend this spec.
+The rest of the runtime API (jobs, events, secrets, tests: slice 5b, §12.10; the register, poll,
+leases, fair share, report and state are §12), retention, traces, metrics and the unheld count (the
+other half of a runtime notice), the pages, the SDKs and `fcdev ingest`. Each will extend this spec.
 
 ## 8. Slice 2: permissions, reach, authoring, the resolver, operations and routes
 
@@ -433,9 +434,9 @@ a SERVICE principal or a holder of `delete` (owner ruling 2026-10-25, `INGESTION
 
 ### 8.6 What the live runtimes report (`IngestionRuntimeKinds`)
 
-Read side only. A runtime is live when `last_seen_at` is within the lease of now and it has not left
-since (`left_at` null or before `last_seen_at`); the lease is 3 minutes (Go `DefaultLease`) until the
-runtime API brings `FC_INGESTION_LEASE_SECONDS`. `kinds` is read as `encoding/json` reads
+A runtime's poll writes what it reports (§12.3). A runtime is live when `last_seen_at` is within the
+lease of now and it has not left since (`left_at` null or before `last_seen_at`); the lease is
+`FC_INGESTION_LEASE_SECONDS` (§12.8, 3 minutes by default). `kinds` is read as `encoding/json` reads
 `[]RuntimeKind` (keys ignoring case, unknown ignored, missing text `""`); a row that does not read is
 skipped with a throttled WARN. Rows are read in runtime id order (Go's query has none).
 
@@ -560,7 +561,7 @@ Not here: `/trace`, `/trace-log` (slice 6), `/api/ingestion-tests` (slice 5). Th
 ### 8.13 `FC_INGESTION_ENABLED`
 
 Default false for fc-server, true for fcdev (unless set), Go's defaults. On, the routes of §8.12,
-§10.6 and §11.7 are mounted; off, none is, so each answers 404 as an unknown route. `GET /api/config/platform` and
+§10.6, §11.7 and §12.7 are mounted; off, none is, so each answers 404 as an unknown route. `GET /api/config/platform` and
 `/api/public/platform` answer `features.ingestion` with the value (the console shows its ingestion
 pages only then). The permissions, roles, event types and tables exist either way.
 
@@ -1016,3 +1017,235 @@ lists); 14,283 pattern and text pairs (207 patterns at the RE2 and Java regex ed
 every problem word for word (the words of a number beyond a float64 compared without the number), every
 pattern refused where Go refuses it and matching where Go matches. Known: the integer `-0` reads as `0`
 (§3, one vector each).
+
+## 12. Slice 5a: the runtime API (register, poll, leases, reports, state)
+
+Source: Go `runtime.go`, `lease.go`, `release.go`, `report.go`, `activity.go`, the write half of
+`failures.go` (`StripNUL`), `kinds.go`'s `rememberRequirements` and `decodeCarried`, `repository.go`'s
+`WithLease`, the queries of `ingestion_runtime.sql`, `ingestion_fairshare.sql` and
+`ingestion_reads.sql` these use, `runtimeapi/api.go` and `dto.go` (poll, release, report, state),
+`auth.RequireIngestionRuntime`, and `internal/server`'s `FC_INGESTION_LEASE_SECONDS` with
+`CheckIngestionLease`. Slice 5b adds the jobs, events, secrets and test-connection calls (§12.10).
+
+### 12.1 The contract (`IngestionRuntime`)
+
+The contract version is **2**; the platform serves 2 and the one before it (1). A poll naming any
+other is 426 `CONTRACT_VERSION_UNSUPPORTED` "contract version N is not supported; the platform serves
+1 to 2", `details: {maxContractVersion: 2, minContractVersion: 1}` (Go's map, in key order), and
+registers nothing. Additive changes do not bump it: a newer runtime may add a field anywhere in its
+poll or report and it is ignored (the lockfile's `PollRequest`, `ReportRequest` and their items admit
+other properties: Go's `RelaxRequestBodiesDeep`).
+
+### 12.2 Who may call
+
+Every runtime route requires, in this order (403 each, Go's codes and words):
+
+1. `platform:ingestion:runtime:operate` (`PERMISSION_REQUIRED` "permission required: …"); the seeded
+   `platform:ingestion-runtime` role grants it and nothing else does;
+2. a service account (`INGESTION_RUNTIME_SERVICE_ACCOUNT_REQUIRED`; a user, or no principal type);
+3. at anchor tier (`INGESTION_RUNTIME_ANCHOR_REQUIRED`; a client- or partner-tier account);
+4. bound to no application (`INGESTION_RUNTIME_APPLICATION_BOUND`: not all applications and a
+   non-empty list; an account with no list passes whether it holds every application or none).
+
+Such an account reaches every client and every application (owner ruling R1): one fleet runs the
+whole platform's ingestions and the fair share spreads them over its instances. Its requests are
+answered for that reach (`runtimeReach`), never confined to a narrower one.
+
+**A runtime is the runtime id it sends.** All runtimes of a fleet hold the same kind of credentials;
+the platform tells them apart by `runtimeId` (and, when sent, `instanceId`, §12.4), not by the
+account. A runtime cannot read, write, report on, renew or release what another runtime id holds;
+nothing stops a runtime account from sending another runtime's id, which Go does not prevent either
+(ledger, slice 5a, decisions).
+
+### 12.3 The poll (`IngestionRuntimeRepository#poll`)
+
+`POST /api/ingestion-runtime/v1/poll` `{runtimeId, contractVersion, kinds?, builtinKinds?, url?,
+instanceId?}`, one transaction, timed by one clock (§12.6):
+
+1. the runtime's row is read and locked (`FOR UPDATE`); the instance guard (§12.4) may refuse here,
+   before anything is written;
+2. the row is upserted: `kinds` (as Go writes `[]RuntimeKind`: `kind`, then `description`,
+   `requiredPermission`, `settings` when set), `builtin_kinds` (`null` when the poll sent none; the
+   built-in kinds this platform knows of those it sent, without `custom`, unknown names or
+   repeats), `contract_version`, `url`, `instance_id` (also `null` when none was sent), `last_seen_at`
+   now, `left_at` cleared; `first_seen_at` only on insert;
+3. each extension kind's declared permission is remembered (`ing_kind_requirements`, the first report
+   of a kind in the poll; built-in and unnamed kinds not), so it holds while no runtime reporting the
+   kind is live (§8.6);
+4. the live ingestions are read: active, a live version, a client that is `ACTIVE`, in id order; a
+   row that does not read is left out (logged), never stopping the poll;
+5. each one that names a config entry is given its effective definition (§11.2), and left out
+   (not listed, leased or counted) while the entry is missing or invalid;
+6. the lease section, one poll at a time (`pg_advisory_xact_lock(hashtext('ingestion-leases'))`, Go's
+   key; a Go and a Java platform on one database serialise together; always after the runtime row's
+   lock): see §12.5;
+7. the answer: every shared (not single-owner) live ingestion of a kind the runtime carries, and the
+   polled ones whose lease it now holds.
+
+What a runtime carries is `SourceKinds.carriedKinds(kinds, builtinKinds)` (§2.2): an undeclared
+`builtinKinds` is the v2 baseline, a declared one exactly those built-ins (an empty list: none),
+plus every extension kind reported. A runtime never gets, leases or is counted for a kind it does not
+carry.
+
+The answer (`PollResponse`, field for field Go's): `asOf` (the time it was answered as of, six
+fractional digits), `leaseFor` (the lease as ISO 8601, `PT3M`), `ingestions` (`RuntimeIngestion`:
+`id, version, clientId, clientIdentifier, applicationCode, code, name, source, split, target,
+keepFailedPayloads`; the live version's effective definition in Go's JSON, never a config reference),
+`tests` (always `[]` until slice 5b), `traces` (left out until slice 6, Go's answer when none is open).
+
+### 12.4 The instance guard
+
+`instanceId` (`^[A-Za-z0-9-]{8,64}$`, new on every start of a runtime process) is optional. A runtime
+is live at `now` when it polled within one lease and has not said goodbye since
+(`last_seen_at > now − lease` and `left_at` null or before `last_seen_at`). A poll naming an instance
+while **another** instance is stored for the runtime id and that runtime is live is refused: 409
+`RUNTIME_ID_IN_USE` "runtime id <id> is in use by another live process", and writes nothing (not
+`last_seen_at`, not a lease). A poll naming none is not checked and stores none. A goodbye frees the id
+at once. A release naming an instance other than the stored one is refused the same way (no liveness
+condition: an imposter cannot release another process's leases).
+
+The row lock decides two processes polling as one id at once **when the id has a row**: exactly one is
+accepted. For an id never seen there is no row to lock, and both first polls may be accepted (the
+row's insert decides, not a lock; Go has the same gap); from the next poll on, the instance not stored
+is refused.
+
+### 12.5 Leases, fair share and placement
+
+A lease (`ing_leases`, one row per polled ingestion) is held by a runtime id until `expires_at`. Taking
+or renewing one is one statement (Go's `IngestionLeaseClaim`): it succeeds for the holder of an
+unexpired lease (a renewal: `acquired_at` kept) or for anyone once it has expired or there is none
+(`acquired_at` now); it always ends one lease from now and clears `released`. Two runtimes racing for
+one ingestion are serialised on its row, so exactly one affects it. A lease is **held** (state, reports)
+while it has not expired, released or not: a released lease still belongs to its holder, who may be
+finishing its last batch, and passes on only when it expires.
+
+| State at T (A the holder) | A claims | B claims | held by A | held by B | A's release | B's release |
+|---|---|---|---|---|---|---|
+| none | taken | taken | no | no | 0 | 0 |
+| held (ends after T) | renewed | refused, unchanged | yes | no | 1, ends at T | 0, unchanged |
+| released, ends after T | renewed, released cleared | refused | yes | no | 1 | 0 |
+| expired (ends before T), released or not | taken anew | taken | no | no | 1, end kept | 0 |
+| ends at T | taken anew | taken | no | no | 1 | 0 |
+
+In the lease section of a poll, per kind of polled (single-owner) ingestion:
+
+- **live carriers**: the runtimes that polled within one lease (after `now − lease`, not after `now`),
+  have not left since, and carry the kind, the asker included; a runtime whose stored kinds do not
+  read is left out (logged);
+- **share** = ⌈polled of the kind ÷ live carriers of it⌉ (a kind no live runtime carries counts one);
+- **returning**: a runtime that was not live before this poll (new, silent for a lease, gone with a
+  goodbye) claims at most min(share, ⌈polled ÷ carriers seen within the recent window⌉) **new**
+  leases of a kind in this poll; renewals are not capped. After an outage longer than a lease every
+  runtime returns at once, and the first would otherwise count only itself;
+- **avoid**: a polled ingestion this runtime reported `FAILED` or `FAILING` within the unhealthy
+  cooldown, while another live carrier of the kind has not: neither renewed nor claimed. One every
+  live carrier has failed stays where it is. A runtime has one state per ingestion, the latest:
+  `STARTED` again is not avoided;
+- **rescue**: an ingestion another runtime reported failing within the cooldown and this one has not:
+  renewed or claimed beyond the share, so one avoided elsewhere is never left unheld because every
+  healthy runtime is at its share.
+
+Order: renew what it holds that it rescues; renew the rest it holds while under its share; claim
+unleased ones under the share (or rescued ones beyond it), unless capped or avoided; then every lease
+of the runtime not renewed or claimed in this poll is marked released (it expires as it would, and
+only then passes on: a lease is never handed over directly).
+
+`POST /api/ingestion-runtime/v1/leases/release` `{runtimeId, instanceId?, ingestionIds (≤ 1000),
+goodbye}`, one transaction, runtime row then lease lock: the named leases the runtime id holds end
+now (one already expired keeps its earlier end) and are marked released, and their count is answered
+`{released}`; one it does not hold, or that does not exist, is ignored and not counted. `goodbye` sets
+`left_at` now: the runtime stops counting as live at once, for shares and the guard. Never 404 (a
+runtime reads a 404 as a platform without the call); a runtime id never seen is 200 `{released: 0}`
+and no row is created.
+
+### 12.6 Time
+
+Every decision about a lease is made as of one instant read once per transaction: the database's
+`now()` in production (replicas whose clocks disagree still agree on who holds what), a test's own
+time otherwise; to the microsecond. A time a runtime sends (a failure's `at`, a window's `from` and
+`lastPollAt`) more than **5 minutes** ahead of it is recorded as it.
+
+### 12.7 Routes (`IngestionRuntimeApi`) and reports
+
+| Method, path | Group | Answer |
+|---|---|---|
+| `POST /api/ingestion-runtime/v1/poll` | API_WRITE | 200 `PollResponse`; 409 `RUNTIME_ID_IN_USE`; 426 |
+| `POST /api/ingestion-runtime/v1/leases/release` | API_WRITE | 200 `ReleaseResponse`; 409 `RUNTIME_ID_IN_USE`; 400 `RELEASE_TOO_MANY` (behind the schema's `maxItems`) |
+| `POST /api/ingestion-runtime/v1/report` | API_WRITE, body ≤ `FC_INGESTION_REPORT_MAX_BYTES` | 204 |
+| `GET /api/ingestion-runtime/v1/state/{ingestionId}/{key}?runtimeId=` | API_READ | 200 `StateValue`; 404 `INGESTION_NOT_FOUND`, `STATE_NOT_FOUND` "nothing is stored under that key"; 409 `LEASE_NOT_HELD` |
+| `PUT /api/ingestion-runtime/v1/state/{ingestionId}/{key}?runtimeId=` | API_WRITE | 204; 404 `INGESTION_NOT_FOUND`; 409 `LEASE_NOT_HELD`; 400 `STATE_VALUE_TOO_LONG` |
+
+`LEASE_NOT_HELD` is "runtime <r> does not hold the lease of ingestion <i>". State (`ing_state`) is a
+polled source's small values (watermark, cursor): only the holder of an unexpired lease reads or
+writes them; the lease row is locked while a value is written, so it cannot pass on in between; the
+value stays for the next holder. `key` and `runtimeId` are `^[A-Za-z0-9._:-]{1,100}$`; a value is at
+most 4,000 characters (code points, not bytes).
+
+**A report** `{runtimeId, routes? (≤ 2000), metrics? (≤ 2000), failures? (≤ 500), tests? (≤ 20)}`,
+one transaction. Checked first, in Go's order, each 400 refusing the whole report: a window must end
+at or after it starts and last at most a day (`REPORT_WINDOW_INVALID` "a window ends after it starts
+and lasts at most a day: <ingestionId>"); a failure's category is `payload` (also when absent) or
+`rejected` (`REPORT_FAILURE_CATEGORY_INVALID`, behind the schema's enum); a test answer's step is at
+most 500 characters (`REPORT_STEP_TOO_LONG` "a step of test <id> is longer than 500 characters").
+Then each entry about an ingestion that does not exist (or does not read), that the caller does not
+reach, or whose polled source the runtime id does not hold the lease of, is **ignored**, not refused:
+a runtime that lost its lease may still be reporting the batch it finished. Shared sources have no
+lease and are recorded. Recorded:
+
+- a route state (`ing_route_states`, one per ingestion and runtime id: version, `STARTED | FAILING |
+  FAILED`, error ≤ 2000, now);
+- an exchange window (`ing_exchange_metrics`, keyed by ingestion, runtime id and window start; sent
+  again it **replaces** the counts, never adds; `window_secs` the whole seconds of the window; `polls`
+  clamped to 0..2³¹−1; `created_at` when the platform first wrote it);
+- a failure (`ing_failures`, a new `ifl` id: version, kind `REJECTED | NOT_DISPATCHED | SOURCE | AUTH`,
+  category, message ≤ 2000, `afterRecords` (0 when absent), the excerpt ≤ 2048 kept **only** for an
+  ingestion that keeps failed payloads, `occurred_at`, `created_at` now). A `rejected` one is a notice
+  on the ingestion until dismissed (§8.9).
+
+NUL characters in an error, a message, an excerpt or a kind are dropped (Postgres refuses them, and
+one would fail the whole report). Test answers are slice 5b's: until then no test request exists and
+an answer to one that does not exist is dropped, as Go drops it.
+
+What a runtime may send is bounded as Go bounds it, by the lockfile and the handlers: the counts
+above; `kinds` ≤ 100 (a kind `^[a-z0-9][a-z0-9-]*$` ≤ 50, description ≤ 500, permission ≤ 200),
+`builtinKinds` ≤ 50, `url` `^https?://[^\s]+$` ≤ 500, `runtimeId` and `instanceId` as above; bodies ≤
+1,000,000 bytes (a report ≤ 4 MiB by default). Go does not bound, and neither does this port: the length
+of an `ingestionId` in a report or release (only the body bounds it), a kind's `settings` (stored as
+sent), the number of distinct runtime ids or kind names a fleet may register (rows of `ing_runtimes`
+and `ing_kind_requirements`; slice 7's retention prunes runtimes unseen for a week), or how often a
+runtime reports.
+
+### 12.8 Settings (`IngestionRuntimeSettings`)
+
+Read once at startup, whether or not the routes are mounted:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `FC_INGESTION_LEASE_SECONDS` | 180 (unset, unparseable or ≤ 0) | how long a lease lasts without a renewal, and how long after its last poll a runtime is live (the poll, the runtime notice, the source kinds, the settings check); **below 120 the server does not start** ("FC_INGESTION_LEASE_SECONDS=N is too short: a lease is at least 120 seconds (the runtime polls every minute and must stop a single-owner route before its lease ends)") |
+| `FC_INGESTION_UNHEALTHY_COOLDOWN` | `10m` (unset, unparseable or not positive) | a Go duration: how long a failing route keeps an ingestion away from the runtime that reported it |
+| `FC_INGESTION_RECENT_WINDOW` | `10m` | a Go duration: the fleet a returning runtime's claims are capped by |
+| `FC_INGESTION_REPORT_MAX_BYTES` | 4,194,304 (unset, unparseable or ≤ 0) | the largest report body; larger is 413 `BODY_TOO_LARGE` |
+
+### 12.9 What the pages read, and verification
+
+`IngestionRuntimeRepository#routeStates` (one per runtime id, by runtime id; a status this build does
+not know is a corrupt row) and `#activityOf` (exchanges over the last day and week by window start,
+the newest window with an exchange, the newest poll end, the newest failure kept) are Go's
+`ListRouteStates` and `ActivityOf`. Go's routes do not answer them; its pages do, and the pages are
+not ported. The operator routes that show what runtimes report (§8.6: the runtime notice, the source
+kinds, the settings check of §11.4) read what a real poll writes.
+
+`tools/ingestion-go-vectors/gen-runtime.sh` copies Go's declarations word for word into the scratch
+module of §6 and writes `server/src/test/resources/ingestion/go-runtime-vectors.jsonl.gz` (1,542
+cases): contract versions −3..6 and the 426's words, the fair share over 0..40 polled and −1..12
+runtimes, liveness over three leases and last-seen and goodbye times around their edges, the
+clock-skew clamp, `StripNUL`, `knownBuiltins`, `CarriedKinds` over reported and declared kinds, and
+`leaseFor`. `IngestionRuntimeGoVectorsTest` holds this port to every answer.
+
+### 12.10 Not here (slice 5b)
+
+The jobs call (`POST …/ingestions/{id}/jobs`, `ing_job_keys`), events a runtime makes (through the
+payload table), the fetch of a bound secret (`GET …/ingestions/{id}/secrets/{name}`,
+`ing_secret_fetches` writes, the refused-fetch audit), test connection (`/api/ingestion-tests`, the
+poll's `tests`, a report's `tests`), and `FC_INGESTION_JOBS_MAX_BYTES`. The code marks each place
+5b fills with `INGESTION-5B`.

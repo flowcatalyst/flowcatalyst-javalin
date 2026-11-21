@@ -453,11 +453,21 @@ public final class Platform {
         var platformConfigRepo = new PlatformConfigRepository(pool, Encryption.fromKeys(env.appKey(), env.appKeyPrevious()));
         var platformConfigRules = new PlatformConfigRules(platformConfigRepo, clientRepo,
                 java.util.Optional.of(new AuditLogRepository(pool)), Clock.systemUTC(), secretReferences);
+        // The runtime API's settings (FC_INGESTION_LEASE_SECONDS and the rest, ingestion.md §12.8)
+        // are read whether or not the routes are mounted: a lease below two minutes is a startup
+        // error either way, as Go's CheckIngestionLease is.
+        var ingestionRuntime = io.flowcatalyst.platform.ingestion.IngestionRuntimeSettings.fromEnv(env.reader());
         if (env.ingestionEnabled()) {
             var ingestions = ingestionState(pool, uow, applicationRepo, clientRepo, dispatchPoolRepo,
                     connectionRepo, new ServiceAccountRepository(pool, Encryption.fromKeys(env.appKey(), env.appKeyPrevious())),
-                    eventTypeRepo, platformConfigRules);
+                    eventTypeRepo, platformConfigRules, ingestionRuntime);
             IngestionApi.register(routes, ingestions);
+            // The runtime API (ingestion.md §12.7): poll, release, report, state.
+            io.flowcatalyst.platform.ingestion.api.IngestionRuntimeApi.register(routes,
+                    io.flowcatalyst.platform.ingestion.api.IngestionRuntimeApi.State.of(
+                            new io.flowcatalyst.platform.ingestion.IngestionRuntimeRepository(pool, ingestions.services().repo(),
+                                    ingestions.services().configs()),
+                            ingestions.services().repo(), ingestionRuntime, uow));
             // A set keeps what each apply was given in the artifact store (FC_FN_ARTIFACT_STORE,
             // beside the function artifacts; spec ingestion.md §10.4). Without one, an apply that
             // would record itself and every read of an archive answer 500
@@ -966,8 +976,10 @@ public final class Platform {
                                              ApplicationRepository apps, ClientRepository clients,
                                              DispatchPoolRepository pools, ConnectionRepository connections,
                                              ServiceAccountRepository serviceAccounts, EventTypeRepository eventTypes,
-                                             PlatformConfigRules platformConfig) {
-        var runtimeKinds = new io.flowcatalyst.platform.ingestion.IngestionRuntimeKinds(pool);
+                                             PlatformConfigRules platformConfig,
+                                             io.flowcatalyst.platform.ingestion.IngestionRuntimeSettings runtime) {
+        // Live runtimes are those that polled within one lease (FC_INGESTION_LEASE_SECONDS).
+        var runtimeKinds = new io.flowcatalyst.platform.ingestion.IngestionRuntimeKinds(pool, runtime.lease(), Clock.systemUTC());
         var resolver = new io.flowcatalyst.platform.ingestion.IngestionResolver(apps, clients, pools, connections,
                 serviceAccounts, eventTypes);
         var repo = new io.flowcatalyst.platform.ingestion.IngestionRepository(pool);

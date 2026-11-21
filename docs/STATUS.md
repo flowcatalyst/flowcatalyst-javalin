@@ -6,12 +6,31 @@
 > fcdev, `x-sdk`, requeue-by-filter) and how to resume are in `docs/go-mirror/PENDING.md`.
 > Read it before assuming Java matches Go `main`. The payload table (below) was mirrored as the
 > owner's exception, and after it the stale-claim takeover, the payload edit, a function's
-> `dispatch.create`, the platform-config secrets, external secret references and the first four slices
+> `dispatch.create`, the platform-config secrets, external secret references and slices 1 to 5a
 > of ingestion (below); the rest stays paused.
 
 Updated whenever a unit lands. A fresh session (human or agent) should be
 able to resume from this file + `CONVENTIONS.md` + `docs/backlog.md` +
 `docs/process/agent-prompts.md` without re-deriving anything.
+
+## Ingestion, slice 5a: the runtime API's registration, poll, leases, reports and state (2026-11-21)
+
+Spec `docs/spec/ingestion.md` §12; ledger `docs/go-mirror/2026-11-21-ingestion.md` §"Slice 5a" (with
+§"Slice 5b: the plan"). `IngestionRuntimeRepository`: the poll (the runtime row locked and upserted,
+the kinds' permissions remembered, the live ingestions with their config entries applied, then under
+Go's advisory lock the per-kind fair share, the cap on a runtime returning after a gap, health-aware
+placement, renew-and-claim and the release of the rest), the instance guard, the lease release and
+goodbye, polled-source state, reports (route states, idempotent exchange windows, failures with the
+excerpt rule, NUL dropped, future times clamped), route states and activity; every lease decision
+timed by the database's clock. `IngestionRuntimeApi`: poll (426 for an unsupported contract),
+`leases/release`, `report` (4 MiB), state get and put, for a runtime's service account only (the
+runtime permission, a service account, anchor tier, no application). `FC_INGESTION_LEASE_SECONDS`
+(180; below 120 the server does not start), `FC_INGESTION_UNHEALTHY_COOLDOWN`,
+`FC_INGESTION_RECENT_WINDOW`, `FC_INGESTION_REPORT_MAX_BYTES`. Held to Go's own answers by a fourth
+vector file for the pure rules and by Go's tests, ported test for test, for the rest. Lock: 213 paths,
+286 operations. No migration. Left for 5b: jobs, events, the secret fetch, test connection (marked
+`INGESTION-5B` in the code). Open with the owner: how a runtime is identified (a self-named id), the
+new-id race, pruning kind requirements.
 
 ## Ingestion, slice 4: config entries and the secrets an ingestion binds (2026-11-21)
 

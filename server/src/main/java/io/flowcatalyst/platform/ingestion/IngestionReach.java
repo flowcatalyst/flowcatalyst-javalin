@@ -25,6 +25,12 @@ public final class IngestionReach {
         checkApplicationReach(ac, i.applicationId());
     }
 
+    /// Whether [#checkReach] lets `ac` act on `i`, for a caller that leaves
+    /// out what it does not reach instead of refusing (a runtime's report).
+    public static boolean reaches(AuthContext ac, Ingestion i) {
+        return Checks.canAccessScope(ac, i.clientId()) && ac.canAccessApplication(i.applicationId());
+    }
+
     /// The application axis of [#checkReach], for a create that has resolved
     /// its application but has no ingestion yet: 403 `SCOPE_FORBIDDEN` "no
     /// access to this ingestion's application".

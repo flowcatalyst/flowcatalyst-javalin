@@ -126,6 +126,15 @@ The pause still holds for everything in the sections below this one.
   vector file. Left for the later slices: the runtime's fetch of a bound secret and its
   `ing_secret_fetches` writes, the poll's use of `resolveListed`, tests of an unsaved definition (slice
   5). Nothing else on this page was resumed by it.
+- **Ingestion, slice 5a: the runtime API's registration, poll, leases, fair share, release, reports
+  and state** (Go `runtime.go`, `lease.go`, `release.go`, `report.go`, `activity.go`, the writes of
+  `failures.go`, `kinds.go`'s `rememberRequirements`, `runtimeapi/api.go` and `dto.go` but jobs,
+  secrets, tests and traces, `auth.RequireIngestionRuntime`, `FC_INGESTION_LEASE_SECONDS` and the
+  other `FC_INGESTION_*` settings these read), `2026-11-21-ingestion.md` §"Slice 5a". Five routes
+  copied from Go's lock (`LockfileTest` 213 paths, 286 operations); no migration; held to Go's own
+  answers by a fourth vector file. Left for slice 5b: jobs, events, the secret fetch and test
+  connection (the code marks each place `INGESTION-5B`); traces stay slice 6, the unheld count slice
+  7. Nothing else on this page was resumed by it.
 - Earlier, also outside the batches below: dispatch-job `connectionId` and idempotency keys (Go
   `c33249ee`, migrations 082 and 099 = Java V34, V35), `2026-11-06-dispatch-job-connection-idempotency.md`;
   Go's 2026-11-10 fixes (`FLOWCATALYST_APP_KEY_PREVIOUS` a list; the three statements of Go 114

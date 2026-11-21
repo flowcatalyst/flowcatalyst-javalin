@@ -40,9 +40,11 @@ class LockfileTest {
         // +7 paths / +7 operations for slice 3 (the definition file and the six set routes).
         // +2 paths / +4 operations for slice 4: /api/ingestions/{id}/config (get, put, delete) and
         // /api/ingestions/{id}/secrets, with their eight schemas, copied from Go's lock without x-sdk.
-        assertThat(lock.pathCount()).isEqualTo(209);
+        // +4 paths / +5 operations for slice 5a, the runtime API's poll, lease release, report and
+        // state (get, put), with their fourteen schemas, copied from Go's lock.
+        assertThat(lock.pathCount()).isEqualTo(213);
         var ops = lock.operations();
-        assertThat(ops).hasSize(281);
+        assertThat(ops).hasSize(286);
         assertThat(ops).anyMatch(o -> o.method().equals("GET") && o.path().equals("/api/event-types"));
         assertThat(ops).anyMatch(o -> o.path().contains("{id}"));
         assertThat(lock.json().path("openapi").asText()).startsWith("3.");

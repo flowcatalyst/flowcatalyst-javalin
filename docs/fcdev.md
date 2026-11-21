@@ -195,6 +195,9 @@ falls back to the built-in default), and an explicit flag wins. Booleans are
 | `--router` | `FC_ROUTER_ENABLED` | `true` |
 | `--mcp` | `FC_MCP_ENABLED` | `false` |
 | — | `FC_INGESTION_ENABLED` | `true` (fc-server: `false`); the ingestion routes, `docs/spec/ingestion.md` §8.13 |
+| — | `FC_INGESTION_LEASE_SECONDS` | `180`; a polled ingestion's lease and a runtime's liveness; below `120` the server does not start (`docs/spec/ingestion.md` §12.8) |
+| — | `FC_INGESTION_UNHEALTHY_COOLDOWN`, `FC_INGESTION_RECENT_WINDOW` | `10m` each (Go durations); the runtime poll's placement windows (§12.5, §12.8) |
+| — | `FC_INGESTION_REPORT_MAX_BYTES` | `4194304`; the largest runtime report body (§12.7) |
 | `--pid-file` | `FC_DEV_PID_FILE` | `<userDataDir>/flowcatalyst/fcdev.pid` |
 
 What `start` does, in order (`StartCommand`):

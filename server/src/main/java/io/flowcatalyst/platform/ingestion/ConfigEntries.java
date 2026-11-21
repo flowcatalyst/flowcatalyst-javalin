@@ -398,9 +398,16 @@ public final class ConfigEntries {
     /// effective definition, and is left out while the entry is missing or
     /// invalid. A runtime never sees a reference. For the runtime API.
     public List<Listed> resolveListed(List<Listed> items) {
+        return resolveListed(dsl, items);
+    }
+
+    /// [#resolveListed(List)] read through `t`: the poll reads the entries in
+    /// its own transaction, as Go's does, so what it lists and leases is what
+    /// one snapshot of the entries says.
+    public List<Listed> resolveListed(DSLContext t, List<Listed> items) {
         if (items.stream().noneMatch(l -> l.ingestion().definition().source() instanceof Source.Configured)) return items;
         Map<Coordinate, ConfigEntry> entries = new HashMap<>();
-        for (var r : dsl.select(C.APPLICATION_CODE, C.CLIENT_ID, C.PROPERTY, C.VALUE_TYPE, C.VALUE, C.UPDATED_AT).from(C)
+        for (var r : t.select(C.APPLICATION_CODE, C.CLIENT_ID, C.PROPERTY, C.VALUE_TYPE, C.VALUE, C.UPDATED_AT).from(C)
                 .where(C.SECTION.eq(SECTION).and(C.SCOPE.eq("CLIENT")).and(C.CLIENT_ID.isNotNull())).fetch()) {
             entries.put(new Coordinate(r.value1(), r.value2(), r.value3()), entryOf(r.value4(), r.value5(), r.value6()));
         }

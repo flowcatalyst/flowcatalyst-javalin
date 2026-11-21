@@ -229,6 +229,56 @@ public final class IngestionRepository implements Persist<Ingestion> {
         return new Page(items, next);
     }
 
+    /// The ingestions runtimes run (Go `liveIngestions`), read through `t`, the
+    /// poll's transaction: active, with a live version, of a client that is
+    /// active (a suspended or deactivated client's ingestions run nowhere),
+    /// confined to the caller's reach, in id order. A row that does not read
+    /// is left out (logged by the reader): one bad row must not stop every
+    /// runtime.
+    public List<ListItem> liveIngestions(DSLContext t, Visibility clients, Applications applications) {
+        List<Condition> where = new ArrayList<>();
+        where.add(I.ACTIVE.isTrue().and(I.VERSION.gt(0)));
+        where.add(TNT_CLIENTS.STATUS.eq("ACTIVE"));
+        where.add(VisibilitySql.toCondition(clients, I.CLIENT_ID));
+        switch (applications) {
+            case Applications.All _ -> {
+            }
+            case Applications.Only only -> where.add(I.APPLICATION_ID.in(only.applicationIds()));
+        }
+        var rows = t.select(I.asterisk(), APP_APPLICATIONS.CODE, TNT_CLIENTS.IDENTIFIER)
+                .from(I)
+                .join(APP_APPLICATIONS).on(APP_APPLICATIONS.ID.eq(I.APPLICATION_ID))
+                .join(TNT_CLIENTS).on(TNT_CLIENTS.ID.eq(I.CLIENT_ID))
+                .where(where)
+                .orderBy(I.ID)
+                .fetch();
+        List<ListItem> out = new ArrayList<>(rows.size());
+        for (Record r : rows) {
+            try {
+                out.add(new ListItem(toEntity(r.into(I)), r.get(APP_APPLICATIONS.CODE), r.get(TNT_CLIENTS.IDENTIFIER)));
+            } catch (CorruptIngestionException e) {
+                // logged by the reader; the other ingestions are listed
+            }
+        }
+        return out;
+    }
+
+    /// The ingestions with these ids that read (Go `IngestionFindByIDs` with
+    /// `rowToIngestion`'s skip), through `t`: a report names them, and one
+    /// row that does not read must not lose the rest of the report.
+    public List<Ingestion> findReadableByIds(DSLContext t, java.util.Collection<String> ids) {
+        if (ids.isEmpty()) return List.of();
+        List<Ingestion> out = new ArrayList<>();
+        for (IngIngestionsRecord row : t.selectFrom(I).where(I.ID.in(ids)).fetch()) {
+            try {
+                out.add(toEntity(row));
+            } catch (CorruptIngestionException e) {
+                // logged by the reader
+            }
+        }
+        return out;
+    }
+
     private static String escapeLike(String s) {
         return s.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
     }

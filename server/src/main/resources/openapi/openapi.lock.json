@@ -4249,6 +4249,120 @@
         ],
         "type": "object"
       },
+      "ExchangeWindow": {
+        "additionalProperties": true,
+        "properties": {
+          "completed": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "dispatchJobs": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "failed": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "from": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "ingestionId": {
+            "type": "string"
+          },
+          "lastPollAt": {
+            "description": "When the last poll in the window ended",
+            "format": "date-time",
+            "type": "string"
+          },
+          "polls": {
+            "description": "Polls finished in the window, empty ones included",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "records": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "to": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ingestionId",
+          "from",
+          "to",
+          "completed",
+          "failed",
+          "records",
+          "dispatchJobs"
+        ],
+        "type": "object"
+      },
+      "Failure": {
+        "additionalProperties": true,
+        "properties": {
+          "afterRecords": {
+            "description": "How many of the payload's records were read before it failed",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "category": {
+            "description": "payload (the default): a record or payload the runtime could not take. rejected: the platform refused the runtime's jobs request permanently; the ingestion shows it as a notice until someone dismisses it.",
+            "enum": [
+              "payload",
+              "rejected"
+            ],
+            "type": "string"
+          },
+          "excerpt": {
+            "description": "The start of what it failed on; the platform keeps it only for an ingestion that keeps failed payloads",
+            "maxLength": 2048,
+            "type": "string"
+          },
+          "ingestionId": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "REJECTED",
+              "NOT_DISPATCHED",
+              "SOURCE",
+              "AUTH"
+            ],
+            "type": "string"
+          },
+          "message": {
+            "maxLength": 2000,
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ingestionId",
+          "version",
+          "at",
+          "kind",
+          "message"
+        ],
+        "type": "object"
+      },
       "FieldError": {
         "additionalProperties": false,
         "properties": {
@@ -6372,6 +6486,116 @@
         ],
         "type": "object"
       },
+      "PollRequest": {
+        "additionalProperties": true,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/PollRequest.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "builtinKinds": {
+            "description": "The built-in source kinds the runtime carries (http, sftp, s3, sqs, rabbitmq, database-poll, api-poll); absent is all of them. Only ingestions of a kind the runtime carries are listed to it, and a polled kind's fair share counts only the runtimes that carry it.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "contractVersion": {
+            "description": "The contract version the runtime speaks; the platform serves the current one and the one before it",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "instanceId": {
+            "description": "The runtime process, new on every start (a random UUID). While another instance that polled as this runtimeId is live (polled within one lease and has not said goodbye since), the poll is refused with 409 RUNTIME_ID_IN_USE and changes nothing. Absent: no check.",
+            "pattern": "^[A-Za-z0-9-]{8,64}$",
+            "type": "string"
+          },
+          "kinds": {
+            "description": "The kinds the runtime's extensions add (and camel-route)",
+            "items": {
+              "$ref": "#/components/schemas/RuntimeKind"
+            },
+            "maxItems": 100,
+            "type": "array"
+          },
+          "runtimeId": {
+            "description": "The asking runtime; unique among running runtimes",
+            "pattern": "^[A-Za-z0-9._:-]{1,100}$",
+            "type": "string"
+          },
+          "url": {
+            "description": "Where the runtime can be reached; informational, the platform never calls it",
+            "maxLength": 500,
+            "pattern": "^https?://[^\\s]+$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "runtimeId",
+          "contractVersion"
+        ],
+        "type": "object"
+      },
+      "PollResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/PollResponse.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "asOf": {
+            "description": "When the platform read them",
+            "format": "date-time",
+            "type": "string"
+          },
+          "ingestions": {
+            "description": "Live versions only: every shared ingestion of a kind the runtime carries, and the polled ones whose lease it holds",
+            "items": {
+              "$ref": "#/components/schemas/RuntimeIngestion"
+            },
+            "type": "array"
+          },
+          "leaseFor": {
+            "examples": [
+              "PT3M"
+            ],
+            "type": "string"
+          },
+          "tests": {
+            "description": "Pending test requests for kinds the runtime carries",
+            "items": {
+              "$ref": "#/components/schemas/RuntimeTest"
+            },
+            "type": "array"
+          },
+          "traces": {
+            "description": "The open trace windows (hardStop in the future) of the ingestions listed above, for this runtime; absent when none. A windowId seen for the first time starts the runtime's own window of windowSecs, ending no later than hardStop; the same windowId again changes nothing; a different one replaces the window; an ingestion no longer listed has none.",
+            "items": {
+              "$ref": "#/components/schemas/RuntimeTrace"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "asOf",
+          "leaseFor",
+          "ingestions",
+          "tests"
+        ],
+        "type": "object"
+      },
       "PoolConfig": {
         "additionalProperties": false,
         "properties": {
@@ -7530,6 +7754,121 @@
         ],
         "type": "object"
       },
+      "ReleaseRequest": {
+        "additionalProperties": true,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/ReleaseRequest.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "goodbye": {
+            "description": "The runtime is shutting down: it stops counting as live at once, for fair shares and for the instance guard.",
+            "type": "boolean"
+          },
+          "ingestionIds": {
+            "description": "Single-owner ingestions whose routes have stopped; their leases end now. One the runtime does not hold is ignored.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 1000,
+            "type": "array"
+          },
+          "instanceId": {
+            "description": "The runtime process, as on poll. When it differs from the instance stored for runtimeId the release is refused with 409 RUNTIME_ID_IN_USE and changes nothing.",
+            "pattern": "^[A-Za-z0-9-]{8,64}$",
+            "type": "string"
+          },
+          "runtimeId": {
+            "description": "The releasing runtime",
+            "pattern": "^[A-Za-z0-9._:-]{1,100}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "runtimeId",
+          "ingestionIds",
+          "goodbye"
+        ],
+        "type": "object"
+      },
+      "ReleaseResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/ReleaseResponse.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "released": {
+            "description": "How many of the named leases the runtime held and now has ended",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "released"
+        ],
+        "type": "object"
+      },
+      "ReportRequest": {
+        "additionalProperties": true,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/ReportRequest.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "failures": {
+            "items": {
+              "$ref": "#/components/schemas/Failure"
+            },
+            "maxItems": 500,
+            "type": "array"
+          },
+          "metrics": {
+            "items": {
+              "$ref": "#/components/schemas/ExchangeWindow"
+            },
+            "maxItems": 2000,
+            "type": "array"
+          },
+          "routes": {
+            "items": {
+              "$ref": "#/components/schemas/RouteState"
+            },
+            "maxItems": 2000,
+            "type": "array"
+          },
+          "runtimeId": {
+            "pattern": "^[A-Za-z0-9._:-]{1,100}$",
+            "type": "string"
+          },
+          "tests": {
+            "items": {
+              "$ref": "#/components/schemas/TestAnswer"
+            },
+            "maxItems": 20,
+            "type": "array"
+          }
+        },
+        "required": [
+          "runtimeId"
+        ],
+        "type": "object"
+      },
       "RequestDTO": {
         "additionalProperties": false,
         "properties": {
@@ -7900,6 +8239,38 @@
         ],
         "type": "object"
       },
+      "RouteState": {
+        "additionalProperties": true,
+        "properties": {
+          "error": {
+            "maxLength": 2000,
+            "type": "string"
+          },
+          "ingestionId": {
+            "type": "string"
+          },
+          "status": {
+            "description": "STARTED is running, FAILING is running but the source keeps failing, FAILED could not be built or started",
+            "enum": [
+              "STARTED",
+              "FAILING",
+              "FAILED"
+            ],
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ingestionId",
+          "version",
+          "status"
+        ],
+        "type": "object"
+      },
       "RouterConfig": {
         "additionalProperties": false,
         "properties": {
@@ -7928,6 +8299,136 @@
         "required": [
           "processingPools",
           "queues"
+        ],
+        "type": "object"
+      },
+      "RuntimeIngestion": {
+        "additionalProperties": false,
+        "properties": {
+          "applicationCode": {
+            "type": "string"
+          },
+          "clientId": {
+            "type": "string"
+          },
+          "clientIdentifier": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "keepFailedPayloads": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "source": {},
+          "split": {},
+          "target": {
+            "$ref": "#/components/schemas/Target"
+          },
+          "version": {
+            "description": "The live version; a runtime rebuilds the route when it differs",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "clientId",
+          "clientIdentifier",
+          "applicationCode",
+          "code",
+          "name",
+          "source",
+          "split",
+          "target",
+          "keepFailedPayloads"
+        ],
+        "type": "object"
+      },
+      "RuntimeKind": {
+        "additionalProperties": true,
+        "properties": {
+          "description": {
+            "maxLength": 500,
+            "type": "string"
+          },
+          "kind": {
+            "maxLength": 50,
+            "pattern": "^[a-z0-9][a-z0-9-]*$",
+            "type": "string"
+          },
+          "requiredPermission": {
+            "maxLength": 200,
+            "type": "string"
+          },
+          "settings": {}
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object"
+      },
+      "RuntimeTest": {
+        "additionalProperties": false,
+        "properties": {
+          "expiresAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "description": "Answer it in the next report under tests",
+            "type": "string"
+          },
+          "ingestion": {
+            "$ref": "#/components/schemas/RuntimeIngestion"
+          }
+        },
+        "required": [
+          "id",
+          "expiresAt",
+          "ingestion"
+        ],
+        "type": "object"
+      },
+      "RuntimeTrace": {
+        "additionalProperties": false,
+        "properties": {
+          "hardStop": {
+            "description": "The runtime never captures past this, and the platform refuses records dated after it (plus a short grace)",
+            "format": "date-time",
+            "type": "string"
+          },
+          "ingestionId": {
+            "type": "string"
+          },
+          "sampleEverySecs": {
+            "description": "The runtime starts a capture of this ingestion at most this often",
+            "format": "int64",
+            "type": "integer"
+          },
+          "windowId": {
+            "description": "A new id every time tracing is switched on",
+            "type": "string"
+          },
+          "windowSecs": {
+            "description": "How long the runtime captures, counted from when it first sees this windowId",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ingestionId",
+          "windowId",
+          "windowSecs",
+          "sampleEverySecs",
+          "hardStop"
         ],
         "type": "object"
       },
@@ -8721,6 +9222,28 @@
           "schema",
           "status",
           "createdAt"
+        ],
+        "type": "object"
+      },
+      "StateValue": {
+        "additionalProperties": true,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/schemas/StateValue.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "value": {
+            "maxLength": 4000,
+            "type": "string"
+          }
+        },
+        "required": [
+          "value"
         ],
         "type": "object"
       },
@@ -9855,6 +10378,48 @@
         "required": [
           "code",
           "batchSize"
+        ],
+        "type": "object"
+      },
+      "TestAnswer": {
+        "additionalProperties": true,
+        "properties": {
+          "excerpt": {
+            "description": "The start of the answer; the platform keeps it only if the tested definition keeps failed payloads",
+            "maxLength": 2048,
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "outcome": {
+            "enum": [
+              "RESULTS",
+              "NO_RESULTS",
+              "REFUSED",
+              "FAILED",
+              "NOT_SUPPORTED"
+            ],
+            "type": "string"
+          },
+          "records": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "steps": {
+            "description": "What happened, step by step, for a person; no secret or token",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "outcome",
+          "steps"
         ],
         "type": "object"
       },
@@ -17294,6 +17859,297 @@
         "summary": "Delete an IDP role mapping",
         "tags": [
           "idp-role-mappings"
+        ]
+      }
+    },
+    "/api/ingestion-runtime/v1/leases/release": {
+      "post": {
+        "operationId": "ingestionRuntimeReleaseLeases",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReleaseRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReleaseResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "summary": "A runtime hands back the leases of single-owner routes it has stopped, and says goodbye at shutdown (ingestion runtime only)",
+        "tags": [
+          "ingestion-runtime"
+        ]
+      }
+    },
+    "/api/ingestion-runtime/v1/poll": {
+      "post": {
+        "operationId": "ingestionRuntimePoll",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PollRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PollResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "426": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Upgrade Required"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "summary": "A runtime asks what it should run (ingestion runtime only)",
+        "tags": [
+          "ingestion-runtime"
+        ]
+      }
+    },
+    "/api/ingestion-runtime/v1/report": {
+      "post": {
+        "operationId": "ingestionRuntimeReport",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "A runtime reports route states, exchange windows, failures and test answers (ingestion runtime only)",
+        "tags": [
+          "ingestion-runtime"
+        ]
+      }
+    },
+    "/api/ingestion-runtime/v1/state/{ingestionId}/{key}": {
+      "get": {
+        "operationId": "ingestionRuntimeGetState",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ingestionId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9._:-]{1,100}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The asking runtime, which must hold the ingestion's lease",
+            "explode": false,
+            "in": "query",
+            "name": "runtimeId",
+            "required": true,
+            "schema": {
+              "description": "The asking runtime, which must hold the ingestion's lease",
+              "pattern": "^[A-Za-z0-9._:-]{1,100}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StateValue"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Read a value a polled source keeps (lease holder only)",
+        "tags": [
+          "ingestion-runtime"
+        ]
+      },
+      "put": {
+        "operationId": "ingestionRuntimePutState",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ingestionId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9._:-]{1,100}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The writing runtime, which must hold the ingestion's lease",
+            "explode": false,
+            "in": "query",
+            "name": "runtimeId",
+            "required": true,
+            "schema": {
+              "description": "The writing runtime, which must hold the ingestion's lease",
+              "pattern": "^[A-Za-z0-9._:-]{1,100}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StateValue"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Store a value a polled source keeps (lease holder only)",
+        "tags": [
+          "ingestion-runtime"
         ]
       }
     },

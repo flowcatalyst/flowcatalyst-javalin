@@ -29,12 +29,13 @@ import static io.flowcatalyst.db.generated.Tables.ING_KIND_REQUIREMENTS;
 import static io.flowcatalyst.db.generated.Tables.ING_RUNTIMES;
 
 /// What the live runtimes say about source kinds (`docs/spec/ingestion.md`
-/// §8.6), read from `ing_runtimes` and `ing_kind_requirements`. Read side
-/// only: the runtime API (a later slice) writes both.
+/// §8.6), read from `ing_runtimes` and `ing_kind_requirements`; the poll
+/// ([IngestionRuntimeRepository#poll]) writes both, the requirements through
+/// [#rememberRequirements].
 ///
 /// A runtime is live when it polled within one lease and has not said goodbye
-/// since; the lease is [#DEFAULT_LEASE] until the runtime API brings
-/// `FC_INGESTION_LEASE_SECONDS`. A row whose `kinds` do not read is skipped
+/// since; the lease is `FC_INGESTION_LEASE_SECONDS` ([IngestionRuntimeSettings],
+/// [#DEFAULT_LEASE] when not given). A row whose `kinds` do not read is skipped
 /// and logged: one runtime's bad report must not hide the others.
 public final class IngestionRuntimeKinds implements IngestionAuthoring.KindRequirements {
 
@@ -42,7 +43,7 @@ public final class IngestionRuntimeKinds implements IngestionAuthoring.KindRequi
     private static final LogThrottle UNREADABLE = new LogThrottle(Duration.ofMinutes(1));
 
     /// How long a runtime counts as live after its last poll (Go `DefaultLease`).
-    public static final Duration DEFAULT_LEASE = Duration.ofMinutes(3);
+    public static final Duration DEFAULT_LEASE = IngestionRuntime.DEFAULT_LEASE;
 
     private final DSLContext dsl;
     private final Duration lease;
@@ -85,6 +86,36 @@ public final class IngestionRuntimeKinds implements IngestionAuthoring.KindRequi
             }
         }
         return out;
+    }
+
+    /// The lease these reads count a runtime as live for.
+    public Duration lease() {
+        return lease;
+    }
+
+    /// Records, for each extension kind the runtime reported, the permission
+    /// it declared (`""` for none), Go `rememberRequirements`:
+    /// [#requiredPermission] falls back to it while no runtime that reports the
+    /// kind is live. Built-in kinds, unnamed kinds and a kind named twice are
+    /// recorded once or not at all. Through `t`, the poll's transaction.
+    static void rememberRequirements(DSLContext t, String runtimeId, List<RuntimeKind> reported, java.time.OffsetDateTime now) {
+        var R = ING_KIND_REQUIREMENTS;
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        for (RuntimeKind k : reported) {
+            if (k.kind().isEmpty() || BuiltInKind.isBuiltIn(k.kind()) || !seen.add(k.kind())) continue;
+            t.insertInto(R).set(R.KIND, k.kind()).set(R.REQUIRED_PERMISSION, k.requiredPermission())
+                    .set(R.RUNTIME_ID, runtimeId).set(R.UPDATED_AT, now)
+                    .onConflict(R.KIND).doUpdate()
+                    .set(R.REQUIRED_PERMISSION, DSL.excluded(R.REQUIRED_PERMISSION))
+                    .set(R.RUNTIME_ID, DSL.excluded(R.RUNTIME_ID))
+                    .set(R.UPDATED_AT, DSL.excluded(R.UPDATED_AT))
+                    .execute();
+        }
+    }
+
+    /// What one `ing_runtimes` row says its runtime carries (Go `decodeCarried`).
+    static List<String> decodeCarried(JSONB kinds, JSONB builtin) throws Unreadable {
+        return SourceKinds.carriedKinds(readKinds(kinds), readBuiltin(builtin));
     }
 
     /// The kinds the live runtimes report, one entry per kind: the first
@@ -179,7 +210,20 @@ public final class IngestionRuntimeKinds implements IngestionAuthoring.KindRequi
     /// an array of objects whose text fields are text (a missing one is `""`),
     /// keys matched ignoring case, anything else ignored. `null` is no kinds.
     static List<RuntimeKind> readKinds(JSONB column) throws Unreadable {
-        JsonNode root = tree(column);
+        return readKinds(tree(column));
+    }
+
+    /// The `kinds` of a poll, read as the stored column is ([#readKinds]); empty
+    /// when they do not read so.
+    public static Optional<List<RuntimeKind>> readReported(JsonNode kinds) {
+        try {
+            return Optional.of(readKinds(kinds));
+        } catch (Unreadable e) {
+            return Optional.empty();
+        }
+    }
+
+    private static List<RuntimeKind> readKinds(JsonNode root) throws Unreadable {
         if (root == null || root.isNull()) return List.of();
         if (!root.isArray()) throw new Unreadable("kinds: not an array");
         List<RuntimeKind> out = new ArrayList<>();

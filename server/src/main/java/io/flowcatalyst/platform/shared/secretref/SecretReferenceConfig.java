@@ -95,8 +95,9 @@ public record SecretReferenceConfig(List<String> allow, Duration ttl, Duration m
 
     /// A Go `time.ParseDuration` string: an optional sign, then one or more
     /// decimal numbers each with a unit (`ns`, `us`/`µs`, `ms`, `s`, `m`,
-    /// `h`); `0` alone is zero. Empty when `s` is not one.
-    static Optional<Duration> parseGoDuration(String s) {
+    /// `h`); `0` alone is zero. Empty when `s` is not one. Public: the
+    /// ingestion runtime's `FC_INGESTION_*` windows are Go durations too.
+    public static Optional<Duration> parseGoDuration(String s) {
         if (s == null) return Optional.empty();
         String v = s;
         boolean negative = false;
