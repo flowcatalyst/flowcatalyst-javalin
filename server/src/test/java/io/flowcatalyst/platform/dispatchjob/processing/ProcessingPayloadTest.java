@@ -28,7 +28,10 @@ import java.net.InetSocketAddress;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -50,7 +53,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// the payload row's bytes and the signature is over exactly them; an offloaded payload is
 /// read before the claim; a store that cannot be read costs no attempt and moves nothing
 /// (503, the queue redelivers); a payload that is gone fails the job `PAYLOAD_MISSING`
-/// with no attempt, nothing sent, and holds its `BLOCK_ON_ERROR` group.
+/// with no attempt, nothing sent, and holds its `BLOCK_ON_ERROR` group. After a stale-claim
+/// takeover the reloaded job's payload is resolved again, with the same outcomes (Go
+/// `processing/payload_takeover_pg_test.go`).
 class ProcessingPayloadTest {
 
     private static final String SECRET = "processing-payload-secret-" + RUN;
@@ -305,6 +310,118 @@ class ProcessingPayloadTest {
         assertThat(hits.get()).isZero();
     }
 
+    // ── after a stale-claim takeover: the payload resolved again ────────
+
+    /// The state a platform killed mid-delivery leaves behind: `PROCESSING`, claimed
+    /// `claimedAgo` ago (past the default 60 s lease when it is minutes).
+    private static void markProcessing(String id, Duration claimedAgo) {
+        OffsetDateTime at = OffsetDateTime.now(ZoneOffset.UTC).minus(claimedAgo);
+        DB.update(MSG_DISPATCH_JOBS).set(MSG_DISPATCH_JOBS.STATUS, "PROCESSING")
+                .set(MSG_DISPATCH_JOBS.LAST_ATTEMPT_AT, at).set(MSG_DISPATCH_JOBS.UPDATED_AT, at)
+                .where(MSG_DISPATCH_JOBS.ID.eq(id)).execute();
+    }
+
+    /// A job pointed at a payload row `service` prepared (offloaded: it is long).
+    private static String offloadedJob(PayloadService service, String payload) {
+        Instant at = created();
+        PayloadRow row = PayloadFixtures.prepare(service, null, at, payload);
+        assertThat(row.content()).isInstanceOf(PayloadRow.Content.Offloaded.class);
+        PayloadFixtures.insert(DB, row);
+        return job(Seed.of(code("ppay")).withCreatedAt(at), row.id());
+    }
+
+    /// Go `TestProcess_TakeoverOfANewShapeJobResolvesThePayloadAgain`: the call that takes a
+    /// dead attempt's claim over delivers the job it reloaded, so it reads the payload again
+    /// (once before the claim, once after), and sends exactly its bytes, signed. Mutant: deliver
+    /// the payload resolved before the claim (one store read).
+    @Test
+    void aTakeoverResolvesTheOffloadedPayloadAgainAndSendsItsBytes() {
+        String big = PayloadFixtures.oddJson(3 * PayloadFixtures.OFFLOAD_MIN_BYTES, "takeover");
+        String id = offloadedJob(MEMORY.service(), big);
+        markProcessing(id, Duration.ofMinutes(10));
+        int before = MEMORY.reads();
+
+        var r = process(http, id);
+
+        assertThat(r.statusCode()).as(r.body()).isEqualTo(200);
+        assertThat(json(r).get("ack").booleanValue()).isTrue();
+        assertThat(hits.get()).as("the dead attempt's job is delivered again").isEqualTo(1);
+        assertThat(MEMORY.reads()).as("read before the claim, and again for the reloaded job").isEqualTo(before + 2);
+        assertThat(lastBody.get()).as("byte for byte").isEqualTo(big.getBytes(StandardCharsets.UTF_8));
+        String timestamp = lastHeaders.get("x-flowcatalyst-timestamp");
+        assertThat(lastHeaders.get("x-flowcatalyst-signature"))
+                .isEqualTo(WebhookSigner.sign(SECRET, timestamp, big.getBytes(StandardCharsets.UTF_8)));
+        assertThat(row(id).getStatus()).isEqualTo("COMPLETED");
+    }
+
+    /// Go `TestProcess_TakeoverWithTheStoreDownLeavesTheClaimToLapse`: the store fails on the
+    /// read after the takeover. Nothing is sent and no attempt is counted or recorded; the job
+    /// stays `PROCESSING` under the claim taken over, which lapses: a copy inside its lease is
+    /// deferred, and a copy past it (the store back) takes it over and delivers. Mutants: skip
+    /// the second resolution (delivered at once); release or fail the job on the 503.
+    @Test
+    void aTakeoverWithTheStoreDownAnswers503AndLeavesTheClaimToLapse() {
+        var flaky = PayloadFixtures.flaky();
+        try (TestHttp flakyHttp = over(flaky.service(), lifecycle)) {
+            String big = PayloadFixtures.oddJson(3 * PayloadFixtures.OFFLOAD_MIN_BYTES, "lapse");
+            String id = offloadedJob(flaky.service(), big);
+            markProcessing(id, Duration.ofMinutes(10));
+            OffsetDateTime deadClaim = row(id).getLastAttemptAt();
+            flaky.afterFirstRead(PayloadFixtures.AfterFirstRead.FAIL);
+
+            var r = process(flakyHttp, id);
+
+            assertThat(r.statusCode()).as(r.body()).isEqualTo(503);
+            assertThat(json(r).get("ack").booleanValue()).as("the queue keeps the message").isFalse();
+            assertThat(json(r).get("message").stringValue()).isEqualTo("payload store unavailable");
+            assertThat(flaky.reads()).as("before the claim, and after the takeover").isEqualTo(2);
+            assertThat(hits.get()).as("nothing sent").isZero();
+            var after = row(id);
+            assertThat(after.getStatus()).as("the claim taken over is left to lapse").isEqualTo("PROCESSING");
+            assertThat(after.getLastAttemptAt()).as("it was taken over").isAfter(deadClaim);
+            assertThat(after.getAttemptCount()).as("no attempt counted").isZero();
+            assertThat(attempts(id)).as("no attempt recorded").isZero();
+
+            flaky.afterFirstRead(PayloadFixtures.AfterFirstRead.ANSWER);
+            var early = process(flakyHttp, id);
+            assertThat(json(early).get("ack").booleanValue()).as("inside the new claim's lease: " + early.body()).isFalse();
+            assertThat(json(early).get("delaySeconds").intValue()).isBetween(55, 60);
+            assertThat(hits.get()).isZero();
+
+            markProcessing(id, Duration.ofMinutes(10)); // the claim taken over has lapsed
+            var late = process(flakyHttp, id);
+            assertThat(late.statusCode()).as(late.body()).isEqualTo(200);
+            assertThat(json(late).get("ack").booleanValue()).isTrue();
+            assertThat(lastBody.get()).isEqualTo(big.getBytes(StandardCharsets.UTF_8));
+            assertThat(row(id).getStatus()).isEqualTo("COMPLETED");
+            assertThat(attempts(id)).isEqualTo(1);
+        }
+    }
+
+    /// The object is gone by the read after the takeover: the job, `PROCESSING` and live, fails
+    /// `PAYLOAD_MISSING` with no attempt and nothing sent, as before a claim. Mutant: answer the
+    /// missing payload as a store failure.
+    @Test
+    void aTakeoverThatFindsThePayloadGoneFailsTheJobUndelivered() {
+        var flaky = PayloadFixtures.flaky();
+        try (TestHttp flakyHttp = over(flaky.service(), lifecycle)) {
+            String id = offloadedJob(flaky.service(), PayloadFixtures.oddJson(3 * PayloadFixtures.OFFLOAD_MIN_BYTES, "gone"));
+            markProcessing(id, Duration.ofMinutes(10));
+            flaky.afterFirstRead(PayloadFixtures.AfterFirstRead.GONE);
+
+            var r = process(flakyHttp, id);
+
+            assertThat(r.statusCode()).as(r.body()).isEqualTo(200);
+            assertThat(json(r).get("ack").booleanValue()).isTrue();
+            assertThat(json(r).get("message").stringValue()).isEqualTo("payload missing");
+            assertThat(flaky.reads()).isEqualTo(2);
+            assertThat(hits.get()).isZero();
+            assertThat(row(id).getStatus()).isEqualTo("FAILED");
+            assertThat(row(id).getLastError()).startsWith("PAYLOAD_MISSING: ");
+            assertThat(attempts(id)).isZero();
+        }
+    }
+
     @Test
     void whenFailingTheJobFailsTheCallbackNacksAndNothingIsSent() {
         // A transitions seam that predates the payload table: its failUndelivered is the
@@ -318,6 +435,11 @@ class ProcessingPayloadTest {
             @Override
             public boolean claimForDelivery(String id, Instant createdAt) {
                 return lifecycle.claimForDelivery(id, createdAt);
+            }
+
+            @Override
+            public boolean reclaimStaleDelivery(String id, Instant createdAt, Instant claimedBefore) {
+                return lifecycle.reclaimStaleDelivery(id, createdAt, claimedBefore);
             }
 
             @Override

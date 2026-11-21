@@ -92,7 +92,7 @@ class DispatchJobLifecycleRandomTest {
                         Instant at = created.get(k);
                         boolean setA = k % 2 == 0;
                         try {
-                            switch (r.nextInt(11)) {
+                            switch (r.nextInt(12)) {
                                 case 0 -> life.claimForDelivery(id, at);
                                 case 1 -> life.markCompleted(id, at, Instant.now(), 3L);
                                 case 2 -> life.markFailed(id, at, "boom");
@@ -107,6 +107,7 @@ class DispatchJobLifecycleRandomTest {
                                 case 9 -> {
                                     if (!setA) requeue(pds, id, at);
                                 }
+                                case 10 -> life.reclaimStaleDelivery(id, at, Instant.now().minusSeconds(r.nextInt(2) * 3600L));
                                 default -> {
                                     int marked = life.markQueued(List.of(new ClaimRow(id, null, null, null, null, null, at, 0, null,
                                             Instant.now().minusSeconds(7200))));

@@ -44,6 +44,8 @@ class DispatchJobLifecycleTest {
     static {
         LIFECYCLE_TABLE.put(Transition.MARK_QUEUED, Map.of("PENDING", "QUEUED"));
         LIFECYCLE_TABLE.put(Transition.CLAIM_FOR_DELIVERY, Map.of("PENDING", "PROCESSING", "QUEUED", "PROCESSING"));
+        // The legacy IN_PROGRESS is not taken over: only PROCESSING.
+        LIFECYCLE_TABLE.put(Transition.RECLAIM_STALE_DELIVERY, Map.of("PROCESSING", "PROCESSING"));
         LIFECYCLE_TABLE.put(Transition.COMPLETE, live("COMPLETED"));
         LIFECYCLE_TABLE.put(Transition.FAIL, live("FAILED"));
         LIFECYCLE_TABLE.put(Transition.FAIL_UNDELIVERED, live("FAILED"));
@@ -103,6 +105,9 @@ class DispatchJobLifecycleTest {
                         null, j.updatedAt())));
             };
             case CLAIM_FOR_DELIVERY -> (c, ignored) -> LIFECYCLE.claimForDelivery(c.id(), c.createdAt());
+            // A cutoff an hour ahead: every seeded claim (an hour old) is stale, so only the status decides.
+            case RECLAIM_STALE_DELIVERY -> (c, ignored) -> LIFECYCLE.reclaimStaleDelivery(c.id(), c.createdAt(),
+                    Instant.now().plusSeconds(3600));
             case COMPLETE -> (c, ignored) -> LIFECYCLE.markCompleted(c.id(), c.createdAt(), Instant.now(), 5L);
             case FAIL -> (c, ignored) -> LIFECYCLE.markFailed(c.id(), c.createdAt(), "boom");
             case FAIL_UNDELIVERED -> (c, ignored) -> LIFECYCLE.failUndelivered(c.id(), c.createdAt(), "PAYLOAD_MISSING: gone");

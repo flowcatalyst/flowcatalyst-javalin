@@ -45,14 +45,22 @@ public final class DispatchScheduler implements AutoCloseable {
     /// Stale-`QUEUED` recovery (owner ruling 2026-10-04, reversing 2026-09-22):
     /// the sweep is restored, at 15 minutes. A message the broker lost or expired
     /// after the job was marked `QUEUED` would otherwise leave the job `QUEUED`
-    /// for ever (the reaper only redrives `PROCESSING` rows). The duplicate the
+    /// for ever. The duplicate the
     /// sweep can cause for a message the router is merely holding (a deferral for
     /// a full pool) is cheap: the router ACK-drops a copy whose original is in its
     /// pipeline, and the delivery callback skips a job that has moved on. The
     /// 5-minute revert the 2026-09-22 ruling removed re-published a deferred
     /// message every 5 minutes for up to an hour; 15 minutes is the owner's
-    /// accepted trade. There is no `PROCESSING` sweep here: that is the reaper's
-    /// ([io.flowcatalyst.platform.dispatchjob.DispatchJobReaper], 15 min).
+    /// accepted trade.
+    ///
+    /// There is no `PROCESSING` sweep, here or anywhere. A `PROCESSING` job is
+    /// recovered only by a redelivered copy of its message: once the claim's
+    /// lease has run out, the delivery callback takes the stale claim over and
+    /// delivers ([io.flowcatalyst.platform.dispatchjob.processing.ProcessingApi]).
+    /// Nothing recovers a `PROCESSING` job no message ever comes back for (the
+    /// router acked or lost its copy). The reaper
+    /// ([io.flowcatalyst.platform.dispatchjob.DispatchJobReaper]) resets only
+    /// `BLOCK_ON_ERROR` siblings stranded behind a failed head.
     DispatchScheduler(PendingJobPoller poller, SchedulerConfig config, QueueMaintenance maintenance) {
         this.poller = Objects.requireNonNull(poller, "poller");
         this.config = Objects.requireNonNull(config, "config");

@@ -2,10 +2,13 @@ package io.flowcatalyst.platform.shared.payloadstore;
 
 import org.jooq.DSLContext;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static io.flowcatalyst.db.generated.Tables.MSG_PAYLOADS;
 
@@ -65,6 +68,82 @@ public final class PayloadFixtures {
 
     public static Failing failing() {
         return new Failing();
+    }
+
+    /// How [Flaky] answers a read after its first.
+    public enum AfterFirstRead {
+        /// Every read answers.
+        ANSWER,
+        /// The store fails (a read is store unavailable).
+        FAIL,
+        /// The object is not there (a read is missing).
+        GONE
+    }
+
+    /// A service over an in-memory store (no cache) whose first range read always answers and
+    /// whose later reads answer as [Flaky#afterFirstRead] says: for a test of a second
+    /// resolution of one payload (the stale-claim takeover reads it before the claim and again
+    /// after).
+    public static final class Flaky {
+        private final MemoryObjectStore memory = new MemoryObjectStore();
+        private final AtomicReference<AfterFirstRead> after = new AtomicReference<>(AfterFirstRead.ANSWER);
+        private final AtomicInteger reads = new AtomicInteger();
+        private final PayloadService service = Payloads.service(Payloads.withCache(PayloadConfig.defaults(), 0),
+                new ObjectStore() {
+                    @Override
+                    public void put(String key, byte[] data) {
+                        memory.put(key, data);
+                    }
+
+                    @Override
+                    public Range getRange(String key, long offset, long length) throws IOException {
+                        boolean first = reads.getAndIncrement() == 0;
+                        if (!first) {
+                            switch (after.get()) {
+                                case ANSWER -> {
+                                }
+                                case FAIL -> throw new IOException("connection reset");
+                                case GONE -> {
+                                    return new Range.NotFound(key);
+                                }
+                            }
+                        }
+                        return memory.getRange(key, offset, length);
+                    }
+
+                    @Override
+                    public StoreKind kind() {
+                        return StoreKind.MEMORY;
+                    }
+
+                    @Override
+                    public String location() {
+                        return "";
+                    }
+
+                    @Override
+                    public StartupCheck startupCheck() {
+                        return new StartupCheck.Unproven();
+                    }
+                });
+
+        public PayloadService service() {
+            return service;
+        }
+
+        /// How reads after the first answer from now on.
+        public void afterFirstRead(AfterFirstRead how) {
+            after.set(how);
+        }
+
+        /// Range reads asked for, answered or not.
+        public int reads() {
+            return reads.get();
+        }
+    }
+
+    public static Flaky flaky() {
+        return new Flaky();
     }
 
     /// The store behind [#writes].

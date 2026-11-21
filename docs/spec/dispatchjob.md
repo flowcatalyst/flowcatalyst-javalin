@@ -160,6 +160,7 @@ Transitions and their **owners**:
 | `PENDING` → `QUEUED` | scheduler poller | `status='QUEUED'`, `updated_at=now()` (+`queued_at`) |
 | `QUEUED` → `PENDING` (stale / publish failed) | scheduler stale-recovery / dispatcher | `status='PENDING'`, `updated_at=now()` |
 | `QUEUED` → `PROCESSING` | processing endpoint (`markInProgress`) | `status='PROCESSING'`, `last_attempt_at=updated_at=now()` |
+| `PROCESSING` → `PROCESSING` (stale-claim takeover, `RECLAIM_STALE_DELIVERY`) | processing (`reclaimStaleDelivery`, §2.4) | `last_attempt_at=updated_at=now()`, only when `COALESCE(last_attempt_at, updated_at) < claimedBefore`; nothing else written |
 | `PROCESSING` → `COMPLETED` | processing (`markCompleted`) | `completed_at`, `duration_millis`, `updated_at` |
 | `PROCESSING` → `FAILED` | processing (`markFailed`, `attempt ≥ max_retries`) | `completed_at`, `duration_millis`, `last_error`, `updated_at` |
 | live → `FAILED`, nothing sent (`FAIL_UNDELIVERED`) | processing (`failUndelivered`, the job's payload is gone, §2.3) | `completed_at`, `last_error` (`PAYLOAD_MISSING: …`), `updated_at`; `attempt_count`, `last_attempt_at`, `scheduled_for`, `duration_millis` left |
@@ -329,12 +330,79 @@ writers produce the new shape with `FC_PAYLOAD_TABLE_WRITES` on (slice 3):
     `BLOCK_ON_ERROR` group (the holding statuses are `FAILED`/`ERROR` whatever the
     transition) until an operator requeues or cancels it. If the status update
     itself fails: `500 {"ack":false,"message":"status update failed"}`, nothing sent.
-  - There is no stale-claim takeover in this port (a lost claim answers 200
-    "already claimed"), so Go's second resolution after a takeover has no
-    counterpart.
+  - **After a stale-claim takeover** (§2.4) the job is the one reloaded, so its
+    payload is resolved again, with the same outcomes: store failed or not
+    configured answers the same 503, and the job stays `PROCESSING` under the claim
+    just taken over, which lapses (the next copy past the lease takes it over);
+    missing fails the job (`PROCESSING` is live) as above. On that path an offloaded
+    payload is read from the store twice, unless the payload cache serves the second.
 - `ProcessingTransitions.failUndelivered` has a default that refuses (so a seam
   written before the payload table compiles); the lifecycle overrides it, and a
   refusal is answered as a failed status update.
+
+### 2.4 The stale-claim takeover (mirrors Go `2a8cd71e`)
+
+A delivery claim (`claimForDelivery`, `PENDING`/`QUEUED` → `PROCESSING`) has a
+**lease**: the job's delivery bound (`timeout_seconds` when positive, else 30 s,
+at most the delivery client's 2 minutes; `SubscriberDelivery.attemptTimeout`)
+plus a 30 s margin (`ProcessingApi.claimLease`). So 60 s by default, 150 s at
+most. The claim time is `last_attempt_at`, or `updated_at` when it is `NULL`.
+
+A copy of a job's message that loses the claim reloads the job and answers:
+
+| The job reloaded | Answer | Effect |
+|---|---|---|
+| gone | `200 {"ack":true,"message":"job not found"}` | none |
+| not `PROCESSING` (finished, or `PENDING` waiting for a retry the poller owns) | `200 {"ack":true,"message":"already claimed"}` | none, as before |
+| `PROCESSING`, claimed within the lease (up to and including its last instant) | `200 {"ack":false,"message":"delivery in progress","delaySeconds":n}`, `n` the rest of the lease in whole seconds, rounded up, at least 1 | none; the router returns the message to the broker with that delay |
+| `PROCESSING`, claimed before the lease | takes the claim over (below) and delivers the reloaded job, its payload resolved again (§2.3) | a fresh claim time |
+| `PROCESSING`, past the lease, but another copy took it over first | `200 {"ack":false,"message":"delivery in progress","delaySeconds":1}` | none |
+| the reload, or the takeover, fails | `500 {"ack":false}`, `"load failed"` / `"claim failed"` (the 500 of the other load and claim failures, see "Open" below) | none |
+
+**The takeover** is the lifecycle's `RECLAIM_STALE_DELIVERY` (`PROCESSING` →
+`PROCESSING`, `DispatchJobLifecycle.reclaimStaleDelivery(id, createdAt,
+claimedBefore)`), one statement:
+
+```sql
+UPDATE msg_dispatch_jobs j SET status = 'PROCESSING', updated_at = ?, last_attempt_at = ?
+ WHERE j.id = ? AND j.created_at = ? AND COALESCE(j.last_attempt_at, j.updated_at) < ?
+   AND j.status || '' = 'PROCESSING'
+RETURNING ...
+```
+
+with both stamps the caller's now and `claimedBefore` = now minus the lease. It
+reports whether this call won. It is a compare-and-set on the claim time: of two
+callers past the lease, the second waits on the first's row lock and re-evaluates
+the `WHERE` on the row the first wrote, whose claim time is now later than its
+cutoff, so exactly one wins (while the callers' clocks agree to within the lease).
+Refused (counted like every refusal) from every status but `PROCESSING`, including
+the legacy alias `IN_PROGRESS`, and inside the cutoff. The comparison is strict.
+
+**A delivery whose outcome cannot be written** (`markCompleted`, `reschedule`,
+`scheduleRetry` or `markFailed` throws) answers `503 {"ack":false,"message":"status
+update failed"}` instead of the `200` ack it had: the job is still `PROCESSING` and
+the router returns a 503 to the broker, so a copy comes back and takes the claim over
+once the lease has run out. The attempt row is recorded either way. At-least-once:
+the subscriber then sees the job a second time; a second attempt row with the same
+attempt number may be recorded.
+
+**A router that hangs up** mid-call does not cut the attempt short: nothing in the
+handler follows the connection (`ProcessingApiTest#theRouterHangingUpDoesNotCutTheAttemptShort`).
+The listener's own request deadline (130 s for the `DISPATCH` group) still
+interrupts a request that outlives it.
+
+**What still strands a job `PROCESSING`**: a job no copy of whose message ever
+comes back (the router acked or lost its copy, for example after a 500 answer).
+There is no `PROCESSING` sweep (the reaper resets only stranded `BLOCK_ON_ERROR`
+siblings).
+
+**Open with the owner** (Go has both; each reverses a recorded Java position, so
+neither is built): every internal error of this endpoint answering 503 instead of
+500 (Go `TestProcess_InternalErrorAnswers503`; the router acks a 500 away as the
+target's permanent answer, R-57, and drops the message), and Go's stale-`PROCESSING`
+sweep (`TStaleProcessing`, `RecoverStaleProcessing`, 75 minutes; Java has none, and the
+reaper's 15-minute `PROCESSING` cutoff covers only the siblings it sweeps). See
+`docs/go-mirror/2026-11-21-stale-claim-takeover.md`.
 
 ## 3. HTTP surface (lockfile)
 

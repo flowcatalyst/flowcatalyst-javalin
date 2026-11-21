@@ -61,6 +61,10 @@ import static io.flowcatalyst.db.generated.Tables.MSG_DISPATCH_JOBS;
 ///   mark-`QUEUED`, callback claim-for-delivery, a terminal outcome that may
 ///   find the job `PENDING`).
 ///
+/// The one transition on neither side of `PENDING`, the stale-claim takeover
+/// (`PROCESSING` to `PROCESSING`), goes through [#passThrough], the same statement with a
+/// check that it never touches `PENDING`.
+///
 /// The public operations are thin, named wrappers that pick the [Transition]
 /// (which names the statuses it may move FROM), the [Selector] and the extra
 /// columns. Creation (`PENDING` by insert) has no selector and is the INSERT
@@ -140,6 +144,10 @@ public final class DispatchJobLifecycle implements ProcessingTransitions {
         MARK_QUEUED(List.of("PENDING"), "QUEUED"),
         /// Callback: one delivery claim. Not before `scheduled_for`.
         CLAIM_FOR_DELIVERY(List.of("PENDING", "QUEUED"), "PROCESSING"),
+        /// Callback: takes over a delivery claim whose attempt never finished (its process died, or
+        /// its outcome was never written), only once the claim is older than the caller's cutoff
+        /// (the lease). Restamps the claim time. Neither side is `PENDING`.
+        RECLAIM_STALE_DELIVERY(List.of("PROCESSING"), "PROCESSING"),
         /// Callback outcome: delivered.
         COMPLETE(Statuses.LIVE, "COMPLETED"),
         /// Callback outcome: retries exhausted / credentials refused.
@@ -331,6 +339,15 @@ public final class DispatchJobLifecycle implements ProcessingTransitions {
             return new Selector(with, withParams, from, fromParams, where + " AND " + condition, whereParams,
                     id, createdAt, requested, opaqueStatus);
         }
+
+        /// [#and(String)] with one bound value for the condition's one `?`, bound after the
+        /// selector's own values.
+        Selector and(String condition, Object param) {
+            var params = new ArrayList<Object>(whereParams);
+            params.add(param);
+            return new Selector(with, withParams, from, fromParams, where + " AND " + condition,
+                    java.util.Collections.unmodifiableList(params), id, createdAt, requested, opaqueStatus);
+        }
     }
 
     /// Extra columns a transition writes besides `status` and `updated_at`:
@@ -354,6 +371,16 @@ public final class DispatchJobLifecycle implements ProcessingTransitions {
     private static List<Moved> leavePending(Exec ex, Transition t, String to, Selector sel, Changes changes,
                                             Instant updatedAt) {
         return transition(ex, t, to, sel, changes, updatedAt);
+    }
+
+    /// A transition that neither enters nor leaves `PENDING` (the stale-claim takeover,
+    /// `PROCESSING` to `PROCESSING`): the same one guarded UPDATE. Refuses a transition that
+    /// involves `PENDING`, which belongs to the two primitives above.
+    private static List<Moved> passThrough(Exec ex, Transition t, Selector sel, Changes changes, Instant updatedAt) {
+        if (t.fromAnyStatus() || t.from().contains("PENDING") || "PENDING".equals(t.to())) {
+            throw new IllegalArgumentException("passThrough used for " + t + ", which involves PENDING");
+        }
+        return transition(ex, t, t.to(), sel, changes, updatedAt);
     }
 
     /// One statement on `msg_dispatch_jobs` and nothing else:
@@ -550,6 +577,30 @@ public final class DispatchJobLifecycle implements ProcessingTransitions {
         Instant now = Instant.now();
         var sel = Selector.one(id, createdAt).and("(j.scheduled_for IS NULL OR j.scheduled_for <= now())");
         return !leavePending(pool(), Transition.CLAIM_FOR_DELIVERY, "PROCESSING", sel,
+                Changes.of("last_attempt_at = ?", now), now).isEmpty();
+    }
+
+    /// Takes over a delivery claim whose attempt never finished (the process that held it died,
+    /// or its outcome could not be written): `PROCESSING` → `PROCESSING`, only when the claim was
+    /// made before `claimedBefore` (`COALESCE(last_attempt_at, updated_at) < claimedBefore`), and
+    /// stamps a fresh claim time (`last_attempt_at = updated_at = now`). The caller passes now
+    /// minus the claim's lease.
+    ///
+    /// **Compare-and-set on the claim time.** Two callers past the lease race on one row: the
+    /// second waits on the first's row lock and then re-evaluates this `WHERE` on the row the
+    /// first wrote, whose claim time is now later than its cutoff, so it matches nothing. Exactly
+    /// one wins. This holds while the stamp is not earlier than the losers' cutoffs, that is while
+    /// the callers' clocks agree to within the lease.
+    ///
+    /// @return `true` when this call took the claim over (exactly one row updated); `false` when
+    ///         the job is not `PROCESSING`, its claim is still inside the cutoff, or another caller
+    ///         took it over first (counted as a refusal)
+    @Override
+    public boolean reclaimStaleDelivery(String id, Instant createdAt, Instant claimedBefore) {
+        Objects.requireNonNull(claimedBefore, "claimedBefore");
+        Instant now = Instant.now();
+        var sel = Selector.one(id, createdAt).and("COALESCE(j.last_attempt_at, j.updated_at) < ?", claimedBefore);
+        return !passThrough(pool(), Transition.RECLAIM_STALE_DELIVERY, sel,
                 Changes.of("last_attempt_at = ?", now), now).isEmpty();
     }
 

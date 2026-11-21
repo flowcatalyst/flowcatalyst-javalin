@@ -10,11 +10,24 @@ import java.time.Instant;
 public interface ProcessingTransitions {
 
     /// A live job → `PENDING` at `scheduledFor` (hold-back revert, cooperative deferral).
+    ///
+    /// This and the outcome writes below ([#markCompleted], [#scheduleRetry], [#markFailed])
+    /// throw on an infrastructure failure; a transition that matches no row (the job moved on)
+    /// is not a failure.
     void reschedule(String id, Instant createdAt, Instant scheduledFor);
 
     /// @return `true` when this call won the claim (exactly one row updated);
     /// `false` means another delivery already claimed (or finished) the job.
     boolean claimForDelivery(String id, Instant createdAt);
+
+    /// Takes over a delivery claim whose attempt never finished: `PROCESSING` → `PROCESSING`,
+    /// only when the claim (`last_attempt_at`, or `updated_at` when there is none) was made
+    /// before `claimedBefore`, restamping the claim time. Compare-and-set: of two callers past
+    /// the lease, exactly one wins (dispatchjob spec §2.4, "The stale-claim takeover").
+    ///
+    /// @return `true` when this call took the claim over; `false` when the job is not
+    ///         `PROCESSING`, its claim is newer than `claimedBefore`, or another call took it first
+    boolean reclaimStaleDelivery(String id, Instant createdAt, Instant claimedBefore);
 
     void markCompleted(String id, Instant createdAt, Instant completedAt, Long durationMillis);
 

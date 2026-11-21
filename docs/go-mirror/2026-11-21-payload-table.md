@@ -92,14 +92,14 @@ slice 2 (`dataSize`, `dataOffloaded`, `dataUnavailable`, `payloadUnavailable`).
 | 5 Configuration | Done as Go: every variable, default and rule; `FC_OUTBOX_MAX_REQUEST_BYTES` with the outbox processor. |
 | 6 Errors | Done as Go. `PAYLOAD_NOT_UTF8` not applicable (the edit). |
 | 7 Readers | Done with stated differences, known and accepted: `/bff/debug/events/{id}` is not client-scoped (Go's is); the event list orders by `created_at` only. |
-| 8 Delivery | Done with stated differences: no stale-claim takeover in this port, so no second resolution after one; a database load failure answers 500 where Go answers 503. |
+| 8 Delivery | Done with stated differences: a database load failure answers 500 where Go answers 503. The second resolution after a stale-claim takeover, absent from this port at first, came with the takeover itself: `2026-11-21-stale-claim-takeover.md`. |
 | 9 Writers | 9.1 done with stated differences: no duplicate query before the insert (the bare `ON CONFLICT` only); the routes refuse an event without data, as Go's do (`data is required`), but an event built in memory with no data stores the text `null` (what its legacy JSONB held) where Go's prepare gives `{}`; 9.2 to 9.5 done as Go (the sink stores `{}`); 9.6 the function events done (refused per slot, the route being a batch here), `dispatch.create` not applicable (PENDING C); 9.7 not applicable (no ingestion runtime); 9.8 not applicable (no payload edit, PENDING K5). |
 | 10 Retention and clean-up | Done as Go (slice 5), with the small differences listed below. |
 | 11 Request caps and 413 | Done as Go for every route this port has (the edit routes are not here); 413 `BODY_TOO_LARGE` on every route. The open risk of buffering before authentication is below. |
 | 12 The outbox processor | Done with a stated difference: a single row's terminal `PAYLOAD_TOO_LARGE` is stored without Go's `[blocking] ` marker (this port's processor has no marker; the group is `BLOCKED` the same). |
 | 13 Health and metrics | Done (slice 5) with the differences listed below. Every declared series is recorded on its path (checked: `offloaded`, both `form`s, put and get timings, `errors{put,get}`, inline fallback, cache hits, missing). |
 | 14 Not built | Not applicable: none of it is built here either (one segment per client per request, no per-client threshold, no shorter payload retention, no column-dropping migration, no S3 deletion or lifecycle by the platform, no console page). |
-| 15 Differences from the design | Mirrored where in scope (the largest payload, `PAYLOAD_NOT_TEXT`, no `PAYLOAD_STORE_NOT_CONFIGURED` code, `{}` for the sink's empty data, the single-route caps and 413, 503 / `INTERNAL_ERROR`, the outbox's own byte cap, the segment's write date, `prepare` without a transaction, health, the clean-up's slack, validation). Not applicable: the edit's items and the second resolution after a takeover. |
+| 15 Differences from the design | Mirrored where in scope (the largest payload, `PAYLOAD_NOT_TEXT`, no `PAYLOAD_STORE_NOT_CONFIGURED` code, `{}` for the sink's empty data, the single-route caps and 413, 503 / `INTERNAL_ERROR`, the outbox's own byte cap, the segment's write date, `prepare` without a transaction, health, the clean-up's slack, validation). Not applicable: the edit's items. The second resolution after a takeover: built with the takeover (`2026-11-21-stale-claim-takeover.md`). |
 
 Small items found missing in the completeness pass and fixed in slice 5: the stale comments
 above; the configuration reference (`payload-store.md` now documents every `FC_PAYLOAD_*`,
@@ -212,7 +212,8 @@ reactor (`mvn -o -pl server -am test -Dtest=… -Dsurefire.timeout=600`) and res
   `_total` to every counter and Go's series has no such suffix.
 - **The outbox processor** stores no `[blocking] ` marker on a terminal refusal.
 - From the scope: no payload edit and no Go 123 (PENDING K1, K5); no `dispatch.create` (PENDING
-  C); no ingestion runtime; no stale-claim takeover; no duplicate query before the event insert.
+  C); no ingestion runtime; no duplicate query before the event insert. (No stale-claim takeover
+  either, at first; it is now built, `2026-11-21-stale-claim-takeover.md`.)
 - **An event built in memory with no data** (`EventRepository.Incoming.of`) stores the text
   `null` in its payload row, what its legacy JSONB held; Go gives such an event `{}`. The ingest
   routes refuse an event without data in both, and the platform sink stores `{}` in both.

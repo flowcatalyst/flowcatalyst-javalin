@@ -59,6 +59,15 @@ with `PayloadService.resolve(joined.stored())`. What each reader returns is in
 | `StoreUnavailable` | `503 ack:false "payload store unavailable"`, nothing moved | 500 `PAYLOAD_UNAVAILABLE` | same |
 | `StoreNotConfigured` | `503 ack:false "payload store not configured"`, nothing moved | 500 `PAYLOAD_UNAVAILABLE` | same |
 
+Delivery resolves the payload before the claim, and **again after a stale-claim takeover**
+(`docs/spec/dispatchjob.md` §2.4; Go hand-off section 8): the call that takes over a claim
+whose lease ran out delivers the job it reloaded, so it resolves that job's payload, with the
+outcomes above. `Missing` fails the job (it is `PROCESSING`, a live status); `StoreUnavailable`
+and `StoreNotConfigured` answer the same 503, but the job is then `PROCESSING` under the claim
+just taken over rather than unmoved, and that claim lapses: the next copy past the lease takes
+it over and resolves again. On that path an offloaded payload is read from the store twice,
+unless the cache serves the second read.
+
 ## Writers (slice 3)
 
 Behind `FC_PAYLOAD_TABLE_WRITES` (`PayloadService.tableWrites()`, the one place the switch is

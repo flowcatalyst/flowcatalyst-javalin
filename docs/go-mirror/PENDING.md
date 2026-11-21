@@ -31,6 +31,13 @@ The pause still holds for everything in the sections below this one.
   `dispatch.create` (C), the ingestion runtime. Its open risk for the owner (request bodies of up
   to 16 MiB buffered before authentication on five ingest routes) is in that ledger. Nothing
   else on this page was resumed by it.
+- **The stale-claim takeover in dispatch delivery**, mirrored 2026-11-21 as a second explicit
+  exception (Go `2a8cd71e`, its `/process` part only): a delivery claim has a lease, a copy
+  inside it is deferred, a copy past it takes the claim over (`RECLAIM_STALE_DELIVERY`) and
+  delivers, resolving the payload again, and an outcome that cannot be written answers 503:
+  `2026-11-21-stale-claim-takeover.md`. Not mirrored with it, each open with the owner: 503 for
+  every internal error of the callback, and the stale-`PROCESSING` sweep. Nothing else on this
+  page was resumed by it.
 - Earlier, also outside the batches below: dispatch-job `connectionId` and idempotency keys (Go
   `c33249ee`, migrations 082 and 099 = Java V34, V35), `2026-11-06-dispatch-job-connection-idempotency.md`;
   Go's 2026-11-10 fixes (`FLOWCATALYST_APP_KEY_PREVIOUS` a list; the three statements of Go 114

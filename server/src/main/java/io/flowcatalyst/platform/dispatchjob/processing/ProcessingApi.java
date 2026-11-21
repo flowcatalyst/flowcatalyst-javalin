@@ -3,6 +3,7 @@ package io.flowcatalyst.platform.dispatchjob.processing;
 import io.flowcatalyst.platform.shared.Failures;
 import io.flowcatalyst.platform.shared.LogThrottle;
 import io.flowcatalyst.platform.dispatchjob.DispatchJob;
+import io.flowcatalyst.platform.dispatchjob.DispatchJobStatus;
 import io.flowcatalyst.platform.dispatchjob.ResolvedJob;
 import io.flowcatalyst.platform.dispatchjob.jfr.DispatchProcessedEvent;
 import io.flowcatalyst.platform.dispatchjob.settled.HmacTokenVerifier;
@@ -29,9 +30,20 @@ import java.util.Objects;
 /// `target_url` via [SubscriberDelivery], records the attempt, and advances
 /// `msg_dispatch_jobs.status` — always answering the router `ack:true`
 /// except the paths the table below marks `false` (bad/missing auth token; a DB
-/// error; a payload store that cannot be read), so retries are entirely
+/// error; a payload store that cannot be read; a delivery still in progress
+/// elsewhere; an outcome that could not be written), so retries are entirely
 /// platform-owned via `scheduled_for`, never via the queue's own redelivery,
 /// except where the platform itself could not act on the job.
+///
+/// **A claim has a lease** ([#claimLease]: the job's delivery timeout, capped at the
+/// client's 2 minutes, plus 30 s). A copy that loses the claim to a `PROCESSING` job inside
+/// its lease is deferred (`200 {"ack":false,"delaySeconds":n}`, the rest of the lease) so the
+/// router keeps the message and comes back; past the lease the attempt that held the claim
+/// is taken for dead (its process died, or it could not write its outcome), and this call
+/// takes the claim over ([ProcessingTransitions#reclaimStaleDelivery]) and delivers the
+/// reloaded job, resolving its payload again. At-least-once: after such a death the
+/// subscriber may see the job twice. A router that hangs up mid-call does not cut the
+/// attempt short: nothing here follows the connection.
 ///
 /// Public route — registered OUTSIDE the platform JWT middleware
 /// (`Platform.isPublicPath`), like
@@ -53,9 +65,17 @@ import java.util.Objects;
 /// | payload store unavailable / not configured (an offloaded payload, read before the claim) | 503 | `false`, `"payload store unavailable"` / `"payload store not configured"`; no attempt, job not moved |
 /// | payload missing | 200 | `true`, `"payload missing"`; job `FAILED` with `PAYLOAD_MISSING`, no attempt, nothing sent |
 /// | failing the job with a missing payload fails | 500 | `false`, `"status update failed"` |
-/// | job already claimed by a concurrent delivery | 200 | `true`, no delivery |
-/// | claim DB error | 500 | `false` |
-/// | any delivery attempt (delivered/deferred/failed) | 200 | `true` |
+/// | claim DB error | 500 | `false`, `"claim failed"` |
+/// | claim lost; the job reloaded is gone | 200 | `true`, `"job not found"` |
+/// | claim lost; the job is not `PROCESSING` (finished, or `PENDING` waiting for a retry the poller owns) | 200 | `true`, `"already claimed"`, no delivery |
+/// | claim lost; `PROCESSING` inside its lease | 200 | `false`, `"delivery in progress"`, `delaySeconds` = the rest of the lease (at least 1); no delivery |
+/// | claim lost; `PROCESSING` past its lease, and another copy took it over first | 200 | `false`, `"delivery in progress"`, `delaySeconds` 1; no delivery |
+/// | claim lost; `PROCESSING` past its lease, taken over | as a won claim, below, after the payload is resolved again |
+/// | after a takeover: payload store unavailable / not configured | 503 | `false`, as before the claim; the job stays `PROCESSING` and the claim taken over lapses |
+/// | after a takeover: payload missing | 200 | `true`, `"payload missing"`; job `FAILED`, as before the claim |
+/// | reload or takeover DB error after a lost claim | 500 | `false`, `"load failed"` / `"claim failed"` |
+/// | any delivery attempt (delivered/deferred/failed) whose outcome was written | 200 | `true` |
+/// | any delivery attempt whose outcome could not be written | 503 | `false`, `"status update failed"`; the job stays `PROCESSING`, the queue redelivers and the copy takes the claim over once the lease has run out |
 public final class ProcessingApi {
 
     private static final Logger LOG = LoggerFactory.getLogger(ProcessingApi.class);
@@ -78,7 +98,23 @@ public final class ProcessingApi {
     /// the store is down.
     private static final LogThrottle STORE_UNAVAILABLE_LOG = new LogThrottle(Duration.ofMinutes(1));
 
+    /// The slack on top of a delivery's own bound before its claim counts as dead
+    /// ([#claimLease]): the credential lookup before the delivery, and the attempt and status
+    /// writes after it.
+    static final Duration CLAIM_LEASE_MARGIN = Duration.ofSeconds(30);
+
     private ProcessingApi() {
+    }
+
+    /// How long a claimed attempt may hold its job before a redelivered copy may take the claim
+    /// over: the attempt's own bound ([SubscriberDelivery#attemptTimeout]: the job's
+    /// `timeout_seconds` when positive, else 30 s, at most 2 minutes) plus
+    /// [#CLAIM_LEASE_MARGIN]. The same clamp as the delivery's request timeout. That timeout
+    /// starts once a connection exists: a subscriber slow to accept the connection (up to the
+    /// client's 30 s connect timeout) and then slow to answer can outlast the lease, and a copy
+    /// arriving then delivers a second time.
+    static Duration claimLease(int timeoutSeconds) {
+        return SubscriberDelivery.attemptTimeout(timeoutSeconds).plus(CLAIM_LEASE_MARGIN);
     }
 
     /// The handler's dependencies. `transitions` is the lifecycle's callback
@@ -262,11 +298,12 @@ public final class ProcessingApi {
         // The claim, not the earlier isTerminal() read, is what decides whether
         // this call owns the delivery: the read is unlocked and a concurrent
         // redelivery can pass it too. A claim that changes no row means another
-        // delivery of this job is in flight (or it finished), or the job is
-        // not due yet — a stale copy racing a scheduled retry — so ACK and make
-        // no call: the subscriber must not see the same delivery twice, nor a
-        // retry before its backoff. A not-yet-due job is still PENDING, and the
-        // poller publishes it again once it is due.
+        // delivery of this job is in flight (or it finished, or died), or the job
+        // is not due yet — a stale copy racing a scheduled retry. [#lostClaim]
+        // decides which: the subscriber must not see a live delivery twice, nor a
+        // retry before its backoff, but a delivery whose attempt died must not be
+        // acked away either. A not-yet-due job is still PENDING, and the poller
+        // publishes it again once it is due.
         boolean claimed;
         try {
             claimed = s.transitions().claimForDelivery(job.id(), job.createdAt());
@@ -282,23 +319,172 @@ public final class ProcessingApi {
             return;
         }
         if (!claimed) {
-            emit(job.id(), "AlreadyClaimed", 0, false);
-            ack(ctx, 200, true, "already claimed");
-            return;
+            switch (lostClaim(s, job.id())) {
+                case LostClaim.TookOver(DispatchJob reloaded) -> {
+                    // The job was reloaded with the claim taken over: its payload too, with the
+                    // same outcomes as before the claim. A store that cannot be read leaves the
+                    // claim taken over to lapse and the next copy to take it over, as a dying
+                    // attempt would; a payload that is gone fails the (live) job undelivered.
+                    switch (ResolvedJob.resolve(reloaded, s.payloads())) {
+                        case Result.Ok<ResolvedJob, ReadFailure>(ResolvedJob r) -> resolved = r;
+                        case Result.Err<ResolvedJob, ReadFailure>(ReadFailure why) -> {
+                            unresolvable(ctx, s, reloaded, why);
+                            return;
+                        }
+                    }
+                }
+                case LostClaim.Gone ignored -> {
+                    ack(ctx, 200, true, "job not found");
+                    return;
+                }
+                case LostClaim.NotProcessing ignored -> {
+                    emit(job.id(), "AlreadyClaimed", 0, false);
+                    ack(ctx, 200, true, "already claimed");
+                    return;
+                }
+                case LostClaim.InProgress(int delaySeconds) -> {
+                    emit(job.id(), "InProgress", 0, false);
+                    deferred(ctx, delaySeconds, "delivery in progress");
+                    return;
+                }
+                case LostClaim.LoadFailed ignored -> {
+                    ack(ctx, 500, false, "load failed");
+                    return;
+                }
+                case LostClaim.ReclaimFailed ignored -> {
+                    ack(ctx, 500, false, "claim failed");
+                    return;
+                }
+            }
         }
 
-        int attemptNumber = job.attemptCount() + 1;
+        // From here the job is the resolved one: the claimed job, or the job reloaded when its
+        // claim was taken over.
+        DispatchJob owned = resolved.job();
+        int attemptNumber = owned.attemptCount() + 1;
         Instant attemptStart = Instant.now(s.clock());
-        DeliveryCredentials.Resolved credentials = resolveCredentials(s, job);
+        DeliveryCredentials.Resolved credentials = resolveCredentials(s, owned);
         DeliveryResult result = s.delivery().deliver(resolved, credentials, attemptStart);
         Instant completedAt = Instant.now(s.clock());
         long durationMillis = Duration.between(attemptStart, completedAt).toMillis();
 
-        recordAttempt(s, job.id(), attemptNumber, result, attemptStart, completedAt, durationMillis);
-        advance(s, job, attemptNumber, result, durationMillis);
+        recordAttempt(s, owned.id(), attemptNumber, result, attemptStart, completedAt, durationMillis);
+        boolean written = advance(s, owned, attemptNumber, result, durationMillis);
 
-        emit(job.id(), resultKind(result), attemptNumber, false);
+        emit(owned.id(), resultKind(result), attemptNumber, false);
+        if (!written) {
+            // The job is still PROCESSING with its outcome unwritten. Keep the message (a 503
+            // the router returns to the broker): its next copy takes the claim over once the
+            // lease has run out (at-least-once), instead of the job staying PROCESSING for good.
+            ack(ctx, 503, false, "status update failed");
+            return;
+        }
         ack(ctx, 200, true, null);
+    }
+
+    /// What a call that lost the claim does ([#lostClaim]).
+    private sealed interface LostClaim {
+        /// The claim was stale and this call took it over: deliver `job`, the job as reloaded.
+        record TookOver(DispatchJob job) implements LostClaim {
+        }
+
+        /// The job is gone.
+        record Gone() implements LostClaim {
+        }
+
+        /// The job is not `PROCESSING`: it finished, or it is `PENDING` waiting for a retry the
+        /// poller owns. Ack without delivering.
+        record NotProcessing() implements LostClaim {
+        }
+
+        /// A delivery may be live elsewhere: come back in `delaySeconds` (at least 1).
+        record InProgress(int delaySeconds) implements LostClaim {
+        }
+
+        /// The reload failed.
+        record LoadFailed() implements LostClaim {
+        }
+
+        /// The takeover failed: ownership unknown, so no delivery.
+        record ReclaimFailed() implements LostClaim {
+        }
+    }
+
+    /// Decides what a call that lost the claim does. Before the lease, a lost claim was always
+    /// acked away without delivering: right while another attempt is live, and the job's end
+    /// when that attempt died with its process (the webhook may have gone out, the outcome was
+    /// never written, and every later copy was acked away). Now, on the job reloaded:
+    ///
+    ///   - not `PROCESSING` (finished, or back to `PENDING` for a retry the poller owns): ack
+    ///     without delivering, as before;
+    ///   - `PROCESSING` and its claim (`last_attempt_at`, else `updated_at`) inside
+    ///     [#claimLease]: an attempt may be live, so the router is asked to come back when the
+    ///     lease ends (whole seconds, rounded up, at least 1);
+    ///   - past the lease: that attempt is dead. Take the claim over
+    ///     ([ProcessingTransitions#reclaimStaleDelivery], cutoff now minus the lease); if
+    ///     another copy took it first, it is the live attempt now, so come back in 1 second.
+    private static LostClaim lostClaim(State s, String jobId) {
+        DispatchJob job;
+        try {
+            job = s.repo().findById(jobId).orElse(null);
+        } catch (RuntimeException e) {
+            LOG.atError().setMessage("dispatch process: reload after a lost claim failed")
+                    .addKeyValue("job_id", jobId)
+                    .setCause(e)
+                    .log();
+            return new LostClaim.LoadFailed();
+        }
+        if (job == null) {
+            return new LostClaim.Gone();
+        }
+        if (job.status() != DispatchJobStatus.PROCESSING) {
+            LOG.atDebug().setMessage("dispatch process: already claimed, skipping duplicate delivery")
+                    .addKeyValue("job_id", jobId)
+                    .addKeyValue("status", job.status())
+                    .log();
+            return new LostClaim.NotProcessing();
+        }
+        Duration lease = claimLease(job.timeoutSeconds());
+        Instant claimedAt = job.lastAttemptAt() != null ? job.lastAttemptAt() : job.updatedAt();
+        Instant now = Instant.now(s.clock());
+        Instant leaseEnds = claimedAt.plus(lease);
+        // Inside the lease up to and including its last instant: the takeover's guard is
+        // strictly "claimed before now minus the lease", so the two agree at the boundary.
+        if (!now.isAfter(leaseEnds)) {
+            int delaySeconds = wholeSecondsAtLeastOne(Duration.between(now, leaseEnds));
+            LOG.atInfo().setMessage("dispatch process: delivery in progress elsewhere; asking the router to retry")
+                    .addKeyValue("job_id", jobId)
+                    .addKeyValue("delay_seconds", delaySeconds)
+                    .log();
+            return new LostClaim.InProgress(delaySeconds);
+        }
+        boolean took;
+        try {
+            took = s.transitions().reclaimStaleDelivery(jobId, job.createdAt(), now.minus(lease));
+        } catch (RuntimeException e) {
+            LOG.atError().setMessage("dispatch process: reclaim failed")
+                    .addKeyValue("job_id", jobId)
+                    .setCause(e)
+                    .log();
+            return new LostClaim.ReclaimFailed();
+        }
+        if (!took) {
+            // Another copy took it over first; it is now the live attempt.
+            return new LostClaim.InProgress(1);
+        }
+        LOG.atWarn().setMessage("dispatch process: the previous attempt never finished; delivering again")
+                .addKeyValue("job_id", jobId)
+                .addKeyValue("claimed_at", claimedAt)
+                .addKeyValue("lease", lease)
+                .log();
+        return new LostClaim.TookOver(job);
+    }
+
+    /// `d` in whole seconds, rounded up, at least 1 (a deferral of 0 would not ask the router
+    /// to wait at all).
+    static int wholeSecondsAtLeastOne(Duration d) {
+        long seconds = d.getSeconds() + (d.getNano() > 0 ? 1 : 0);
+        return Math.clamp(seconds, 1, Integer.MAX_VALUE);
     }
 
     /// Answers a job whose payload could not be produced, before any claim:
@@ -425,31 +611,20 @@ public final class ProcessingApi {
     }
 
     /// Advances the job's status per spec §5's outcome table.
-    private static void advance(State s, DispatchJob job, int attemptNumber, DeliveryResult result, long durationMillis) {
-        switch (result) {
-            case DeliveryResult.Delivered ignored -> {
-                try {
-                    s.transitions().markCompleted(job.id(), job.createdAt(), Instant.now(s.clock()), durationMillis);
-                } catch (RuntimeException e) {
-                    LOG.atWarn().setMessage("dispatch process: mark completed failed")
-                            .addKeyValue("job_id", job.id())
-                            .setCause(e)
-                            .log();
-                }
-            }
-            case DeliveryResult.Deferred deferred -> {
-                try {
-                    // No retry budget spent — cooperative back-pressure, not
-                    // a failure (spec §4, §9's second invariant).
-                    s.transitions().reschedule(job.id(), job.createdAt(),
-                            Instant.now(s.clock()).plusSeconds(deferred.delaySeconds()));
-                } catch (RuntimeException e) {
-                    LOG.atWarn().setMessage("dispatch process: reschedule failed")
-                            .addKeyValue("job_id", job.id())
-                            .setCause(e)
-                            .log();
-                }
-            }
+    ///
+    /// @return whether the outcome was written; `false` when its status write failed, which
+    ///         leaves the job `PROCESSING` (a write that matched no row, because the job moved on,
+    ///         is written as far as this call is concerned)
+    private static boolean advance(State s, DispatchJob job, int attemptNumber, DeliveryResult result,
+                                   long durationMillis) {
+        return switch (result) {
+            case DeliveryResult.Delivered ignored -> write(job, "dispatch process: mark completed failed",
+                    () -> s.transitions().markCompleted(job.id(), job.createdAt(), Instant.now(s.clock()), durationMillis));
+            // No retry budget spent: cooperative back-pressure, not a failure (spec §4, §9's
+            // second invariant).
+            case DeliveryResult.Deferred deferred -> write(job, "dispatch process: reschedule failed",
+                    () -> s.transitions().reschedule(job.id(), job.createdAt(),
+                            Instant.now(s.clock()).plusSeconds(deferred.delaySeconds())));
             case DeliveryResult.Failed failed -> {
                 if (failed.status() != null && (failed.status() == 401 || failed.status() == 403)) {
                     // Fail fast (hand-off 2026-09-22 addendum): a retry sends the SAME
@@ -458,40 +633,40 @@ public final class ProcessingApi {
                     // maxRetries below. attempt_count is left as the ordinary Failed path
                     // would leave it (not bumped by markFailed) — a requeue does not reset
                     // it, so bumping here would make a requeued job fail immediately.
-                    try {
-                        s.transitions().markFailed(job.id(), job.createdAt(), failed.message());
-                    } catch (RuntimeException e) {
-                        LOG.atWarn().setMessage("dispatch process: mark failed failed")
-                                .addKeyValue("job_id", job.id())
-                                .setCause(e)
-                                .log();
-                    }
+                    boolean written = write(job, "dispatch process: mark failed failed",
+                            () -> s.transitions().markFailed(job.id(), job.createdAt(), failed.message()));
                     LOG.atWarn().setMessage("dispatch failed (subscriber refused credentials; not retried)")
                             .addKeyValue("job_id", job.id())
                             .addKeyValue("status", failed.status())
                             .addKeyValue("attempt", attemptNumber)
                             .log();
+                    yield written;
                 } else if (attemptNumber >= job.maxRetries()) {
-                    try {
-                        s.transitions().markFailed(job.id(), job.createdAt(), failed.message());
-                    } catch (RuntimeException e) {
-                        LOG.atWarn().setMessage("dispatch process: mark failed failed")
-                                .addKeyValue("job_id", job.id())
-                                .setCause(e)
-                                .log();
-                    }
+                    yield write(job, "dispatch process: mark failed failed",
+                            () -> s.transitions().markFailed(job.id(), job.createdAt(), failed.message()));
                 } else {
                     Instant scheduledFor = Instant.now(s.clock()).plusSeconds(backoffFor(attemptNumber));
-                    try {
-                        s.transitions().scheduleRetry(job.id(), job.createdAt(), scheduledFor, attemptNumber, failed.message());
-                    } catch (RuntimeException e) {
-                        LOG.atWarn().setMessage("dispatch process: schedule retry failed")
-                                .addKeyValue("job_id", job.id())
-                                .setCause(e)
-                                .log();
-                    }
+                    yield write(job, "dispatch process: schedule retry failed",
+                            () -> s.transitions().scheduleRetry(job.id(), job.createdAt(), scheduledFor, attemptNumber,
+                                    failed.message()));
                 }
             }
+        };
+    }
+
+    /// Runs one status write of [#advance]; a failure is logged at warn under `failedMessage`.
+    ///
+    /// @return whether it ran without throwing
+    private static boolean write(DispatchJob job, String failedMessage, Runnable statusWrite) {
+        try {
+            statusWrite.run();
+            return true;
+        } catch (RuntimeException e) {
+            LOG.atWarn().setMessage(failedMessage)
+                    .addKeyValue("job_id", job.id())
+                    .setCause(e)
+                    .log();
+            return false;
         }
     }
 
@@ -533,7 +708,15 @@ public final class ProcessingApi {
     }
 
     private static void ack(Exchange ctx, int status, boolean ackValue, String message) {
-        ctx.status(status).json(new ProcessResponse(ackValue, message));
+        ctx.status(status).json(new ProcessResponse(ackValue, message, null));
+    }
+
+    /// `200 {"ack":false,"message":…,"delaySeconds":n}`: come back in `delaySeconds`. The
+    /// router takes a 2xx `ack:false` as a deferral (`MediationResponse.resolve`): it returns the
+    /// message to the broker with that delay (a broker that cannot delay a return retries it in
+    /// place instead), its group waiting behind it.
+    private static void deferred(Exchange ctx, int delaySeconds, String message) {
+        ctx.status(200).json(new ProcessResponse(false, message, delaySeconds));
     }
 
     // ── Wire DTOs (spec §5) ────────────────────────────────────────────────
@@ -542,7 +725,8 @@ public final class ProcessingApi {
     private record ProcessRequest(String messageId) {
     }
 
-    /// `{"ack": bool, "message"?: string}`.
-    private record ProcessResponse(boolean ack, String message) {
+    /// `{"ack": bool, "message"?: string, "delaySeconds"?: int}`; `delaySeconds` only on a
+    /// deferral.
+    private record ProcessResponse(boolean ack, String message, Integer delaySeconds) {
     }
 }

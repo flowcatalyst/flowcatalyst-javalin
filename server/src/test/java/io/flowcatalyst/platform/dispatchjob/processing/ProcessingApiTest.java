@@ -514,6 +514,7 @@ class ProcessingApiTest {
 
         assertThat(stale.statusCode()).isEqualTo(200);
         assertThat(json(stale).get("ack").asBoolean()).as("acked away, never redelivered").isTrue();
+        assertThat(lostTheClaim(stale)).as("a lost claim on a job that is not PROCESSING").isTrue();
         assertThat(hits.get()).as("mutant: the stale copy retries before the backoff").isOne();
         DispatchJob after = reload(id);
         assertThat(after.status()).as("still waiting for its retry").isEqualTo(DispatchJobStatus.PENDING);
@@ -1169,9 +1170,10 @@ class ProcessingApiTest {
     ///
     /// The subscriber is held for [#subscriberDelayMillis] so the loser reaches
     /// the claim while the winner is still inside its delivery; asserting that
-    /// exactly one caller was told `already claimed` is what pins the loser to
+    /// exactly one caller was told `delivery in progress` is what pins the loser to
     /// the CLAIM rather than to the terminal check it would hit if the two
-    /// requests happened to serialise.
+    /// requests happened to serialise. The loser finds the job `PROCESSING` inside
+    /// its lease, so it is deferred (the router keeps the message), not acked away.
     ///
     /// Mutant: drop `AND status IN ('PENDING','QUEUED')` from
     /// `DispatchJobRepository#claimForDelivery` and the subscriber is called
@@ -1196,30 +1198,32 @@ class ProcessingApiTest {
         }
 
         assertThat(hits.get()).as("the subscriber is called once per JOB, not once per callback").isEqualTo(1);
-        assertThat(responses).allSatisfy(r -> {
-            assertThat(r.statusCode()).isEqualTo(200);
-            assertThat(json(r).get("ack").asBoolean()).as("both callbacks ACK — neither is redelivered").isTrue();
-        });
-        assertThat(responses.stream().filter(ProcessingApiTest::lostTheClaim).count())
-                .as("exactly one caller lost the claim (and lost it to the claim, not to the terminal check)")
+        assertThat(responses).allSatisfy(r -> assertThat(r.statusCode()).isEqualTo(200));
+        assertThat(responses.stream().filter(r -> json(r).get("ack").asBoolean()).count())
+                .as("the winner acks").isEqualTo(1);
+        assertThat(responses.stream().filter(ProcessingApiTest::deferredInProgress).count())
+                .as("exactly one caller lost the claim to a live delivery (not to the terminal check) and is deferred")
                 .isEqualTo(1);
 
         assertThat(repo.attemptsByJob(id)).as("one delivery, one attempt row").hasSize(1);
         assertThat(reload(id).status()).isEqualTo(DispatchJobStatus.COMPLETED);
     }
 
-    /// The same guard without the race: a row already `PROCESSING` is a delivery
-    /// someone else owns. `isTerminal()` is false for `PROCESSING`, so before the
-    /// claim this callback delivered a second time.
+    /// The same guard without the race: a row already `PROCESSING` (claimed just now) is a
+    /// delivery someone else owns. `isTerminal()` is false for `PROCESSING`, so before the
+    /// claim this callback delivered a second time; before the lease it was acked away, which
+    /// lost the job when that delivery's process had died. Inside the lease it is deferred for
+    /// the rest of the lease (the default 30 s timeout plus 30 s).
     @Test
-    void aJobAlreadyBeingDeliveredIsAckedWithoutASecondDelivery() {
+    void aJobAlreadyBeingDeliveredIsDeferredWithoutASecondDelivery() {
         String id = seedJob(Seed.of(code("proc-inflight")).withStatus("PROCESSING"));
 
         var r = process(id);
 
         assertThat(r.statusCode()).isEqualTo(200);
-        assertThat(json(r).get("ack").asBoolean()).as("ACK — redelivering would not help").isTrue();
-        assertThat(lostTheClaim(r)).isTrue();
+        assertThat(json(r).get("ack").asBoolean()).as("kept: the router comes back").isFalse();
+        assertThat(deferredInProgress(r)).isTrue();
+        assertThat(json(r).get("delaySeconds").asInt()).as("the rest of a 60 s lease").isBetween(55, 60);
         assertThat(hits.get()).as("no second call to the subscriber").isZero();
         assertThat(repo.attemptsByJob(id)).as("no attempt row for a delivery we never made").isEmpty();
         assertThat(reload(id).status()).as("and the other delivery's row is left alone")
@@ -1229,6 +1233,14 @@ class ProcessingApiTest {
     private static boolean lostTheClaim(HttpResponse<String> r) {
         JsonNode message = json(r).get("message");
         return message != null && !message.isNull() && "already claimed".equals(message.asText());
+    }
+
+    /// `200 {"ack":false,"message":"delivery in progress","delaySeconds":n}`.
+    private static boolean deferredInProgress(HttpResponse<String> r) {
+        JsonNode body = json(r);
+        JsonNode message = body.get("message");
+        return r.statusCode() == 200 && !body.get("ack").asBoolean() && body.hasNonNull("delaySeconds")
+                && message != null && "delivery in progress".equals(message.asText());
     }
 
     // ── injected repository failures: the three 500 ack:false branches (audit finding, test-gap) ──
@@ -1247,6 +1259,16 @@ class ProcessingApiTest {
         boolean failGroupHeldBefore;
         boolean failReschedule;
         boolean failClaim;
+        boolean failMarkCompleted;
+        boolean failScheduleRetry;
+        boolean failMarkFailed;
+        boolean failReclaim;
+        /// `findById` fails from this call on (1-based); 0 = never.
+        int failFindByIdFromCall;
+        private final AtomicInteger findByIdCalls = new AtomicInteger();
+        /// Run just before the takeover is delegated: another copy's takeover, winning the race.
+        Runnable beforeReclaim = () -> {
+        };
 
         FailingRepo(ProcessingRepository delegate, ProcessingTransitions transitions) {
             this.delegate = delegate;
@@ -1255,7 +1277,10 @@ class ProcessingApiTest {
 
         @Override
         public Optional<DispatchJob> findById(String id) {
-            if (failFindById) throw new RuntimeException("injected: load failed");
+            int call = findByIdCalls.incrementAndGet();
+            if (failFindById || (failFindByIdFromCall > 0 && call >= failFindByIdFromCall)) {
+                throw new RuntimeException("injected: load failed");
+            }
             return delegate.findById(id);
         }
 
@@ -1278,6 +1303,13 @@ class ProcessingApiTest {
         }
 
         @Override
+        public boolean reclaimStaleDelivery(String id, Instant createdAt, Instant claimedBefore) {
+            if (failReclaim) throw new RuntimeException("injected: reclaim failed");
+            beforeReclaim.run();
+            return transitions.reclaimStaleDelivery(id, createdAt, claimedBefore);
+        }
+
+        @Override
         public void recordAttempt(String jobId, int attemptNumber, boolean success, Integer responseCode,
                                    String responseBody, String errorMessage, AttemptErrorType errorType,
                                    io.flowcatalyst.platform.dispatchjob.Attempt.RequestInfo requestInfo,
@@ -1288,16 +1320,19 @@ class ProcessingApiTest {
 
         @Override
         public void markCompleted(String id, Instant createdAt, Instant completedAt, Long durationMillis) {
+            if (failMarkCompleted) throw new RuntimeException("injected: mark completed failed");
             transitions.markCompleted(id, createdAt, completedAt, durationMillis);
         }
 
         @Override
         public void scheduleRetry(String id, Instant createdAt, Instant scheduledFor, int attemptCount, String lastError) {
+            if (failScheduleRetry) throw new RuntimeException("injected: schedule retry failed");
             transitions.scheduleRetry(id, createdAt, scheduledFor, attemptCount, lastError);
         }
 
         @Override
         public void markFailed(String id, Instant createdAt, String lastError) {
+            if (failMarkFailed) throw new RuntimeException("injected: mark failed failed");
             transitions.markFailed(id, createdAt, lastError);
         }
     }
@@ -1402,6 +1437,332 @@ class ProcessingApiTest {
             assertThat(reload(id).status()).as("job left exactly where a redelivery can pick it up")
                     .isEqualTo(DispatchJobStatus.PENDING);
         }
+    }
+
+    // ── the claim's lease and the stale-claim takeover (dispatchjob spec §2.4) ──
+
+    /// The state a platform killed mid-delivery leaves behind: `PROCESSING`, claimed
+    /// `claimedAgo` ago.
+    private static void markProcessing(String id, Duration claimedAgo) {
+        var at = java.time.OffsetDateTime.now(ZoneOffset.UTC).minus(claimedAgo);
+        DispatchJobFixture.DB.update(Tables.MSG_DISPATCH_JOBS)
+                .set(Tables.MSG_DISPATCH_JOBS.STATUS, "PROCESSING")
+                .set(Tables.MSG_DISPATCH_JOBS.LAST_ATTEMPT_AT, at)
+                .set(Tables.MSG_DISPATCH_JOBS.UPDATED_AT, at)
+                .where(Tables.MSG_DISPATCH_JOBS.ID.eq(id))
+                .execute();
+    }
+
+    private static void timeoutSeconds(String id, int seconds) {
+        DispatchJobFixture.DB.update(Tables.MSG_DISPATCH_JOBS)
+                .set(Tables.MSG_DISPATCH_JOBS.TIMEOUT_SECONDS, seconds)
+                .where(Tables.MSG_DISPATCH_JOBS.ID.eq(id))
+                .execute();
+    }
+
+    /// The lease: the job's own timeout when positive, else 30 s, at most the client's 2
+    /// minutes, plus 30 s. Mutants: no margin; no cap; the default for every job; a job's own
+    /// timeout ignored.
+    @Test
+    void theLeaseIsTheJobsDeliveryBoundPlusThirtySeconds() {
+        assertThat(ProcessingApi.claimLease(0)).as("no timeout: the 30 s default").isEqualTo(Duration.ofSeconds(60));
+        assertThat(ProcessingApi.claimLease(-5)).as("a negative timeout: the default").isEqualTo(Duration.ofSeconds(60));
+        assertThat(ProcessingApi.claimLease(10)).as("the job's own").isEqualTo(Duration.ofSeconds(40));
+        assertThat(ProcessingApi.claimLease(120)).as("at the ceiling").isEqualTo(Duration.ofSeconds(150));
+        assertThat(ProcessingApi.claimLease(121)).as("capped at 2 minutes").isEqualTo(Duration.ofSeconds(150));
+        assertThat(ProcessingApi.claimLease(3600)).as("capped at 2 minutes").isEqualTo(Duration.ofSeconds(150));
+    }
+
+    /// A deferral is whole seconds, rounded up, and never 0. Mutants: round down; allow 0.
+    @Test
+    void aDeferralIsWholeSecondsRoundedUpAndAtLeastOne() {
+        assertThat(ProcessingApi.wholeSecondsAtLeastOne(Duration.ZERO)).isEqualTo(1);
+        assertThat(ProcessingApi.wholeSecondsAtLeastOne(Duration.ofMillis(1))).isEqualTo(1);
+        assertThat(ProcessingApi.wholeSecondsAtLeastOne(Duration.ofSeconds(1))).isEqualTo(1);
+        assertThat(ProcessingApi.wholeSecondsAtLeastOne(Duration.ofMillis(1001))).isEqualTo(2);
+        assertThat(ProcessingApi.wholeSecondsAtLeastOne(Duration.ofMillis(55_200))).isEqualTo(56);
+    }
+
+    /// Go `TestProcess_LostClaimInsideTheLeaseIsDeferred`: a copy of a job whose delivery is
+    /// still inside its lease is not acked away; the router is asked to come back when the
+    /// lease ends, and the subscriber is not called. Mutants: ack (the old answer); the whole
+    /// lease instead of its rest; a lease without the margin.
+    @Test
+    void aLostClaimInsideTheLeaseIsDeferredForTheRestOfTheLease() {
+        String id = seedJob(Seed.of(code("proc-lease-alive")));
+        markProcessing(id, Duration.ofSeconds(5));
+        var claimedAt = reload(id).lastAttemptAt();
+
+        var r = process(id);
+
+        assertThat(deferredInProgress(r)).as(r.body()).isTrue();
+        // The default timeout 30 s + 30 s, 5 s already used.
+        assertThat(json(r).get("delaySeconds").asInt()).isBetween(54, 56);
+        assertThat(hits.get()).as("no second delivery while the first may be live").isZero();
+        DispatchJob after = reload(id);
+        assertThat(after.status()).isEqualTo(DispatchJobStatus.PROCESSING);
+        assertThat(after.lastAttemptAt()).as("the live claim is not touched").isEqualTo(claimedAt);
+    }
+
+    /// The lease follows the job's own timeout, and the client's 2-minute ceiling: claimed
+    /// 100 s ago, a job with a 120 s timeout (lease 150 s) is still inside it, where the
+    /// default lease (60 s) would have run out. Mutant: the API ignores the job's timeout.
+    @Test
+    void aJobsOwnTimeoutLengthensItsLease() {
+        String id = seedJob(Seed.of(code("proc-lease-long")));
+        timeoutSeconds(id, 120);
+        markProcessing(id, Duration.ofSeconds(100));
+
+        var r = process(id);
+
+        assertThat(deferredInProgress(r)).as(r.body()).isTrue();
+        assertThat(json(r).get("delaySeconds").asInt()).as("150 s lease, 100 s used").isBetween(49, 51);
+        assertThat(hits.get()).isZero();
+
+        String capped = seedJob(Seed.of(code("proc-lease-capped")));
+        timeoutSeconds(capped, 900);
+        markProcessing(capped, Duration.ofSeconds(100));
+        var c = process(capped);
+        assertThat(json(c).get("delaySeconds").asInt()).as("capped: 150 s lease, not 930 s").isBetween(49, 51);
+    }
+
+    /// Go `TestProcess_LostClaimPastTheLeaseTakesOver`: a job left `PROCESSING` by an attempt
+    /// that never finished used to stay `PROCESSING` for good (its next copy lost the claim and
+    /// was acked away). Past the lease, that copy takes the claim over and delivers. Mutants:
+    /// ack a stale claim as before; defer it for ever (no takeover).
+    @Test
+    void aLostClaimPastTheLeaseTakesTheClaimOverAndDelivers() {
+        String id = seedJob(Seed.of(code("proc-lease-dead")));
+        markProcessing(id, Duration.ofMinutes(10));
+
+        var r = process(id);
+
+        assertThat(r.statusCode()).as(r.body()).isEqualTo(200);
+        assertThat(json(r).get("ack").asBoolean()).isTrue();
+        assertThat(hits.get()).as("the dead attempt's job is delivered again").isEqualTo(1);
+        assertThat(reload(id).status()).isEqualTo(DispatchJobStatus.COMPLETED);
+        assertThat(repo.attemptsByJob(id)).hasSize(1);
+    }
+
+    /// The claim time is `last_attempt_at` (the claim's own stamp), not `updated_at`: an
+    /// attempt claimed 10 minutes ago is dead even if something touched the row since. The
+    /// takeover's guard reads the same column first. Mutant: the API reads `updated_at` only
+    /// (deferred instead).
+    @Test
+    void theClaimTimeIsTheLastAttemptNotTheLastUpdate() {
+        String id = seedJob(Seed.of(code("proc-lease-claimtime")));
+        markProcessing(id, Duration.ofMinutes(10));
+        DispatchJobFixture.DB.update(Tables.MSG_DISPATCH_JOBS)
+                .set(Tables.MSG_DISPATCH_JOBS.UPDATED_AT, java.time.OffsetDateTime.now(ZoneOffset.UTC))
+                .where(Tables.MSG_DISPATCH_JOBS.ID.eq(id))
+                .execute();
+
+        var r = process(id);
+
+        assertThat(json(r).get("ack").asBoolean()).as(r.body()).isTrue();
+        assertThat(hits.get()).isEqualTo(1);
+        assertThat(reload(id).status()).isEqualTo(DispatchJobStatus.COMPLETED);
+    }
+
+    /// A copy that finds the lease run out but loses the takeover to another copy (which is now
+    /// the live attempt) is asked back in 1 second and sends nothing. Mutants: deliver anyway;
+    /// ack it away.
+    @Test
+    void aCopyThatLosesTheTakeoverIsAskedBackInOneSecond() {
+        var racing = new FailingRepo(repo, lifecycle);
+        String id = seedJob(Seed.of(code("proc-lease-race")));
+        markProcessing(id, Duration.ofMinutes(10));
+        var createdAt = reload(id).createdAt();
+        racing.beforeReclaim = () -> assertThat(lifecycle.reclaimStaleDelivery(id, createdAt,
+                Instant.now().minusSeconds(60))).as("the other copy wins").isTrue();
+        try (TestHttp racingHttp = httpOver(racing)) {
+            var r = process(racingHttp, id);
+
+            assertThat(deferredInProgress(r)).as(r.body()).isTrue();
+            assertThat(json(r).get("delaySeconds").asInt()).isEqualTo(1);
+            assertThat(hits.get()).as("the winner delivers, not this copy").isZero();
+            assertThat(reload(id).status()).isEqualTo(DispatchJobStatus.PROCESSING);
+        }
+    }
+
+    /// The takeover's cutoff is now minus the lease, not now: a claim another copy took over a
+    /// moment before this copy's own clock reading (its stamp a second older than this copy's
+    /// now, the window where the other copy's statement commits between this copy's reload and
+    /// its takeover) is that copy's live attempt, not a dead one. Mutant: cutoff `now` (this copy
+    /// takes it over as well and the subscriber is called).
+    @Test
+    void aClaimTakenOverAMomentAgoIsNotTakenOverAgain() {
+        var racing = new FailingRepo(repo, lifecycle);
+        String id = seedJob(Seed.of(code("proc-lease-moment")));
+        markProcessing(id, Duration.ofMinutes(10));
+        // The other copy's takeover lands now, its claim stamped a second before this copy's clock reading.
+        racing.beforeReclaim = () -> markProcessing(id, Duration.ofSeconds(1));
+        try (TestHttp racingHttp = httpOver(racing)) {
+            var r = process(racingHttp, id);
+
+            assertThat(deferredInProgress(r)).as(r.body()).isTrue();
+            assertThat(json(r).get("delaySeconds").asInt()).isEqualTo(1);
+            assertThat(hits.get()).as("the other copy's attempt is live").isZero();
+        }
+    }
+
+    /// Two copies of a dead attempt's job arrive together: exactly one takes the claim over and
+    /// delivers; the other is deferred (it lost the takeover, or reloaded after the winner's
+    /// fresh claim). Mutant: drop the takeover's claim-time guard and the subscriber is called
+    /// twice.
+    @Test
+    void twoCopiesPastTheLeaseDeliverExactlyOnce() throws Exception {
+        String id = seedJob(Seed.of(code("proc-lease-two")));
+        markProcessing(id, Duration.ofMinutes(10));
+        subscriberDelayMillis.set(400);
+
+        var bothReady = new CyclicBarrier(2);
+        List<HttpResponse<String>> responses;
+        try (var threads = Executors.newVirtualThreadPerTaskExecutor()) {
+            var first = threads.submit(() -> {
+                bothReady.await();
+                return process(id);
+            });
+            var second = threads.submit(() -> {
+                bothReady.await();
+                return process(id);
+            });
+            responses = List.of(first.get(30, TimeUnit.SECONDS), second.get(30, TimeUnit.SECONDS));
+        }
+
+        assertThat(hits.get()).as("one delivery").isEqualTo(1);
+        assertThat(responses.stream().filter(r -> json(r).get("ack").asBoolean()).count()).isEqualTo(1);
+        assertThat(responses.stream().filter(ProcessingApiTest::deferredInProgress).count()).isEqualTo(1);
+        assertThat(reload(id).status()).isEqualTo(DispatchJobStatus.COMPLETED);
+    }
+
+    /// Reloading the job after a lost claim, or taking the claim over, can fail: the answer is
+    /// the 500 of any other load or claim failure (Java's recorded position; Go answers 503),
+    /// and nothing is sent.
+    @Test
+    void aReloadOrTakeoverFailureAfterALostClaimIsA500WithoutDelivering() {
+        var failing = new FailingRepo(repo, lifecycle);
+        failing.failFindByIdFromCall = 2; // the first load works, the reload after the lost claim fails
+        try (TestHttp failingHttp = httpOver(failing)) {
+            String id = seedJob(Seed.of(code("proc-lease-reloadfail")));
+            markProcessing(id, Duration.ofMinutes(10));
+            var r = process(failingHttp, id);
+            assertThat(r.statusCode()).isEqualTo(500);
+            assertThat(json(r).get("ack").asBoolean()).isFalse();
+            assertThat(json(r).get("message").asText()).isEqualTo("load failed");
+            assertThat(hits.get()).isZero();
+        }
+        var reclaimFails = new FailingRepo(repo, lifecycle);
+        reclaimFails.failReclaim = true;
+        try (TestHttp failingHttp = httpOver(reclaimFails)) {
+            String id = seedJob(Seed.of(code("proc-lease-reclaimfail")));
+            markProcessing(id, Duration.ofMinutes(10));
+            var r = process(failingHttp, id);
+            assertThat(r.statusCode()).isEqualTo(500);
+            assertThat(json(r).get("ack").asBoolean()).isFalse();
+            assertThat(json(r).get("message").asText()).isEqualTo("claim failed");
+            assertThat(hits.get()).as("ownership unknown: no delivery").isZero();
+            assertThat(reload(id).status()).isEqualTo(DispatchJobStatus.PROCESSING);
+        }
+    }
+
+    /// Which status write each delivery outcome makes, and the subscriber's answer that leads to it.
+    enum OutcomeWrite { MARK_COMPLETED, RESCHEDULE, SCHEDULE_RETRY, MARK_FAILED }
+
+    /// An outcome that could not be written answers 503 `status update failed` (it was a 200
+    /// ack, which left the job `PROCESSING` with no message in flight, for ever): the job stays
+    /// `PROCESSING` and the attempt is recorded. Mutant: any one branch of `advance` reporting a
+    /// failed write as written.
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.EnumSource(OutcomeWrite.class)
+    void anOutcomeThatCannotBeWrittenIs503AndLeavesTheJobProcessing(OutcomeWrite write) {
+        var failing = new FailingRepo(repo, lifecycle);
+        switch (write) {
+            case MARK_COMPLETED -> failing.failMarkCompleted = true;
+            case RESCHEDULE -> {
+                failing.failReschedule = true;
+                responseBody.set("{\"ack\":false,\"delaySeconds\":30}");
+            }
+            case SCHEDULE_RETRY -> {
+                failing.failScheduleRetry = true;
+                status.set(500);
+            }
+            case MARK_FAILED -> {
+                failing.failMarkFailed = true;
+                status.set(401);
+            }
+        }
+        try (TestHttp failingHttp = httpOver(failing)) {
+            String id = seedJob(Seed.of(code("proc-advfail")));
+
+            var r = process(failingHttp, id);
+
+            assertThat(r.statusCode()).as(r.body()).isEqualTo(503);
+            assertThat(json(r).get("ack").asBoolean()).as("the queue keeps the message").isFalse();
+            assertThat(json(r).get("message").asText()).isEqualTo("status update failed");
+            assertThat(hits.get()).isEqualTo(1);
+            assertThat(reload(id).status()).as("the outcome is unwritten").isEqualTo(DispatchJobStatus.PROCESSING);
+            assertThat(repo.attemptsByJob(id)).as("the attempt itself is recorded").hasSize(1);
+        }
+    }
+
+    /// The whole recovery of a failed status write: the 503 keeps the message; a copy inside
+    /// the lease is deferred and sends nothing; a copy past the lease takes the claim over and
+    /// delivers again (at-least-once: the subscriber sees the job twice) and the job completes.
+    @Test
+    void aFailedStatusWriteIsRecoveredByARedeliveryPastTheLease() {
+        var failing = new FailingRepo(repo, lifecycle);
+        failing.failMarkCompleted = true;
+        try (TestHttp failingHttp = httpOver(failing)) {
+            String id = seedJob(Seed.of(code("proc-advfail-recover")));
+            assertThat(process(failingHttp, id).statusCode()).isEqualTo(503);
+            failing.failMarkCompleted = false;
+
+            var early = process(failingHttp, id);
+            assertThat(deferredInProgress(early)).as("inside the lease: " + early.body()).isTrue();
+            assertThat(hits.get()).isEqualTo(1);
+
+            markProcessing(id, Duration.ofMinutes(10)); // the lease has run out
+            var late = process(failingHttp, id);
+            assertThat(late.statusCode()).as(late.body()).isEqualTo(200);
+            assertThat(json(late).get("ack").asBoolean()).isTrue();
+            assertThat(hits.get()).as("delivered a second time").isEqualTo(2);
+            assertThat(reload(id).status()).isEqualTo(DispatchJobStatus.COMPLETED);
+            assertThat(repo.attemptsByJob(id)).hasSize(2);
+        }
+    }
+
+    /// Go `TestProcess_RouterHangingUpDoesNotCutTheAttemptShort`: the router hangs up while the
+    /// subscriber is still answering. Nothing in the handler follows the connection, so the
+    /// attempt runs to its end and its outcome is written. Mutant (in the listener, not here):
+    /// interrupt the request's thread when its connection closes, and the attempt fails
+    /// "interrupted" and is scheduled for a retry instead.
+    @Test
+    void theRouterHangingUpDoesNotCutTheAttemptShort() throws Exception {
+        String id = seedJob(Seed.of(code("proc-hangup")));
+        subscriberDelayMillis.set(600);
+        String body = "{\"messageId\":\"" + id + "\"}";
+        try (var socket = new java.net.Socket("127.0.0.1", http.port())) {
+            var out = socket.getOutputStream();
+            out.write(("POST /api/dispatch/process HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                    + "Content-Type: application/json\r\nAuthorization: Bearer " + verifier.sign(id) + "\r\n"
+                    + "Content-Length: " + body.length() + "\r\n\r\n" + body).getBytes(StandardCharsets.UTF_8));
+            out.flush();
+            long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (hits.get() == 0 && System.nanoTime() < until) {
+                Thread.sleep(10);
+            }
+            assertThat(hits.get()).as("the delivery started").isEqualTo(1);
+        } // closed while the subscriber is still sleeping: the router hung up
+
+        long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (reload(id).status() == DispatchJobStatus.PROCESSING && System.nanoTime() < until) {
+            Thread.sleep(20);
+        }
+        assertThat(reload(id).status()).as("the attempt completes and is recorded").isEqualTo(DispatchJobStatus.COMPLETED);
+        var attempts = repo.attemptsByJob(id);
+        assertThat(attempts).hasSize(1);
+        assertThat(attempts.getFirst().success()).isTrue();
     }
 
     // ── the delivered webhook names its tenant (docs/spec/webhook-client-code.md) ──
