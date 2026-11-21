@@ -140,7 +140,7 @@ server wiring (`FC_INGESTION_*` settings, the route mounting) which each slice a
 
 ## Slice 1: schema, definition model, validation, definition repository
 
-The Java commit is `INGESTION_SLICE_1_COMMIT_HASH`.
+The Java commit is `d1eeeda9`.
 
 ### What Go this mirrors
 
