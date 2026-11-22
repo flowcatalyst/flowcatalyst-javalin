@@ -43,9 +43,10 @@ Never run against this port: a Go runtime or a Go platform, a database shared wi
 ## Decided by the owner on 2026-11-22 and NOT built here
 
 Each row is a decision the owner took the day the pause began. None is in this repository. "Go" says
-whether the same change is being made in the Go platform; those are built there on the branch
-`feat/owner-rulings-2026-11-22` (see Go's own notes for what landed), and are then ordinary Go changes
-for this port to mirror when it resumes. The section named is where the ledger describes today's
+whether the same change was made in the Go platform. Those are in Go's `main` since `b0529fde`
+(2026-11-22), as F54 to F62 of Go's `docs/platform-bug-fixes.md` (migrations 125 and 126), with the
+contract a port must mirror in Go's `docs/java-handoff-2026-11-22-owner-rulings.md`, one section per
+decision. They are ordinary Go changes for this port to mirror when it resumes. The section named is where the ledger describes today's
 behaviour.
 
 | # | Decision | Go | Where today's behaviour is described |
@@ -63,6 +64,11 @@ behaviour.
 | D11 | **Only a real NUL escape is replaced in a trace record**, so a batch holding the text `\\u0000` is stored and not refused whole. | yes | ingestion ledger, slice 6 decision 2 |
 | D12 | **Large request bodies are bounded before authentication, both ways**: on the five large ingest routes, answer 401 at once when neither an `Authorization` header nor the session cookie is present; and admit a body over 1 MB only within a process-wide budget, answering 503 with `Retry-After` beyond it. | no (a Java matter) | `2026-11-21-payload-table.md`, "Open risk for the owner" |
 | D13 | **Fix the failing and the flaky tests**: fcdev's `ConnectionSyncEndToEndTest` (fails on every run), and the five that fail now and then in a full run and pass alone: `SessionCsrfTest`, `HttpMediatorVersionTest`, `Http2Test.http1Dot1StillWorks`, `Http2Test.h2cByUpgrade` (a 404 on a fresh port), `FnHostProcessTest.p1_platformUnreachableAfterAFailedFirstReconcile`. | no | this file |
+
+Also in Go's `main` since the pause, and to mirror with the rest: **F63** (Go `b3f52efc`), the outbound
+guard judges an address without its IPv6 zone and refuses a zoned one, and the ingestion source guard
+refuses a host with a `%` in it. This port's source guard needs the same, and D3 brings the delivery
+guard it applies to.
 
 ## Decided on 2026-11-22: stays as it is
 
@@ -94,7 +100,8 @@ into one list in the Go repository; nothing changes here until Go changes.
 ## Resuming
 
 1. Read `PENDING.md` (what Go had that Java lacked on 2026-10-16, and what was mirrored since).
-2. Read this file's table, then Go's log on `main` from `88b1914e` for what landed of D1, D2, D4, D6
-   to D11; mirror each as a Go change with its own ledger. D3, D5, D12 and D13 are this port's own.
+2. Read this file's table, then Go's `docs/java-handoff-2026-11-22-owner-rulings.md` and F54 to F63
+   of its `docs/platform-bug-fixes.md` for D1, D2, D4, D6 to D11 and the zone fix; mirror each as a Go
+   change with its own ledger. D3, D5, D12 and D13 are this port's own.
 3. `Claude.md`'s rules hold: every change with mutation-checked tests, the OpenAPI lock changed by
    insertion only unless Go's lock changed.
