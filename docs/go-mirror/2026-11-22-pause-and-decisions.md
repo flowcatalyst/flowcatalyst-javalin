@@ -27,6 +27,8 @@ between 2026-11-20 and 2026-11-22, each with its own ledger in this directory:
 | Ingestion, platform side (slices 1, 2, 3, 4, 5a, 5b, 6, 7) | `2026-11-21-ingestion.md` | V41 to V47 |
 | The owner's three rulings of 2026-11-22 (application delete removes its config; 503 for internal errors of delivery; the 75-minute stale-`PROCESSING` sweep) | `2026-11-22-owner-rulings.md` | V48 |
 
+**Go renumbered its two migrations when the branch was merged (2026-11-22, Go `88ca8e1f`).** Go's `main` had taken 122 for the field-worker photos, so the payload table is Go **123** (`123_payload_table.sql`) and the edited-payload ids are Go **124** (`124_payload_edited_payload_ids.sql`). The ledgers, comments and docs of this repository were written before that and say "Go 122" and "Go 123" for them: read 123 and 124. This repository's own numbers are unchanged.
+
 The next free migration is V49. The OpenAPI lock has 220 paths and 295 operations; the catalogue has
 157 event types, 24 roles and 248 role permissions. Ingestion is behind `FC_INGESTION_ENABLED` (off in
 the server, on in fcdev).
