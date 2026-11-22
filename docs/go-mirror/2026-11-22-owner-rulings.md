@@ -299,4 +299,4 @@ would catch every way of losing it.
 
 ## Commit
 
-`OWNER_RULINGS_COMMIT_HASH`, on Java branch `feat/payload-table-gaps`, not pushed.
+`0f709ba7`, on Java branch `feat/payload-table-gaps`, not pushed.
