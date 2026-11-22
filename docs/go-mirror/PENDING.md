@@ -11,6 +11,11 @@ Audited 2026-10-16 from: Go `docs/platform-bug-fixes.md` (every entry F1..F21, i
 `2026-10-16-platform-bug-fixes-11.md`), `tools/sdk-drift.sh` and `tools/frontend-drift.sh` output,
 and a grep of the Java classes named below. Items marked "unverified" were read, not run.
 
+**PAUSED again by the owner on 2026-11-22**, after the exceptions listed under "Mirrored since the
+pause" were built and pushed (`main` at `37e1917b`). Where the port stands, the thirteen decisions the
+owner took that day which are **not built here**, and how to resume:
+`2026-11-22-pause-and-decisions.md`. The Java framework is not paused; this platform port is.
+
 ## What is already mirrored (so nobody redoes it)
 
 Go F1..F10 and F12..F19 are mirrored (ledgers 1-11; F11 is the other direction: Go copied Java's
