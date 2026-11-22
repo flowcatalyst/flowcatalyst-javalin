@@ -29,7 +29,7 @@ this repository: `docs/spec/platformconfig.md` (rewritten), `docs/spec/config-pe
 | `ebdf116c` | a set refused for an application code that names no application | mirrored |
 | `ebdf116c` | ciphertext bound to its row (v2 envelope with AAD), rebound at start-up and on read repair by compare-and-set | mirrored |
 | `ebdf116c` | `X-On-Behalf-Of` on set, delete and reveal, from a service account only, in the audit row | mirrored |
-| `ebdf116c` | application delete cascades its config and grants; migration 091 removes earlier orphans; `application:deleted` carries two counts | **not mirrored** (below) |
+| `ebdf116c` | application delete cascades its config and grants; migration 091 removes earlier orphans; `application:deleted` carries two counts | not mirrored here (below); **mirrored since, on the owner's ruling of 2026-11-22**: `2026-11-22-owner-rulings.md`, item A (V48 = Go 091) |
 | `cf92869f` | list rows carry `clientIdentifier` | mirrored |
 | later (`98ade61c`, `56c43d68`, `8c7923cb`, `9bda81fd`, `ee627019`, `a2e9f1d0`, `1adbb31c`) | secret references, the reserved `ingest` section, the ingestion runtime's fetch, the reveal's same-origin rule | **not mirrored** (out of scope; below) |
 
@@ -278,12 +278,14 @@ Mutants (each applied alone, the named classes run, the file restored):
 7. **jOOQ's execute logging is off** for the platform-config repository (`Settings`), so neither
    the conversion's compare-and-set (which binds a legacy plaintext) nor a fetched legacy row is
    ever written by jOOQ's DEBUG logger. Go has no SQL logging to turn off.
-8. **Not mirrored**: the application delete cascade (Go `ebdf116c`: the application's config
-   values and grants deleted in its transaction, the two counts on `application:deleted`, Go 091
-   removing earlier orphans and updating that event's seeded schema). Left out because
-   `docs/spec/application.md` records "nothing else is cascaded" with the delete's blocker
-   ruling (2026-10-11), and 091 deletes data; both want the owner. Until then a new application
-   created with a deleted one's code inherits its config values, secrets included.
+8. **Not mirrored in this slice**: the application delete cascade (Go `ebdf116c`: the
+   application's config values and grants deleted in its transaction, the two counts on
+   `application:deleted`, Go 091 removing earlier orphans and updating that event's seeded
+   schema). Left out then because `docs/spec/application.md` recorded "nothing else is cascaded"
+   with the delete's blocker ruling (2026-10-11), and 091 deletes data. **Since mirrored**: the
+   owner ruled on 2026-11-22, "deleting an application should delete its config";
+   `2026-11-22-owner-rulings.md`, item A, and V48 = Go 091. A new application created with a
+   deleted one's code no longer inherits its config values.
 9. **Not mirrored, out of scope**: external secret references (the next slice), the reserved
    `ingest` section and `FetchBoundSecretForIngestionRuntime`, `RevealAuthorised`, the reveal's
    same-origin rule for a session cookie (Go `1adbb31c`, security-scan L13, PENDING M), the

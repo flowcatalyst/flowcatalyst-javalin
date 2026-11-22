@@ -30,7 +30,14 @@ import java.util.Objects;
 ///
 /// | Method | Path | Auth | Status |
 /// |---|---|---|---|
-/// | POST | `/api/dispatch/settled` | per-item HMAC token, self-verified | 200 / 400 / 401 [SettledResponse] |
+/// | POST | `/api/dispatch/settled` | per-item HMAC token, self-verified | 200 / 400 / 401 / 503 [SettledResponse] |
+///
+/// A database error, and any exception nothing here caught, answers 503 with the
+/// empty response, never 500 (Go `2a8cd71e`: "a 5xx other than 502/503/504 reads
+/// as the platform's permanent answer"; owner ruling 2026-11-22). The rows are left
+/// as they were; the router's reporter ([io.flowcatalyst.router.settled.HttpSettledReporter])
+/// logs any non-200 at WARN and does not retry, so the reaper and the stale sweeps
+/// remain the backstop either way.
 public final class SettledApi {
 
     private static final Logger LOG = LoggerFactory.getLogger(SettledApi.class);
@@ -59,7 +66,20 @@ public final class SettledApi {
         routes.post("/api/dispatch/settled", ctx -> serve(ctx, s));
     }
 
+    /// [#serveUnguarded] under a guard: whatever it throws answers 503 with the empty
+    /// response and is logged at ERROR, never the listener's 500.
     private static void serve(Exchange ctx, State s) {
+        try {
+            serveUnguarded(ctx, s);
+        } catch (Throwable t) {
+            LOG.atError().setMessage("dispatch settled: unexpected failure; answering 503")
+                    .setCause(t)
+                    .log();
+            ctx.status(503).json(SettledResponse.EMPTY);
+        }
+    }
+
+    private static void serveUnguarded(Exchange ctx, State s) {
         // Reject on the declared Content-Length BEFORE buffering the body (audit finding: a
         // caller that declares a multi-GB body must not make this handler read it all into
         // memory first only to discard it). `contentLength()` is -1 for a chunked body with no
@@ -114,7 +134,19 @@ public final class SettledApi {
             return;
         }
 
-        List<String> settled = s.lifecycle().settleAcked(ids, reason);
+        List<String> settled;
+        try {
+            settled = s.lifecycle().settleAcked(ids, reason);
+        } catch (RuntimeException e) {
+            LOG.atError().setMessage("dispatch settled: settle failed")
+                    .addKeyValue("submitted", ids.size())
+                    .setCause(e)
+                    .log();
+            // 503, not 500: a database error is transient, and a 5xx other than
+            // 502/503/504 reads as the platform's permanent answer.
+            ctx.status(503).json(SettledResponse.EMPTY);
+            return;
+        }
         if (!settled.isEmpty()) {
             LOG.atInfo().setMessage("dispatch settled: siblings marked PENDING")
                     .addKeyValue("count", settled.size())

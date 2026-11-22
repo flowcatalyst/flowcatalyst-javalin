@@ -19,8 +19,8 @@ import static io.flowcatalyst.platform.dispatchjob.DispatchJobFixture.seedWriteR
 import static io.flowcatalyst.platform.scheduler.SchedulerFixture.DATA_SOURCE;
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// The leader's housekeeping ([QueueMaintenance]): leader-only, the owner-ruled threshold (stale `QUEUED`
-/// 15 minutes), the backlog gauge (30 s, saturating count, oldest wait), the metrics and the schedule.
+/// The leader's housekeeping ([QueueMaintenance]): leader-only, the owner-ruled thresholds (stale `QUEUED`
+/// 15 minutes; stale `PROCESSING` 75 minutes, whose sweep `StaleProcessingSweepTest` covers), the backlog gauge (30 s, saturating count, oldest wait), the metrics and the schedule.
 class QueueMaintenanceTest {
 
     private static final DispatchJobLifecycle LIFECYCLE = new DispatchJobLifecycle(DATA_SOURCE);
@@ -45,6 +45,7 @@ class QueueMaintenanceTest {
         assertThat(t.sweepInterval()).isEqualTo(Duration.ofSeconds(60));
         assertThat(t.backlogInterval()).isEqualTo(Duration.ofSeconds(30));
         assertThat(t.staleQueuedAfter()).as("owner ruling 2026-10-04").isEqualTo(Duration.ofMinutes(15));
+        assertThat(t.staleProcessingAfter()).as("owner ruling 2026-11-22").isEqualTo(Duration.ofMinutes(75));
     }
 
     /// A job still QUEUED 15 minutes after its last update goes back to PENDING; one at 14 minutes does not.
@@ -64,7 +65,7 @@ class QueueMaintenanceTest {
         assertThat(recovered).isEqualTo(1);
         assertThat(REPO.findById(stale).orElseThrow().status()).isEqualTo(DispatchJobStatus.PENDING);
         assertThat(REPO.findById(young).orElseThrow().status()).isEqualTo(DispatchJobStatus.QUEUED);
-        assertThat(REPO.findById(processing).orElseThrow().status()).as("no PROCESSING sweep here").isEqualTo(DispatchJobStatus.PROCESSING);
+        assertThat(REPO.findById(processing).orElseThrow().status()).as("the QUEUED sweep leaves PROCESSING to its own sweep (75 minutes)").isEqualTo(DispatchJobStatus.PROCESSING);
         assertThat(metrics.staleQueuedRecovered.sum()).isEqualTo(1);
     }
 
@@ -118,7 +119,7 @@ class QueueMaintenanceTest {
         String stale = seedWriteRow(Seed.of(code("sch1")).withMessageGroup("mt-sch-" + RUN).withStatus("QUEUED")
                 .withUpdatedAt(Instant.now().minus(Duration.ofHours(1))));
         var metrics = new SchedulerMetrics(1);
-        var timing = new QueueMaintenance.Timing(Duration.ofMillis(50), Duration.ofMillis(50), Duration.ofMinutes(15));
+        var timing = new QueueMaintenance.Timing(Duration.ofMillis(50), Duration.ofMillis(50), Duration.ofMinutes(15), Duration.ofMinutes(75));
         maintenance(new AtomicBoolean(true), metrics, timing).start();
 
         long deadline = System.nanoTime() + Duration.ofSeconds(15).toNanos();

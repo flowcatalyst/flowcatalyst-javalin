@@ -165,6 +165,11 @@ public final class DispatchJobLifecycle implements ProcessingTransitions {
         SWEEP_STRANDED(List.of("QUEUED", "PROCESSING"), "PENDING"),
         /// Scheduler: a job the broker accepted that nothing has moved for the stale threshold.
         STALE_QUEUED(List.of("QUEUED"), "PENDING"),
+        /// Scheduler: a delivery claim with no outcome recorded that nothing has touched for the
+        /// stale-`PROCESSING` threshold (75 minutes, far past any claim's lease); records
+        /// [#STALE_PROCESSING_REASON]. Go `TStaleProcessing`; owner ruling 2026-11-22. The legacy
+        /// `IN_PROGRESS` is not swept, as in Go.
+        STALE_PROCESSING(List.of("PROCESSING"), "PENDING"),
         /// Operator resend: from any status.
         REQUEUE(null, "PENDING"),
         /// Operator ignore: a failed job becomes cancelled.
@@ -553,6 +558,35 @@ public final class DispatchJobLifecycle implements ProcessingTransitions {
         var sel = new Selector(null, List.of(), null, List.of(), "j.updated_at < ?", List.of(cutoff), null, null,
                 Integer.MAX_VALUE);
         return enterPending(pool(), Transition.STALE_QUEUED, sel, Changes.NONE, null).size();
+    }
+
+    /// Recorded in `last_error` on a `PROCESSING` job the stale sweep returns to `PENDING`, so an
+    /// operator can tell why it was dispatched again (Go `dispatchjob.StaleProcessingReason`, its
+    /// words).
+    public static final String STALE_PROCESSING_REASON =
+            "stale recovery: PROCESSING with no outcome recorded; returned to PENDING";
+
+    /// The stale-`PROCESSING` sweep (Go `RecoverStaleProcessing`; owner ruling 2026-11-22: "yes to
+    /// ... 75 minute sweep"): every job still `PROCESSING` whose `updated_at` is before `cutoff` goes
+    /// back to `PENDING` with `last_error` = [#STALE_PROCESSING_REASON]; nothing else is written
+    /// (`attempt_count`, `scheduled_for` and the claim's `last_attempt_at` stay as they are, Go's
+    /// `staleProcessingChanges`), and `updated_at` is stamped by the database clock.
+    ///
+    /// It is for a job no copy of its message will ever come back for (the message dead-lettered,
+    /// or acked away), which the stale-claim takeover ([#reclaimStaleDelivery]) cannot reach. The
+    /// two cannot both take one job: a claim and a takeover stamp `updated_at`, so a job they touch
+    /// is not stale, and the takeover's guard is `PROCESSING`, which a swept job no longer is. Two
+    /// sweeps racing on a row: the second waits on the first's row lock and re-evaluates its `WHERE`
+    /// on the new version (`PENDING`), so it matches nothing. At-least-once: the dead attempt may
+    /// have reached the subscriber. Unbounded, like the stale-`QUEUED` sweep and Go's; the status
+    /// prefix of `idx_dispatch_jobs_status_group` finds the rows.
+    ///
+    /// @return the jobs returned to `PENDING`
+    public int recoverStaleProcessing(Instant cutoff) {
+        var sel = new Selector(null, List.of(), null, List.of(), "j.updated_at < ?", List.of(cutoff), null, null,
+                Integer.MAX_VALUE);
+        return enterPending(pool(), Transition.STALE_PROCESSING, sel,
+                Changes.of("last_error = ?::text", STALE_PROCESSING_REASON), null).size();
     }
 
     // ── Delivery callback (ProcessingTransitions) ──────────────────────────

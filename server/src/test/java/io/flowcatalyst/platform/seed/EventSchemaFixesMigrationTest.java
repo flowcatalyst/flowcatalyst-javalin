@@ -58,16 +58,23 @@ class EventSchemaFixesMigrationTest {
                 .get(0, String.class));
     }
 
-    /// Each corrected schema is the seed's; two seeded ones spelled out, as
-    /// every Java and Go seed before this one wrote them.
+    /// Codes whose seeded schema a later migration amended again (V48 = Go 091: the application
+    /// deletion's platform-config counts); their seed is that migration's, not V27's (Go's
+    /// `amendedLater` in `TestMigration072_ReplacesTheSeededSchemas`).
+    private static final java.util.Set<String> AMENDED_LATER = java.util.Set.of("platform:iam:application:deleted");
+
+    /// Each corrected schema is the seed's (or, amended later, at least catalogued); two seeded
+    /// ones spelled out, as every Java and Go seed before this one wrote them.
     @Test
     void theCorrectedSchemasAreTheSeedsAndTheOldOnesWhatTheSeedWrote() throws Exception {
         Map<String, Fix> fixes = fixes(migrationSql());
         assertThat(fixes).hasSize(28);
         for (var e : fixes.entrySet()) {
             assertThat(PlatformEventSchemas.all()).containsKey(e.getKey());
+            if (AMENDED_LATER.contains(e.getKey())) continue;
             assertThat(tree(e.getValue().corrected())).as(e.getKey()).isEqualTo(PlatformEventSchemas.all().get(e.getKey()));
         }
+        assertThat(fixes.keySet()).containsAll(AMENDED_LATER);
         assertThat(tree(fixes.get("platform:admin:dispatch-pool:created").old())).isEqualTo(tree(
                 "{\"$schema\":\"http://json-schema.org/draft-07/schema#\",\"additionalProperties\":false,\"properties\":{\"clientId\":{\"type\":[\"string\",\"null\"]},\"code\":{\"type\":\"string\"},\"dispatchPoolId\":{\"type\":\"string\"},\"name\":{\"type\":\"string\"}},\"required\":[\"dispatchPoolId\",\"code\",\"name\"],\"type\":\"object\"}"));
         assertThat(tree(fixes.get("platform:iam:client:applications-updated").old())).isEqualTo(tree(
@@ -103,7 +110,7 @@ class EventSchemaFixesMigrationTest {
             db.execute(sql);
             for (String code : fixes.keySet()) {
                 JsonNode expected = code.equals("platform:admin:dispatch-pool:deleted")
-                        ? tree(edited) : PlatformEventSchemas.all().get(code);
+                        ? tree(edited) : tree(fixes.get(code).corrected());
                 assertThat(schemaOf(db, code)).as("%s after run %d", code, run + 1).isEqualTo(expected);
             }
         }

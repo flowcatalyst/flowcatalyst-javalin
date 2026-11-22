@@ -36,9 +36,10 @@ The pause still holds for everything in the sections below this one.
   exception (Go `2a8cd71e`, its `/process` part only): a delivery claim has a lease, a copy
   inside it is deferred, a copy past it takes the claim over (`RECLAIM_STALE_DELIVERY`) and
   delivers, resolving the payload again, and an outcome that cannot be written answers 503:
-  `2026-11-21-stale-claim-takeover.md`. Not mirrored with it, each open with the owner: 503 for
-  every internal error of the callback, and the stale-`PROCESSING` sweep. Nothing else on this
-  page was resumed by it.
+  `2026-11-21-stale-claim-takeover.md`. Not mirrored with it at first, each open with the owner
+  then: 503 for every internal error of the callback, and the stale-`PROCESSING` sweep; both
+  since mirrored on the owner's ruling of 2026-11-22 (below). Nothing else on this page was
+  resumed by it.
 - **K1 and K5: the dispatch-job write permissions and the payload edit**, mirrored 2026-11-21 as
   a third explicit exception (Go `ad37de21`, its permission split only, and `29e8cb11` in the
   payload-table shape of `9d31e4b7`; Go 085 = Java V38, Go 123 = Java V39):
@@ -69,8 +70,8 @@ The pause still holds for everything in the sections below this one.
   `platform:config-secrets-admin`; V40 grants the application-service role its three config
   permissions (Java names the write `:manage`, Go `:update`). Not mirrored with it: external
   secret references (`aws-sm://`, `aws-ps://`, the next slice), the application delete cascading
-  its config and Go 091's orphan removal (kept out: `application.md` says nothing else is
-  cascaded), the reserved `ingest` section (since mirrored with ingestion slice 4) and the ingestion runtime's fetch (since
+  its config and Go 091's orphan removal (kept out then: `application.md` said nothing else is
+  cascaded; since mirrored on the owner's ruling of 2026-11-22, below), the reserved `ingest` section (since mirrored with ingestion slice 4) and the ingestion runtime's fetch (since
   mirrored with ingestion slice 5b), the reveal's
   same-origin rule (security-scan L13, item M), the SPA and the SDKs. Nothing else on this page
   was resumed by it.
@@ -153,17 +154,26 @@ The pause still holds for everything in the sections below this one.
   port is complete**: every Go file of the four packages is ported; what is not (the pages, `fcdev
   ingest`, the SDK resources) is the ledger's §"What the port does not have". Nothing else on this page
   was resumed by it.
+- **The owner's rulings of 2026-11-22: the application delete removes its config; every internal
+  error of delivery answers 503; the 75-minute stale-`PROCESSING` sweep** (Go `ebdf116c`, its
+  delete cascade and migration 091 = Java V48; the rest of Go `2a8cd71e`), each reversing a
+  recorded Java position: `2026-11-22-owner-rulings.md`. The delete removes the application's
+  `app_platform_configs` rows and config access grants in its transaction and
+  `platform:iam:application:deleted` carries Go's two counts; `/api/dispatch/process` and
+  `/api/dispatch/settled` answer 503 for every internal error and for an uncaught exception;
+  `QueueMaintenance` returns a job `PROCESSING` for 75 minutes to `PENDING`. Nothing else on this
+  page was resumed by it.
 - Earlier, also outside the batches below: dispatch-job `connectionId` and idempotency keys (Go
   `c33249ee`, migrations 082 and 099 = Java V34, V35), `2026-11-06-dispatch-job-connection-idempotency.md`;
   Go's 2026-11-10 fixes (`FLOWCATALYST_APP_KEY_PREVIOUS` a list; the three statements of Go 114
   that apply here = Java V36), commit `6d0d4337`.
 
-**Migrations: Java is at V47** (ingestion slice 2 needed none). V34 = Go 082, V35 = Go 099, V36 = three statements of Go 114,
+**Migrations: Java is at V48** (ingestion slice 2 needed none; V48 = Go 091, the owner's rulings of 2026-11-22). V34 = Go 082, V35 = Go 099, V36 = three statements of Go 114,
 V37 = Go 122, V38 = Go 085, V39 = Go 123, V40 = Java-first (the application-service role's
 config permissions; Go has no migration for them), V41..V46 = Go 088, 089, 090, 093, 094, 097 (the
-ingestion tables), V47 = the three `ing_*` statements of Go 114. The next free number is **V48**,
-whatever Go number it mirrors; the V34 the sections below reserve for A1 (Go 080) is taken, so A1
-becomes V48 or later.
+ingestion tables), V47 = the three `ing_*` statements of Go 114, V48 = Go 091. The next free number
+is **V49**, whatever Go number it mirrors; the V34 the sections below reserve for A1 (Go 080) is
+taken, so A1 becomes V49 or later.
 
 ## How to resume
 

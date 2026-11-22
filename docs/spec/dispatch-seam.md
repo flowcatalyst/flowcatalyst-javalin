@@ -379,7 +379,15 @@ scan it. V23 (Go 068) drops the table.
   `fc_scheduler_stale_queued_recovered_total`, WARN when > 0). A message the broker lost
   or expired after `QUEUED` would otherwise leave the job `QUEUED` for ever; the duplicate
   for a message the router merely holds is dropped by the router (`ExternalRequeue`) or
-  skipped by the delivery callback. No `PROCESSING` sweep in the scheduler: the reaper's.
+  skipped by the delivery callback.
+- **Stale-`PROCESSING` recovery, at 75 minutes** (owner ruling 2026-11-22, Go `2a8cd71e`
+  `RecoverStaleProcessing`): on the same tick, after the `QUEUED` sweep, the leader returns
+  jobs still `PROCESSING` 75 minutes after their last update to `PENDING` with `last_error`
+  = `stale recovery: PROCESSING with no outcome recorded; returned to PENDING`
+  (`fc_scheduler_stale_processing_recovered_total`, WARN when > 0; Go counts both in
+  `fc_scheduler_stale_jobs_recovered_total{status}`). For a job no copy of its message will
+  ever come back for; a dead attempt whose message does come back is taken over by the
+  delivery callback after the claim's lease (`dispatchjob.md` §2.4).
 - **Backlog gauge** (leader, every 30 s): `fc_dispatch_queue_backlog_jobs` =
   `SELECT count(*) FROM (SELECT 1 FROM msg_dispatch_jobs WHERE status = 'PENDING' LIMIT
   100001) s` (an index range of at most 100,001 entries, so the gauge saturates at
@@ -554,10 +562,10 @@ func filterByDispatchMode(claims []dispatchClaim, holders map[string]jobKey) []d
 | `Config.PollInterval` | 1s | `scheduler.go:62` | Load-bearing — sets claim latency; "fast, conventional... over the slower legacy values" (`scheduler.go:56-59`) |
 | `Config.BatchSize` | 100 (Go); **500 (Java since 2026-10-04: max rows per claim; `FC_SCHEDULER_BATCH_SIZE`)** | `scheduler.go:63` | Load-bearing — bounds the rows one claim returns; SQS chunks to 10/`SendMessageBatch` regardless (`dispatcher.go:14-16`). Java adds `BufferCapacity` 1000 (`FC_SCHEDULER_BUFFER_CAPACITY`), `Dispatchers` 10 (`FC_SCHEDULER_DISPATCHERS`), `LaneBatch` 100 — see the 2026-10-04 section above |
 | `Config.PausedCacheTTL` | 60s | `scheduler.go:64` | Load-bearing but soft — bounds staleness of the paused-connection *and* pool-code caches (shared TTL, `poller.go:113-114`); a stale read costs at most one TTL of misrouting |
-| `Config.StaleAfter` | ~~5 minutes~~ ~~removed~~ **15 minutes for `QUEUED`** | `scheduler.go:65` | **Owner ruling 2026-09-22** removed the sweep ("a broker-held job is the broker's"; it re-published every message the router deferred for a full pool, every 5 minutes); **owner ruling 2026-10-04 restores it at 15 minutes in all three implementations** — a message the broker lost leaves the job `QUEUED` for ever otherwise, and the duplicate is ACK-dropped by the router or skipped by the callback. Java: leader-only `QueueMaintenance` loop through the lifecycle's `enterPending`; no `PROCESSING` sweep (the reaper's) |
-| `Config.StaleScanInterval` | 60s | `scheduler.go:66` | Java: `QueueMaintenance` sweep interval (stale `QUEUED`); the backlog gauge samples every 30 s |
+| `Config.StaleAfter` | ~~5 minutes~~ ~~removed~~ **15 minutes for `QUEUED`** | `scheduler.go:65` | **Owner ruling 2026-09-22** removed the sweep ("a broker-held job is the broker's"; it re-published every message the router deferred for a full pool, every 5 minutes); **owner ruling 2026-10-04 restores it at 15 minutes in all three implementations** — a message the broker lost leaves the job `QUEUED` for ever otherwise, and the duplicate is ACK-dropped by the router or skipped by the callback. Java: leader-only `QueueMaintenance` loop through the lifecycle's `enterPending`. **`PROCESSING`: 75 minutes** (Go `StaleProcessingAfter`, `2a8cd71e`; owner ruling 2026-11-22), the same loop, `STALE_PROCESSING` |
+| `Config.StaleScanInterval` | 60s | `scheduler.go:66` | Java: `QueueMaintenance` sweep interval (stale `QUEUED`, then stale `PROCESSING`); the backlog gauge samples every 30 s |
 | `DefaultReaperInterval` | 2 minutes | `reaper.go:38` | Load-bearing but deliberately loose — "a backstop for a rare failure... not a hot path"; chosen as double the purger's 1-minute cadence since this sweep self-joins across partitions (`reaper.go:32-38`) |
-| `DefaultProcessingLiveAfter` | ~~45~~ **15 minutes** | `reaper.go:62` | **Owner ruling 2026-09-22**: the old system's value; the platform's only automatic redrive of `PROCESSING` jobs (stale `QUEUED` is the scheduler's, 15 min). Was sized above the mediator's 15-min-per-attempt × 3; the owner accepts redriving a second attempt still hanging (a duplicate to a target already broken) |
+| `DefaultProcessingLiveAfter` | ~~45~~ **15 minutes** | `reaper.go:62` | **Owner ruling 2026-09-22**: the old system's value; the reaper's redrive of the `PROCESSING` siblings it sweeps (stale `QUEUED` is the scheduler's, 15 min; every other stale `PROCESSING` job is the scheduler's too, 75 min, since the owner's ruling of 2026-11-22). Was sized above the mediator's 15-min-per-attempt × 3; the owner accepts redriving a second attempt still hanging (a duplicate to a target already broken) |
 | Retry backoff ladder (processing endpoint) | 5s, 15s, 30s, 60s, 120s (attempt 1‑5, clamped) | `processing.go:66-72,284-293` | Load-bearing — the platform's own retry curve for a genuinely-failed delivery, independent of the router-spec's own retry-policy table (§9's endpoint answers the router `ack:true` regardless, so router-spec §4.3's curve never applies to a dispatch job) |
 | `defaultTimeout` (no `timeout_seconds` on job) | 30s | `processing.go:61` | Load-bearing default |
 | Outer HTTP client ceiling | 2 minutes | `processing.go:99-104` | Load-bearing — bounds a single delivery attempt regardless of the job's own `timeout_seconds` |
@@ -648,25 +656,29 @@ both):
 | request body over 4 KiB | 400 | `true` | Go's own guard, `ProcessingApi.MAX_REQUEST_BODY_BYTES` |
 | malformed/empty `messageId` | 400 | `true` | `processing.go:149-152` |
 | bad/missing bearer token | 401 | `false` | `processing.go:158-165` — **the one deliberate NACK path**, so a forged callback cannot trigger a delivery |
-| DB error loading the job | 500 | `false` | `processing.go:167-173`: NACK so the queue redelivers (Go answers 503 since `2a8cd71e`; open with the owner, `dispatchjob.md` §2.4) |
+| DB error loading the job | 503 | `false`, `"load failed"` | `processing.go:167-173`: NACK so the queue redelivers (503 since Go `2a8cd71e`; Java since the owner's ruling of 2026-11-22, `dispatchjob.md` §2.4) |
 | job row gone (deleted) | 200 | `true` | `processing.go:174-178` |
 | job already terminal (`IsTerminal()`) | 200 | `true`, no delivery attempted | `processing.go:179-184` |
-| `GroupHeldBefore` DB error | 500 | `false` | `processing.go:196-203` |
+| `GroupHeldBefore` DB error | 503 | `false`, `"blocked check failed"` | `processing.go:196-203` |
 | group held (see below) | 200 | `true`, `"message":"group blocked"` | `processing.go:204-217` |
-| `Reschedule` (revert-to-PENDING) fails while held | 500 | `false` | `processing.go:205-211` — **NACK, not ack**, or the job would sit `QUEUED` with no queue message until stale recovery |
+| `Reschedule` (revert-to-PENDING) fails while held | 503 | `false`, `"revert failed"` | `processing.go:205-211` — **NACK, not ack**, or the job would sit `QUEUED` with no queue message until stale recovery |
 | payload store unavailable / not configured (an offloaded payload, read before the claim) | 503 | `false`, `"payload store unavailable"` / `"payload store not configured"`; no attempt, job not moved | `dispatchjob.md` §2.3 |
 | payload missing | 200 | `true`, `"payload missing"`; job `FAILED` (`PAYLOAD_MISSING`), no attempt, nothing sent | `dispatchjob.md` §2.3 |
-| failing the job with a missing payload fails | 500 | `false`, `"status update failed"` | `dispatchjob.md` §2.3 |
-| claim DB error | 500 | `false`, `"claim failed"` | `ProcessingApi.deliver`, see caveat below |
+| failing the job with a missing payload fails | 503 | `false`, `"status update failed"` | `dispatchjob.md` §2.3 |
+| claim DB error | 503 | `false`, `"claim failed"` | `ProcessingApi.deliver`, see caveat below |
 | claim lost; the job reloaded is gone | 200 | `true`, `"job not found"` | `dispatchjob.md` §2.4 |
 | claim lost; the job is not `PROCESSING` (finished, or `PENDING` waiting for a retry the poller owns) | 200 | `true`, `"already claimed"`, no delivery | `ProcessingApi.lostClaim`, see caveat below |
 | claim lost; `PROCESSING` inside its lease | 200 | `false`, `"delivery in progress"`, `delaySeconds` = the rest of the lease (at least 1); no delivery | `dispatchjob.md` §2.4 |
 | claim lost; `PROCESSING` past its lease, and another copy took it over first | 200 | `false`, `"delivery in progress"`, `delaySeconds` 1; no delivery | `dispatchjob.md` §2.4 |
 | claim lost; `PROCESSING` past its lease, taken over | as a delivery, below, after the payload is resolved again | | `dispatchjob.md` §2.4 |
 | after a takeover: payload store unavailable / not configured | 503 | `false`; the job stays `PROCESSING` and the claim just taken over lapses | `dispatchjob.md` §2.3 |
-| reload or takeover DB error after a lost claim | 500 | `false`, `"load failed"` / `"claim failed"` | `dispatchjob.md` §2.4 |
+| reload or takeover DB error after a lost claim | 503 | `false`, `"load failed"` / `"claim failed"` | `dispatchjob.md` §2.4 |
 | any delivery attempt (delivered/deferred/failed) whose outcome was written | 200 | `true` | `processing.go:240` |
 | any delivery attempt whose outcome could not be written | 503 | `false`, `"status update failed"`; the job stays `PROCESSING`, a copy takes the claim over once the lease has run out | `dispatchjob.md` §2.4 |
+| any exception (or error) the handler did not catch | 503 | `false`, `"internal error"` | Go `serve`'s deferred `recover`; `ProcessingApi.serve`'s guard |
+
+No path answers 500 (owner ruling 2026-11-22): the router takes a 500 as the target's
+permanent answer (R-57) and acks the message away; a 503 returns it to the broker.
 
 **Router-spec §9's two invariants**, checked against this code:
 
@@ -836,6 +848,11 @@ those rows recoverable instead of leaving them stranded at
 - All verified ids that fail to verify at all (or empty batch after
   trimming) → `401 {"settled":0}` (`settled.go:140-146`) — distinct from
   the 400 malformed-body case.
+- A database error while settling, and any exception the handler did not
+  catch, → `503 {"settled":0}`, never 500 (Go `2a8cd71e` for the database
+  error; Java's guard for the rest; owner ruling 2026-11-22). The rows are
+  untouched; the router's reporter logs any non-200 at WARN and does not
+  retry, so the reaper and the stale sweeps remain the backstop.
 
 ### Idempotency guard
 
@@ -1168,7 +1185,7 @@ stage of the port rather than a lockfile gap per se.
 | `FC_SCHEDULER_DISPATCHERS` | — | `10` (`0`/unset = default) | Java: the number of dispatcher lanes (each publishes its groups' jobs in order and marks them `QUEUED`) | `Env.schedulerDispatchers`, `SchedulerConfig` |
 | `FC_SCHEDULER_BATCH_SIZE` | — | `500` (`0`/unset = default) | Java: the most rows one claim returns | `Env.schedulerBatchSize`, `SchedulerConfig` |
 | `FC_DB_POOL_SIZE_SCHEDULER` | — | `dispatchers + 2` ordinary connections + the gate's probe reservation (13 at 10 dispatchers); floor 2 | Java: the scheduler's OWN connection pool (poller, lanes, publisher, caches), opened only when the scheduler is enabled — `docs/spec/admission.md` §11.7 | `Pools.open`, `Pools#schedulerPoolSizeFor` |
-| *(none)* | — | — | `PollInterval` (1s) / `LaneBatch` (100) / `PausedCacheTTL` / `StaleAfter` / `StaleScanInterval` are **not** env-driven — see §3's timing-table note (the Go `DefaultConfig` doc comment claiming otherwise is stale) | `subsystems.go:63-82` (only `ProcessingEndpoint` is overridden in Go) |
+| *(none)* | — | — | `PollInterval` (1s) / `LaneBatch` (100) / `PausedCacheTTL` / `StaleAfter` / `StaleProcessingAfter` (75 min, Java `QueueMaintenance.Timing`, owner ruling 2026-11-22) / `StaleScanInterval` are **not** env-driven — see §3's timing-table note (the Go `DefaultConfig` doc comment claiming otherwise is stale) | `subsystems.go:63-82` (only `ProcessingEndpoint` is overridden in Go) |
 | *(none)* | — | `DefaultReaperInterval`=2m, `DefaultProcessingLiveAfter`=45m | Reaper cadence/cutoff — hardcoded at the call site, not env-driven | `run.go:129-130` |
 
 `schedulerPublisher` (`subsystems.go:87-116`) additionally falls back to

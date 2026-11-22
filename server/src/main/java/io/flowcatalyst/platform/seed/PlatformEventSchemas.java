@@ -110,7 +110,10 @@ public final class PlatformEventSchemas {
         m.put("platform:iam:application:updated", obj(reqStr("applicationId"), reqStr("name")));
         m.put("platform:iam:application:activated", obj(reqStr("applicationId")));
         m.put("platform:iam:application:deactivated", obj(reqStr("applicationId")));
-        m.put("platform:iam:application:deleted", obj(reqStr("applicationId"), reqStr("code")));
+        // The application's platform-config values and access grants deleted with it (Go ebdf116c,
+        // owner ruling 2026-11-22; V48 = Go 091 updates a seeded 1.0 to this).
+        m.put("platform:iam:application:deleted", obj(reqStr("applicationId"), reqStr("code"),
+                reqU32("platformConfigPropertiesDeleted"), reqU32("platformConfigGrantsDeleted")));
         m.put("platform:iam:application:service-account-provisioned", obj(
                 reqStr("applicationId"), reqStr("applicationCode"),
                 reqStr("serviceAccountId"), reqStr("serviceAccountCode")));

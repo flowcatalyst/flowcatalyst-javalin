@@ -4,8 +4,9 @@ import jdk.jfr.Description;
 import jdk.jfr.Label;
 import jdk.jfr.Name;
 
-/// One housekeeping sweep of the scheduler's leader (stale `QUEUED` jobs
-/// recovered): which sweep, and how many rows it changed. The event's own duration is the
+/// One housekeeping sweep of the scheduler's leader (stale `QUEUED` or stale
+/// `PROCESSING` jobs recovered: `stale_queued`, `stale_processing`): which sweep,
+/// and how many rows it changed. The event's own duration is the
 /// statement(s). Emitted for every sweep that runs, including those that change nothing.
 @Name("io.flowcatalyst.platform.scheduler.QueueSweep")
 @Label("Dispatch Queue Sweep")

@@ -54,6 +54,8 @@ class DispatchJobLifecycleTest {
         LIFECYCLE_TABLE.put(Transition.SETTLE_ACKED, Map.of("QUEUED", "PENDING", "PROCESSING", "PENDING"));
         LIFECYCLE_TABLE.put(Transition.SWEEP_STRANDED, Map.of("QUEUED", "PENDING", "PROCESSING", "PENDING"));
         LIFECYCLE_TABLE.put(Transition.STALE_QUEUED, Map.of("QUEUED", "PENDING"));
+        // Go TStaleProcessing: PROCESSING only, the legacy IN_PROGRESS is not swept.
+        LIFECYCLE_TABLE.put(Transition.STALE_PROCESSING, Map.of("PROCESSING", "PENDING"));
         LIFECYCLE_TABLE.put(Transition.REQUEUE, Map.of("PENDING", "PENDING", "QUEUED", "PENDING",
                 "PROCESSING", "PENDING", "IN_PROGRESS", "PENDING", "COMPLETED", "PENDING", "FAILED", "PENDING",
                 "ERROR", "PENDING", "CANCELLED", "PENDING", "EXPIRED", "PENDING"));
@@ -117,6 +119,8 @@ class DispatchJobLifecycleTest {
             case SETTLE_ACKED -> (c, ignored) -> LIFECYCLE.settleAcked(List.of(c.id()), "settled: test");
             case SWEEP_STRANDED -> (c, ignored) -> LIFECYCLE.sweepStrandedSiblings(Instant.now().plusSeconds(60), "reaper: test");
             case STALE_QUEUED -> (c, ignored) -> LIFECYCLE.recoverStaleQueued(Instant.now().plusSeconds(60));
+            // Go's matrix: a cutoff half an hour back sweeps the seeded rows (an hour old) and no live one.
+            case STALE_PROCESSING -> (c, ignored) -> LIFECYCLE.recoverStaleProcessing(Instant.now().minusSeconds(1800));
             case REQUEUE -> (c, ignored) -> inTx(tx -> {
                 try {
                     DispatchJobLifecycle.requeueWriter().persist(REPO.findById(c.id()).orElseThrow(), tx);
@@ -175,7 +179,7 @@ class DispatchJobLifecycleTest {
                 if (expected == null) {
                     assertThat(after).as(label + ": refused, row untouched (status, updated_at, every column)")
                             .isEqualTo(before);
-                    if (t != Transition.SWEEP_STRANDED && t != Transition.STALE_QUEUED) {
+                    if (t != Transition.SWEEP_STRANDED && t != Transition.STALE_QUEUED && t != Transition.STALE_PROCESSING) {
                         assertThat(DispatchJobLifecycle.refused(t)).as(label + ": refusal counted")
                                 .isEqualTo(refusedBefore + 1);
                     }

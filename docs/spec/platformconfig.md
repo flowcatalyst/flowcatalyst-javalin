@@ -313,10 +313,13 @@ as the row change.
 - **Delete is the `DeleteProperty` use case** (Go `ebdf116c`; owner question 3
   answered by Go): authorize phase §6, an audit row and `property-deleted`.
 - The storage repairs of §1.2 are the only writes outside the unit of work.
-- **Not done:** Go `ebdf116c` deletes an application's config values (and
-  grants) with the application and its migration 091 removes earlier
-  orphans. Java keeps `application.md`'s "nothing else is cascaded"; see the
-  ledger.
+- **An application's delete removes its configuration** (Go `ebdf116c`; owner
+  ruling 2026-11-22): every value of its code (secrets included) and every
+  config access grant, in the delete's transaction (`ApplicationRepository.delete`,
+  `docs/spec/application.md` §3), so a later application with the same code
+  inherits nothing. V48 (Go 091) removed the orphans of earlier deletions, keeping
+  the platform's own code and any code that matches an application only when case
+  and surrounding spaces are ignored. Ledger: `docs/go-mirror/2026-11-22-owner-rulings.md`.
 
 ## 10. Reads needed by other subsystems
 

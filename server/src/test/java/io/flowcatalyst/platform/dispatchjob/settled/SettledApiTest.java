@@ -162,4 +162,49 @@ class SettledApiTest {
         var r = http.post("/api/dispatch/settled", body);
         assertThat(r.statusCode()).isEqualTo(401);
     }
+
+    /// A lifecycle over a data source whose every connection fails with `failure` (Go's test
+    /// shape: a closed pool, every query fails).
+    private static TestHttp httpOverBrokenDatabase(java.util.function.Supplier<Throwable> failure) {
+        javax.sql.DataSource broken = (javax.sql.DataSource) java.lang.reflect.Proxy.newProxyInstance(
+                SettledApiTest.class.getClassLoader(), new Class<?>[]{javax.sql.DataSource.class}, (proxy, method, args) -> {
+                    if (method.getName().equals("getConnection")) throw failure.get();
+                    throw new UnsupportedOperationException(method.getName());
+                });
+        return TestHttp.routes(routes -> {
+            HttpError.install(routes);
+            SettledApi.register(routes, new SettledApi.State(new DispatchJobLifecycle(broken), verifier));
+        });
+    }
+
+    /// A database error while settling answers 503 with the empty response, never 500 (Go
+    /// `2a8cd71e`; owner ruling 2026-11-22), and the rows are left as they were. The router's
+    /// reporter treats both alike (a WARN, no retry); the 503 only stops a 500 reading as the
+    /// platform's permanent answer.
+    @Test
+    void aDatabaseErrorWhileSettlingIs503AndChangesNothing() {
+        String id = seedWriteRow(Seed.of(code("settled")).withStatus("QUEUED"));
+        try (TestHttp broken = httpOverBrokenDatabase(() -> new java.sql.SQLException("injected: database down"))) {
+            var body = "{\"jobs\":[{\"id\":\"%s\",\"token\":\"%s\"}]}".formatted(id, verifier.sign(id));
+            var r = broken.post("/api/dispatch/settled", body);
+            assertThat(r.statusCode()).as(r.body()).isEqualTo(503);
+            assertThat(json(r).get("settled").asInt()).isZero();
+            assertThat(json(r).has("ids")).isFalse();
+        }
+        assertThat(reload(id).status()).isEqualTo(DispatchJobStatus.QUEUED);
+    }
+
+    /// Anything the handler did not catch (here an `Error` from the connection) answers 503 too,
+    /// never the listener's 500.
+    @Test
+    void anUncaughtFailureIs503() {
+        String id = seedWriteRow(Seed.of(code("settled")).withStatus("QUEUED"));
+        try (TestHttp broken = httpOverBrokenDatabase(() -> new AssertionError("injected: a defect"))) {
+            var body = "{\"jobs\":[{\"id\":\"%s\",\"token\":\"%s\"}]}".formatted(id, verifier.sign(id));
+            var r = broken.post("/api/dispatch/settled", body);
+            assertThat(r.statusCode()).as(r.body()).isEqualTo(503);
+            assertThat(json(r).get("settled").asInt()).isZero();
+        }
+        assertThat(reload(id).status()).isEqualTo(DispatchJobStatus.QUEUED);
+    }
 }

@@ -35,6 +35,14 @@ import java.util.Objects;
 /// platform-owned via `scheduled_for`, never via the queue's own redelivery,
 /// except where the platform itself could not act on the job.
 ///
+/// **Every internal error answers 503 `{"ack":false}`, never 500** (Go `2a8cd71e`,
+/// owner ruling 2026-11-22: "yes to 503"), and so does an exception nothing here
+/// caught ([#serve]'s guard, Go's `recover`). The router takes a 500 as the
+/// target's permanent answer (R-57, `HttpMediator.classify`: rejected, acked to the
+/// review flow, the message gone); a 503 is the target not ready
+/// (`ErrorProcess`): the message goes back to the broker and is delivered again
+/// once the database is back.
+///
 /// **A claim has a lease** ([#claimLease]: the job's delivery timeout, capped at the
 /// client's 2 minutes, plus 30 s). A copy that loses the claim to a `PROCESSING` job inside
 /// its lease is deferred (`200 {"ack":false,"delaySeconds":n}`, the rest of the lease) so the
@@ -56,16 +64,16 @@ import java.util.Objects;
 /// | request body over [#MAX_REQUEST_BODY_BYTES] (4 KiB, Go's own guard) | 400 | `true` |
 /// | malformed/empty `messageId` | 400 | `true` |
 /// | bad/missing bearer token | 401 | `false` — the one deliberate NACK |
-/// | DB error loading the job | 500 | `false` |
+/// | DB error loading the job | 503 | `false`, `"load failed"` |
 /// | job row gone | 200 | `true` |
 /// | job already terminal | 200 | `true`, no delivery |
-/// | `groupHeldBefore` DB error | 500 | `false` |
+/// | `groupHeldBefore` DB error | 503 | `false`, `"blocked check failed"` |
 /// | group held | 200 | `true`, `"message":"group blocked"` |
-/// | `reschedule` fails while held | 500 | `false` |
+/// | `reschedule` fails while held | 503 | `false`, `"revert failed"` |
 /// | payload store unavailable / not configured (an offloaded payload, read before the claim) | 503 | `false`, `"payload store unavailable"` / `"payload store not configured"`; no attempt, job not moved |
 /// | payload missing | 200 | `true`, `"payload missing"`; job `FAILED` with `PAYLOAD_MISSING`, no attempt, nothing sent |
-/// | failing the job with a missing payload fails | 500 | `false`, `"status update failed"` |
-/// | claim DB error | 500 | `false`, `"claim failed"` |
+/// | failing the job with a missing payload fails | 503 | `false`, `"status update failed"` |
+/// | claim DB error | 503 | `false`, `"claim failed"` |
 /// | claim lost; the job reloaded is gone | 200 | `true`, `"job not found"` |
 /// | claim lost; the job is not `PROCESSING` (finished, or `PENDING` waiting for a retry the poller owns) | 200 | `true`, `"already claimed"`, no delivery |
 /// | claim lost; `PROCESSING` inside its lease | 200 | `false`, `"delivery in progress"`, `delaySeconds` = the rest of the lease (at least 1); no delivery |
@@ -73,9 +81,10 @@ import java.util.Objects;
 /// | claim lost; `PROCESSING` past its lease, taken over | as a won claim, below, after the payload is resolved again |
 /// | after a takeover: payload store unavailable / not configured | 503 | `false`, as before the claim; the job stays `PROCESSING` and the claim taken over lapses |
 /// | after a takeover: payload missing | 200 | `true`, `"payload missing"`; job `FAILED`, as before the claim |
-/// | reload or takeover DB error after a lost claim | 500 | `false`, `"load failed"` / `"claim failed"` |
+/// | reload or takeover DB error after a lost claim | 503 | `false`, `"load failed"` / `"claim failed"` |
 /// | any delivery attempt (delivered/deferred/failed) whose outcome was written | 200 | `true` |
 /// | any delivery attempt whose outcome could not be written | 503 | `false`, `"status update failed"`; the job stays `PROCESSING`, the queue redelivers and the copy takes the claim over once the lease has run out |
+/// | any exception (or error) nothing above caught | 503 | `false`, `"internal error"`; logged at ERROR with its stack; if the job was claimed, its next copy takes the claim over once the lease has run out |
 public final class ProcessingApi {
 
     private static final Logger LOG = LoggerFactory.getLogger(ProcessingApi.class);
@@ -156,7 +165,24 @@ public final class ProcessingApi {
         routes.post("/api/dispatch/process", ctx -> serve(ctx, s));
     }
 
+    /// [#serveUnguarded] under a guard: whatever it throws (a defect, an
+    /// unexpected runtime failure, an `Error`) answers 503 `{"ack":false,"message":"internal
+    /// error"}` and is logged at ERROR, never reaching the listener's mapper, which answers
+    /// 500: the router would ack the message away (R-57) with the job possibly already
+    /// claimed. 503 keeps the message; if the job was claimed, its next copy takes the claim
+    /// over once the lease has run out (Go `serve`'s deferred `recover`).
     private static void serve(Exchange ctx, State s) {
+        try {
+            serveUnguarded(ctx, s);
+        } catch (Throwable t) {
+            LOG.atError().setMessage("dispatch process: unexpected failure; answering 503 so the message is kept")
+                    .setCause(t)
+                    .log();
+            ack(ctx, 503, false, "internal error");
+        }
+    }
+
+    private static void serveUnguarded(Exchange ctx, State s) {
         // Reject on the declared Content-Length BEFORE buffering the body — same reasoning as
         // SettledApi's cap (audit finding); `contentLength()` is -1 for a chunked body with no
         // declared length, so the post-read check below still catches that case.
@@ -198,12 +224,12 @@ public final class ProcessingApi {
         try {
             job = s.repo().findById(jobId).orElse(null);
         } catch (RuntimeException e) {
-            // Transient DB error — NACK so the queue redelivers.
+            // Transient DB error — 503 so the router returns the message to the broker.
             LOG.atError().setMessage("dispatch process: load job failed")
                     .addKeyValue("job_id", jobId)
                     .setCause(e)
                     .log();
-            ack(ctx, 500, false, "load failed");
+            ack(ctx, 503, false, "load failed");
             return;
         }
         if (job == null) {
@@ -223,8 +249,8 @@ public final class ProcessingApi {
                 emit(job.id(), "Held", 0, true);
                 ack(ctx, 200, true, "group blocked");
             }
-            case GroupHoldOutcome.CheckFailed ignored -> ack(ctx, 500, false, "blocked check failed");
-            case GroupHoldOutcome.RevertFailed ignored -> ack(ctx, 500, false, "revert failed");
+            case GroupHoldOutcome.CheckFailed ignored -> ack(ctx, 503, false, "blocked check failed");
+            case GroupHoldOutcome.RevertFailed ignored -> ack(ctx, 503, false, "revert failed");
         }
     }
 
@@ -315,7 +341,7 @@ public final class ProcessingApi {
                     .addKeyValue("job_id", job.id())
                     .setCause(e)
                     .log();
-            ack(ctx, 500, false, "claim failed");
+            ack(ctx, 503, false, "claim failed");
             return;
         }
         if (!claimed) {
@@ -348,11 +374,11 @@ public final class ProcessingApi {
                     return;
                 }
                 case LostClaim.LoadFailed ignored -> {
-                    ack(ctx, 500, false, "load failed");
+                    ack(ctx, 503, false, "load failed");
                     return;
                 }
                 case LostClaim.ReclaimFailed ignored -> {
-                    ack(ctx, 500, false, "claim failed");
+                    ack(ctx, 503, false, "claim failed");
                     return;
                 }
             }
@@ -509,7 +535,7 @@ public final class ProcessingApi {
                             .addKeyValue("job_id", job.id())
                             .setCause(e)
                             .log();
-                    ack(ctx, 500, false, "status update failed");
+                    ack(ctx, 503, false, "status update failed");
                     return;
                 }
                 // Per job, unthrottled: each one names a job an operator must resolve.

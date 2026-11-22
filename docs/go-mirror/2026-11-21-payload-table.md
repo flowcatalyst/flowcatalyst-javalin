@@ -93,7 +93,7 @@ slice 2 (`dataSize`, `dataOffloaded`, `dataUnavailable`, `payloadUnavailable`).
 | 5 Configuration | Done as Go: every variable, default and rule; `FC_OUTBOX_MAX_REQUEST_BYTES` with the outbox processor. |
 | 6 Errors | Done as Go. `PAYLOAD_NOT_UTF8` came with the edit (`2026-11-21-payload-edit.md`). |
 | 7 Readers | Done with stated differences, known and accepted: `/bff/debug/events/{id}` is not client-scoped (Go's is); the event list orders by `created_at` only. |
-| 8 Delivery | Done with stated differences: a database load failure answers 500 where Go answers 503. The second resolution after a stale-claim takeover, absent from this port at first, came with the takeover itself: `2026-11-21-stale-claim-takeover.md`. |
+| 8 Delivery | Done with stated differences: a database load failure answered 500 where Go answers 503 (since answered 503 on the owner's ruling of 2026-11-22, `2026-11-22-owner-rulings.md`). The second resolution after a stale-claim takeover, absent from this port at first, came with the takeover itself: `2026-11-21-stale-claim-takeover.md`. |
 | 9 Writers | 9.1 done with stated differences: no duplicate query before the insert (the bare `ON CONFLICT` only); the routes refuse an event without data, as Go's do (`data is required`), but an event built in memory with no data stores the text `null` (what its legacy JSONB held) where Go's prepare gives `{}`; 9.2 to 9.5 done as Go (the sink stores `{}`); 9.6 the function events done (refused per slot, the route being a batch here), `dispatch.create` not applicable (PENDING C); 9.7 not applicable (no ingestion runtime); 9.8 not applicable here (no payload edit then), since mirrored: `2026-11-21-payload-edit.md`. |
 | 10 Retention and clean-up | Done as Go (slice 5), with the small differences listed below. |
 | 11 Request caps and 413 | Done as Go for every route this port had (the edit routes came later with their cap, `2026-11-21-payload-edit.md`); 413 `BODY_TOO_LARGE` on every route. The open risk of buffering before authentication is below. |
@@ -220,7 +220,8 @@ reactor (`mvn -o -pl server -am test -Dtest=… -Dsurefire.timeout=600`) and res
   `null` in its payload row, what its legacy JSONB held; Go gives such an event `{}`. The ingest
   routes refuse an event without data in both, and the platform sink stores `{}` in both.
 - Known and accepted, recorded and not changed: a database load failure in delivery answers 500
-  where Go answers 503; `/bff/debug/events/{id}` is not client-scoped where Go's is; the event
+  where Go answers 503 (changed since: 503, on the owner's ruling of 2026-11-22,
+  `2026-11-22-owner-rulings.md`); `/bff/debug/events/{id}` is not client-scoped where Go's is; the event
   list orders by `created_at` only; the jOOQ generated code still carries the foreign keys V36
   dropped; fcdev's `ConnectionSyncEndToEndTest` fails on untouched HEAD.
 

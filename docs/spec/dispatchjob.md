@@ -159,6 +159,7 @@ Transitions and their **owners**:
 | create → `PENDING` | ingest / fan-out (later unit) | insert `ON CONFLICT (id, created_at) DO NOTHING` |
 | `PENDING` → `QUEUED` | scheduler poller | `status='QUEUED'`, `updated_at=now()` (+`queued_at`) |
 | `QUEUED` → `PENDING` (stale / publish failed) | scheduler stale-recovery / dispatcher | `status='PENDING'`, `updated_at=now()` |
+| `PROCESSING` → `PENDING` (stale, `STALE_PROCESSING`) | scheduler stale-recovery (`recoverStaleProcessing`, §2.4; owner ruling 2026-11-22) | `status='PENDING'`, `last_error` = `stale recovery: PROCESSING with no outcome recorded; returned to PENDING`, `updated_at=now()`, only when `updated_at` is more than 75 minutes old; `attempt_count`, `scheduled_for`, `last_attempt_at` left |
 | `QUEUED` → `PROCESSING` | processing endpoint (`markInProgress`) | `status='PROCESSING'`, `last_attempt_at=updated_at=now()` |
 | `PROCESSING` → `PROCESSING` (stale-claim takeover, `RECLAIM_STALE_DELIVERY`) | processing (`reclaimStaleDelivery`, §2.4) | `last_attempt_at=updated_at=now()`, only when `COALESCE(last_attempt_at, updated_at) < claimedBefore`; nothing else written |
 | `PROCESSING` → `COMPLETED` | processing (`markCompleted`) | `completed_at`, `duration_millis`, `updated_at` |
@@ -362,7 +363,7 @@ A copy of a job's message that loses the claim reloads the job and answers:
 | `PROCESSING`, claimed within the lease (up to and including its last instant) | `200 {"ack":false,"message":"delivery in progress","delaySeconds":n}`, `n` the rest of the lease in whole seconds, rounded up, at least 1 | none; the router returns the message to the broker with that delay |
 | `PROCESSING`, claimed before the lease | takes the claim over (below) and delivers the reloaded job, its payload resolved again (§2.3) | a fresh claim time |
 | `PROCESSING`, past the lease, but another copy took it over first | `200 {"ack":false,"message":"delivery in progress","delaySeconds":1}` | none |
-| the reload, or the takeover, fails | `500 {"ack":false}`, `"load failed"` / `"claim failed"` (the 500 of the other load and claim failures, see "Open" below) | none |
+| the reload, or the takeover, fails | `503 {"ack":false}`, `"load failed"` / `"claim failed"` (the 503 of every other internal error, below) | none; the router returns the message to the broker |
 
 **The takeover** is the lifecycle's `RECLAIM_STALE_DELIVERY` (`PROCESSING` →
 `PROCESSING`, `DispatchJobLifecycle.reclaimStaleDelivery(id, createdAt,
@@ -396,18 +397,35 @@ handler follows the connection (`ProcessingApiTest#theRouterHangingUpDoesNotCutT
 The listener's own request deadline (130 s for the `DISPATCH` group) still
 interrupts a request that outlives it.
 
-**What still strands a job `PROCESSING`**: a job no copy of whose message ever
-comes back (the router acked or lost its copy, for example after a 500 answer).
-There is no `PROCESSING` sweep (the reaper resets only stranded `BLOCK_ON_ERROR`
-siblings).
+**Every internal error answers 503, never 500** (Go `2a8cd71e`,
+`TestProcess_InternalErrorAnswers503`; owner ruling 2026-11-22, "yes to 503"): a
+load, group-hold check, hold revert, claim, reload or takeover that fails, a failed
+write of a missing payload's failure, and any exception the handler did not catch
+(`ProcessingApi.serve`'s guard, Go's `recover`: `503 {"ack":false,"message":"internal
+error"}`). The router takes a 500 as the target's permanent answer (R-57) and acks the
+message away to the review flow; a 503 is `ErrorProcess` (`RETURN_TO_BROKER`), so the
+message goes back to the broker and is delivered again once the database is back
+(`ProcessingRouterConsequenceTest`). `/api/dispatch/settled` answers 503 for the same
+reasons (§2.2).
 
-**Open with the owner** (Go has both; each reverses a recorded Java position, so
-neither is built): every internal error of this endpoint answering 503 instead of
-500 (Go `TestProcess_InternalErrorAnswers503`; the router acks a 500 away as the
-target's permanent answer, R-57, and drops the message), and Go's stale-`PROCESSING`
-sweep (`TStaleProcessing`, `RecoverStaleProcessing`, 75 minutes; Java has none, and the
-reaper's 15-minute `PROCESSING` cutoff covers only the siblings it sweeps). See
-`docs/go-mirror/2026-11-21-stale-claim-takeover.md`.
+**The stale-`PROCESSING` sweep** (Go `TStaleProcessing`, `RecoverStaleProcessing`,
+`StaleProcessingAfter`; owner ruling 2026-11-22, "75 minute sweep"): a job no copy of
+whose message ever comes back (the message dead-lettered, or acked away by an older
+router) used to stay `PROCESSING` for good. The scheduler's leader now returns every job
+still `PROCESSING` whose `updated_at` is more than 75 minutes old to `PENDING`, recording
+`last_error` = `stale recovery: PROCESSING with no outcome recorded; returned to PENDING`
+and nothing else (`QueueMaintenance`, every 60 s, after the stale-`QUEUED` sweep; no
+setting, as in Go; unbounded; the legacy `IN_PROGRESS` is not swept). The poller then
+dispatches it again. It cannot meet the takeover on one job: a claim and a takeover stamp
+`updated_at`, so a job they touch is not stale, and the takeover's guard is `PROCESSING`,
+which a swept job no longer is. Two instances sweeping at once take each job once (the
+statement's status guard; only the leader runs it). A late outcome of the dead attempt
+is still written (`COMPLETE`, `FAIL` and the retries move a job from any live status,
+`PENDING` included, as Go's), so a swept job whose original delivery then finishes is
+`COMPLETED` and the next copy is acked without a delivery. At-least-once: the dead
+attempt may have reached the subscriber, and if the next copy has already claimed the
+job when the late outcome arrives, both deliveries went out. See
+`docs/go-mirror/2026-11-22-owner-rulings.md`.
 
 ### 2.5 The payload edit (mirrors Go `29e8cb11`, in the payload-table shape of `9d31e4b7`)
 

@@ -35,9 +35,10 @@ import java.util.concurrent.TimeUnit;
 /// head; it does not touch any other `PROCESSING` job. A `PROCESSING` job whose
 /// attempt died is taken over by the delivery callback when a copy of its
 /// message comes back after the claim's lease (the stale-claim takeover,
-/// `docs/spec/dispatchjob.md` §2.4); one whose message never comes back stays
-/// `PROCESSING`, as there is no general stale-`PROCESSING` sweep. The scheduler's
-/// leader owns the stale-`QUEUED` recovery (15 minutes,
+/// `docs/spec/dispatchjob.md` §2.4); one whose message never comes back is
+/// returned to `PENDING` by the scheduler leader's stale-`PROCESSING` sweep after
+/// 75 minutes (owner ruling 2026-11-22). The scheduler's leader owns both stale
+/// recoveries (`QUEUED` 15 minutes, `PROCESSING` 75,
 /// [io.flowcatalyst.platform.scheduler.DispatchScheduler]).
 public final class DispatchJobReaper implements AutoCloseable {
 

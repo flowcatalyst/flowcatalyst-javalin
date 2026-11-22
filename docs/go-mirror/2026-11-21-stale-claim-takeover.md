@@ -22,8 +22,8 @@ repository: `docs/spec/dispatchjob.md` §2.4 (and §2.3, "Delivery"), `docs/spec
 | `2a8cd71e` | `/api/dispatch/process`: the delivery does not follow the request, so a router hanging up does not cut an attempt short | already true in Java (shown by a test, nothing changed) |
 | `2a8cd71e` | `/api/dispatch/process`: an outcome that could not be written answers 503 | mirrored |
 | later Go (payload table) | the payload resolved again after a takeover | mirrored |
-| `2a8cd71e` | `/api/dispatch/process` and `/api/dispatch/settled`: 503 for every internal error, never 500; a panic answers 503 | **not mirrored: open with the owner** (below) |
-| `2a8cd71e` | stale recovery returns a `PROCESSING` job untouched for `StaleAfter` (75 min) to `PENDING` (`TStaleProcessing`) | **not mirrored: open with the owner** (below) |
+| `2a8cd71e` | `/api/dispatch/process` and `/api/dispatch/settled`: 503 for every internal error, never 500; a panic answers 503 | not mirrored here (open with the owner then, below); **mirrored since, on the owner's ruling of 2026-11-22**: `2026-11-22-owner-rulings.md`, item B |
+| `2a8cd71e` | stale recovery returns a `PROCESSING` job untouched for `StaleAfter` (75 min) to `PENDING` (`TStaleProcessing`) | not mirrored here (open with the owner then, below); **mirrored since, on the owner's ruling of 2026-11-22**: `2026-11-22-owner-rulings.md`, item C |
 | `2a8cd71e` | the scheduler publishes under its uncommitted claim | not applicable: Java's scheduler leaves a claimed job `PENDING` until it is published (`DispatchJobLifecycle`, "The scheduler's claim"), so a worker that dies mid-publish strands nothing (read from the code, not tested here) |
 | `2a8cd71e` | the router-config document lists every client as a tenant with both lanes | not examined in this port |
 
@@ -56,7 +56,7 @@ untouched (`/api/dispatch/` is outside it).
 | claim lost, job `PROCESSING` past its lease | `200 ack:true "already claimed"` (the job stayed `PROCESSING` for ever) | taken over and delivered; then as any delivery | as a delivery |
 | claim lost past the lease, another copy took it over first | (as above) | `200 {"ack":false,"message":"delivery in progress","delaySeconds":1}` | `Deferred(1)`, as above |
 | claim lost, the job reloaded is gone | (as above) | `200 ack:true "job not found"` | acked |
-| claim lost, the reload or the takeover fails | (as above) | `500 ack:false "load failed"` / `"claim failed"` | R-57: a 500 is `ErrorConfig.rejected`, **acked to the review flow**: the message is dropped and the job stays `PROCESSING` |
+| claim lost, the reload or the takeover fails | (as above) | `500 ack:false "load failed"` / `"claim failed"` (503 since the owner's ruling of 2026-11-22, `2026-11-22-owner-rulings.md`) | R-57: a 500 is `ErrorConfig.rejected`, **acked to the review flow**: the message is dropped and the job stays `PROCESSING` (a 503 is returned to the broker) |
 | after a takeover, payload store unavailable / not configured | (no takeover) | `503 ack:false "payload store unavailable"` / `"not configured"`, job `PROCESSING` under the new claim | `ErrorProcess` (`RETURN_TO_BROKER`): nacked back to the broker after the router's delivery backoff, counted as a breaker failure; the copy comes back, is deferred for the rest of the new lease, then takes it over |
 | after a takeover, payload missing | (no takeover) | `200 ack:true "payload missing"`, job `FAILED` | acked |
 | delivery made, its outcome could not be written | `200 ack:true` (job left `PROCESSING`, no message in flight) | `503 ack:false "status update failed"` | `ErrorProcess`: nacked back, so it **is** redelivered (the brief's condition for the 503 holds; the deferral answer was not needed) |
@@ -140,8 +140,9 @@ the test would see the opposite.
 
 ## Deviations from Go
 
-- **The 500 answers stay** (load, hold, claim, and the reload and takeover after a lost claim): Go
-  answers 503. Open with the owner, below.
+- **The 500 answers stayed** (load, hold, claim, and the reload and takeover after a lost claim): Go
+  answers 503. Open with the owner then, below; answered 503 since the owner's ruling of
+  2026-11-22 (`2026-11-22-owner-rulings.md`, item B).
 - **The lease's boundary**: inside the lease up to and including its last instant, where Go takes
   that instant as past it; the takeover's guard is strict in both, so Java's API and SQL agree at
   the boundary (Go would ask for a takeover the SQL then refuses, answering the 1-second deferral).
@@ -174,7 +175,10 @@ the test would see the opposite.
 - The listener's 130 s `DISPATCH` deadline interrupting an attempt that outlives it was read, not
   tested here.
 
-## Open with the owner (not built)
+## Open with the owner (not built here; both ruled and built on 2026-11-22)
+
+The owner ruled on 2026-11-22: "yes to 503 and 75 minute sweep". Both are built:
+`2026-11-22-owner-rulings.md`, items B and C. What follows is the question as it was put.
 
 1. **503 instead of 500 for every internal error of the process callback** (Go
    `TestProcess_InternalErrorAnswers503`; also `/api/dispatch/settled` and a panic). Today a load,

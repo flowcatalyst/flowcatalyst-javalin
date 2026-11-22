@@ -93,6 +93,8 @@ class DispatchJobPlanTest {
         lifecycle.settleAcked(List.of(id, "J000000000002"), "settled");
         rec.as("stale QUEUED");
         lifecycle.recoverStaleQueued(Instant.EPOCH);
+        rec.as("stale PROCESSING");
+        lifecycle.recoverStaleProcessing(Instant.EPOCH);
         rec.as("reaper");
         lifecycle.sweepStrandedSiblings(Instant.EPOCH, "reaper");
         rec.as("backlog");
@@ -298,7 +300,7 @@ class DispatchJobPlanTest {
                         if (plan.contains(STATUS_INDEX)) failures.add(name + ": walks the status index");
                         if (seqScansPopulated(plan)) failures.add(name + ": seq-scans the job table");
                     }
-                    case "stale QUEUED", "reaper", "backlog" -> {
+                    case "stale QUEUED", "stale PROCESSING", "reaper", "backlog" -> {
                         if (!plan.contains(STATUS_INDEX)) failures.add(name + ": does not use the plain status index");
                         if (seqScansPopulated(plan)) failures.add(name + ": seq-scans the job table");
                     }

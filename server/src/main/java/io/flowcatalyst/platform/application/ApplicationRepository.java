@@ -21,6 +21,8 @@ import java.util.Optional;
 
 import static io.flowcatalyst.db.generated.Tables.APP_APPLICATIONS;
 import static io.flowcatalyst.db.generated.Tables.APP_CLIENT_CONFIGS;
+import static io.flowcatalyst.db.generated.Tables.APP_PLATFORM_CONFIGS;
+import static io.flowcatalyst.db.generated.Tables.APP_PLATFORM_CONFIG_ACCESS;
 import static io.flowcatalyst.db.generated.Tables.IAM_PRINCIPALS;
 import static io.flowcatalyst.db.generated.Tables.IAM_PRINCIPAL_APPLICATION_ACCESS;
 import static io.flowcatalyst.db.generated.Tables.IAM_ROLES;
@@ -124,14 +126,27 @@ public final class ApplicationRepository implements Persist<Application> {
                 .execute();
     }
 
-    /// Removes the application row and its **disabled** per-client configs in
-    /// the same transaction (a disabled config does not block the delete,
-    /// [References]); nothing else is cascaded (spec §3).
+    /// Removes the application row together with its **disabled** per-client
+    /// configs (a disabled config does not block the delete, [References]) and
+    /// its platform configuration: the `app_platform_configs` values (secrets
+    /// included, sealed or external references alike: only the rows go, nothing
+    /// is resolved or called) and the `app_platform_config_access` grants (which
+    /// this port no longer writes, but a Go platform on the same database may
+    /// have). Both are keyed by the application's code without a foreign key, so
+    /// a later application created with the same code would otherwise inherit
+    /// them. All in the delete's transaction (spec §3; Go `ebdf116c`
+    /// `Repository.Delete`, owner ruling 2026-11-22). Nothing else is cascaded:
+    /// an application that still owns an ingestion is refused by the foreign key
+    /// of `ing_ingestions.application_id` (V41, Go 088), which rolls all of this
+    /// back.
     @Override
     public void delete(Application a, DbTx tx) {
         DSLContext txDsl = DSL.using(tx.connection(), SQLDialect.POSTGRES);
         txDsl.deleteFrom(APP_CLIENT_CONFIGS)
                 .where(APP_CLIENT_CONFIGS.APPLICATION_ID.eq(a.id()).and(APP_CLIENT_CONFIGS.ENABLED.isFalse()))
+                .execute();
+        txDsl.deleteFrom(APP_PLATFORM_CONFIGS).where(APP_PLATFORM_CONFIGS.APPLICATION_CODE.eq(a.code())).execute();
+        txDsl.deleteFrom(APP_PLATFORM_CONFIG_ACCESS).where(APP_PLATFORM_CONFIG_ACCESS.APPLICATION_CODE.eq(a.code()))
                 .execute();
         txDsl.deleteFrom(T).where(T.ID.eq(a.id())).execute();
     }
@@ -146,12 +161,16 @@ public final class ApplicationRepository implements Persist<Application> {
     /// @param serviceAccounts service accounts bound to the application
     /// @param roles           application-scoped roles
     /// @param principalRefs   principals whose application ref names it
+    /// @param platformConfigs      the application's platform-config values; **not a blocker**: deleted with it
+    ///                             ([#delete]) and counted for the deletion's event
+    /// @param platformConfigGrants the application's platform-config access grants; not a blocker either
     public record References(long accessGrants, long clientConfigs, long serviceAccounts, long roles,
-                             long principalRefs) {
+                             long principalRefs, long platformConfigs, long platformConfigGrants) {
     }
 
-    /// [References] for an application, in one query.
+    /// [References] for an application, in one query (Go `ApplicationReferenceCounts`).
     public References countReferences(String id) {
+        var code = DSL.select(T.CODE).from(T).where(T.ID.eq(id));
         var r = dsl.select(
                         DSL.selectCount().from(IAM_PRINCIPAL_APPLICATION_ACCESS)
                                 .where(IAM_PRINCIPAL_APPLICATION_ACCESS.APPLICATION_ID.eq(id)).asField(),
@@ -160,10 +179,14 @@ public final class ApplicationRepository implements Persist<Application> {
                         DSL.selectCount().from(IAM_SERVICE_ACCOUNTS)
                                 .where(IAM_SERVICE_ACCOUNTS.APPLICATION_ID.eq(id)).asField(),
                         DSL.selectCount().from(IAM_ROLES).where(IAM_ROLES.APPLICATION_ID.eq(id)).asField(),
-                        DSL.selectCount().from(IAM_PRINCIPALS).where(IAM_PRINCIPALS.APPLICATION_ID.eq(id)).asField())
+                        DSL.selectCount().from(IAM_PRINCIPALS).where(IAM_PRINCIPALS.APPLICATION_ID.eq(id)).asField(),
+                        DSL.selectCount().from(APP_PLATFORM_CONFIGS)
+                                .where(APP_PLATFORM_CONFIGS.APPLICATION_CODE.eq(DSL.field(code))).asField(),
+                        DSL.selectCount().from(APP_PLATFORM_CONFIG_ACCESS)
+                                .where(APP_PLATFORM_CONFIG_ACCESS.APPLICATION_CODE.eq(DSL.field(code))).asField())
                 .fetchSingle();
         return new References(r.get(0, Long.class), r.get(1, Long.class), r.get(2, Long.class), r.get(3, Long.class),
-                r.get(4, Long.class));
+                r.get(4, Long.class), r.get(5, Long.class), r.get(6, Long.class));
     }
 
     // ── Row ↔ entity ───────────────────────────────────────────────────────

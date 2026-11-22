@@ -22,7 +22,12 @@ import java.util.List;
 /// those columns has a foreign key, so deleting would leave them dangling.
 /// A disabled client config does not block the delete; the repository removes
 /// it in the same transaction (spec §3; Go owner decisions #53, #55;
-/// 2026-10-11 owner ruling for Java).
+/// 2026-10-11 owner ruling for Java). The application's platform configuration
+/// (its values, secrets included, and its access grants, keyed by its code)
+/// does not block either: it is deleted in the same transaction, so a later
+/// application with the same code does not inherit it, and the event records
+/// how many values and grants went with it (Go `ebdf116c`, owner ruling
+/// 2026-11-22: "deleting an application should delete its config").
 ///
 /// Guarded by `functions` (spec `function-api.md` §4.2): there is no FK from
 /// `fn_functions` to `app_applications` (`function-registry.md` §2), so an
@@ -39,7 +44,8 @@ public final class DeleteApplication {
                 .authorize(Operation.Authorize.publicAccess()) // platform-level; load-or-404 is in Access.byId
                 .execute((cmd, ec) -> {
                     Application a = Access.byId(repo, cmd.id()).requireDeletable();
-                    List<String> blockers = referenceBlockers(repo.countReferences(a.id()));
+                    ApplicationRepository.References refs = repo.countReferences(a.id());
+                    List<String> blockers = referenceBlockers(refs);
                     if (!blockers.isEmpty()) {
                         throw UseCaseException.conflict("APPLICATION_HAS_REFERENCES",
                                 "Cannot delete application '" + a.code() + "' — " + String.join(", ", blockers)
@@ -50,7 +56,10 @@ public final class DeleteApplication {
                         throw UseCaseException.conflict("APPLICATION_HAS_FUNCTIONS",
                                 "delete its " + count + " functions first");
                     }
-                    return Plan.delete(a, repo, ApplicationDeleted.of(ec, a));
+                    // Deleted with the application, in its transaction (the repository's delete):
+                    // counted here for the record, as Go counts them before its delete.
+                    return Plan.delete(a, repo, ApplicationDeleted.of(ec, a, refs.platformConfigs(),
+                            refs.platformConfigGrants()));
                 });
     }
 

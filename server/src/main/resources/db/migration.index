@@ -45,3 +45,4 @@ V44__ingestion_drafts_and_secret_fetches.sql
 V45__ingestion_trace.sql
 V46__ingestion_runtime_instance.sql
 V47__drop_ingestion_transactional_foreign_keys.sql
+V48__platform_config_orphans.sql

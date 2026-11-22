@@ -145,11 +145,19 @@ public final class ApplicationEvents {
         }
     }
 
-    /// Emitted on delete.
-    public record ApplicationDeleted(EventMetadata metadata, String applicationId, String code) implements DomainEvent {
+    /// Emitted on delete. `platformConfigPropertiesDeleted` and
+    /// `platformConfigGrantsDeleted` are the application's platform-config
+    /// values (secrets included) and access grants deleted with it, in the
+    /// delete's transaction (Go `ebdf116c`, owner ruling 2026-11-22). Counts
+    /// only: no value, name or reference of a deleted row is in the event.
+    public record ApplicationDeleted(EventMetadata metadata, String applicationId, String code,
+                                     long platformConfigPropertiesDeleted, long platformConfigGrantsDeleted)
+            implements DomainEvent {
 
-        public static ApplicationDeleted of(ExecutionContext ec, Application a) {
-            return new ApplicationDeleted(metadataFor(ec, DELETED, a.id()), a.id(), a.code());
+        public static ApplicationDeleted of(ExecutionContext ec, Application a, long platformConfigPropertiesDeleted,
+                                            long platformConfigGrantsDeleted) {
+            return new ApplicationDeleted(metadataFor(ec, DELETED, a.id()), a.id(), a.code(),
+                    platformConfigPropertiesDeleted, platformConfigGrantsDeleted);
         }
 
         @Override
@@ -159,10 +167,11 @@ public final class ApplicationEvents {
 
         @Override
         public Object data() {
-            return new Data(applicationId, code);
+            return new Data(applicationId, code, platformConfigPropertiesDeleted, platformConfigGrantsDeleted);
         }
 
-        private record Data(String applicationId, String code) {
+        private record Data(String applicationId, String code, long platformConfigPropertiesDeleted,
+                            long platformConfigGrantsDeleted) {
         }
     }
 

@@ -1367,7 +1367,10 @@ Shape agreed:
   how to *interpret* a skipped row, and the status predicate already answers that).
   Cost of committing early: a crash between the claim and the outcome write leaves the row `PROCESSING`
   with nobody working on it, recovered by `DispatchJobReaper` (`DEFAULT_PROCESSING_LIVE_AFTER`,
-  currently 45 minutes). That is the correct trade against holding a lock across a subscriber call.
+  currently 45 minutes). (Superseded: the reaper's cutoff is 15 minutes and covers only stranded
+  `BLOCK_ON_ERROR` siblings; such a row is now taken over by the next copy of its message after the
+  claim's lease, or returned to `PENDING` by the stale-`PROCESSING` sweep after 75 minutes, owner
+  ruling 2026-11-22, `docs/go-mirror/2026-11-22-owner-rulings.md`.) That is the correct trade against holding a lock across a subscriber call.
 - **Batch the status writes too — they pay more than the reads.** Each is a transaction, so twenty writes
   are twenty begin/commit cycles on twenty connections; one `UPDATE ... FROM (VALUES ...)` collapses them
   into one. The batch is all-or-nothing with every waiter failing together (or retried individually), and

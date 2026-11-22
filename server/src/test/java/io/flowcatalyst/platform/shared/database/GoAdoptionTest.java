@@ -97,13 +97,15 @@ class GoAdoptionTest {
         // permissions, Java-first) is data-only and a no-op here for the same reason. V41..V47 (Go 088,
         // 089, 090, 093, 094, 097 and the ing_* statements of 114, the ingestion tables) are real changes
         // here: this goose-57 database predates them all; IngestionSchemaAdoptionTest shows they change
-        // nothing on a database Go took past 114.
-        assertThat(result.migrationsExecuted).isEqualTo(46);
+        // nothing on a database Go took past 114. V48 (Go 091, the platform config of deleted
+        // applications and the application:deleted schema with its two counts) is data-only and a
+        // no-op here: this fixture has no platform config rows and no event types.
+        assertThat(result.migrationsExecuted).isEqualTo(47);
         assertThat(result.migrations).extracting(m -> m.version)
-                .containsExactly("2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31", "32", "33", "34", "35", "36", "37", "38", "39", "40", "41", "42", "43", "44", "45", "46", "47");
+                .containsExactly("2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31", "32", "33", "34", "35", "36", "37", "38", "39", "40", "41", "42", "43", "44", "45", "46", "47", "48");
 
         MigrationInfo[] applied = Migrator.flyway(ds).info().applied();
-        assertThat(applied).hasSize(47);
+        assertThat(applied).hasSize(48);
         assertThat(applied[0].getVersion().getVersion()).isEqualTo("1");
         assertThat(applied[0].getState()).isEqualTo(MigrationState.BASELINE);
         for (int i = 1; i < applied.length; i++) {
@@ -123,7 +125,7 @@ class GoAdoptionTest {
                 assertThat(rs.getString(1)).isEqualTo("BASELINE");
                 assertThat(rs.getString(2)).isEqualTo("1");
                 assertThat(rs.getBoolean(3)).isTrue();
-                for (int v = 2; v <= 47; v++) {
+                for (int v = 2; v <= 48; v++) {
                     assertThat(rs.next()).isTrue();
                     assertThat(rs.getString(2)).isEqualTo(String.valueOf(v));
                     assertThat(rs.getBoolean(3)).isTrue();

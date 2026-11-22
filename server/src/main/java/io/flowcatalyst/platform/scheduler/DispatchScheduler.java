@@ -40,7 +40,7 @@ public final class DispatchScheduler implements AutoCloseable {
     private volatile boolean closed;
 
     /// The leader's housekeeping over the queue ([QueueMaintenance]), including
-    /// the stale-`QUEUED` recovery loop.
+    /// the stale-`QUEUED` and stale-`PROCESSING` recovery loop.
     ///
     /// Stale-`QUEUED` recovery (owner ruling 2026-10-04, reversing 2026-09-22):
     /// the sweep is restored, at 15 minutes. A message the broker lost or expired
@@ -53,14 +53,15 @@ public final class DispatchScheduler implements AutoCloseable {
     /// message every 5 minutes for up to an hour; 15 minutes is the owner's
     /// accepted trade.
     ///
-    /// There is no `PROCESSING` sweep, here or anywhere. A `PROCESSING` job is
-    /// recovered only by a redelivered copy of its message: once the claim's
-    /// lease has run out, the delivery callback takes the stale claim over and
-    /// delivers ([io.flowcatalyst.platform.dispatchjob.processing.ProcessingApi]).
-    /// Nothing recovers a `PROCESSING` job no message ever comes back for (the
-    /// router acked or lost its copy). The reaper
+    /// A `PROCESSING` job whose attempt died is recovered first by a redelivered
+    /// copy of its message: once the claim's lease has run out, the delivery
+    /// callback takes the stale claim over and delivers
+    /// ([io.flowcatalyst.platform.dispatchjob.processing.ProcessingApi]). One no
+    /// message ever comes back for (the router acked, lost or dead-lettered its
+    /// copy) is returned to `PENDING` by the stale-`PROCESSING` sweep after 75
+    /// minutes (Go `RecoverStaleProcessing`; owner ruling 2026-11-22). The reaper
     /// ([io.flowcatalyst.platform.dispatchjob.DispatchJobReaper]) resets only
-    /// `BLOCK_ON_ERROR` siblings stranded behind a failed head.
+    /// `BLOCK_ON_ERROR` siblings stranded behind a failed head, after 15.
     DispatchScheduler(PendingJobPoller poller, SchedulerConfig config, QueueMaintenance maintenance) {
         this.poller = Objects.requireNonNull(poller, "poller");
         this.config = Objects.requireNonNull(config, "config");

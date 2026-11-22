@@ -460,7 +460,7 @@ class ProcessingPayloadTest {
         try (TestHttp oldHttp = over(MEMORY.service(), old)) {
             String id = job(Seed.of(code("ppay")).withCreatedAt(created()), Tsid.generate());
             var r = process(oldHttp, id);
-            assertThat(r.statusCode()).isEqualTo(500);
+            assertThat(r.statusCode()).isEqualTo(503);
             assertThat(json(r).get("ack").booleanValue()).isFalse();
             assertThat(json(r).get("message").stringValue()).isEqualTo("status update failed");
             assertThat(hits.get()).isZero();

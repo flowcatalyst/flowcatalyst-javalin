@@ -7,11 +7,27 @@
 > Read it before assuming Java matches Go `main`. The payload table (below) was mirrored as the
 > owner's exception, and after it the stale-claim takeover, the payload edit, a function's
 > `dispatch.create`, the platform-config secrets, external secret references and the whole of
-> ingestion, slices 1 to 7 (below); the rest stays paused.
+> ingestion, slices 1 to 7, and the owner's three rulings of 2026-11-22 (below); the rest stays
+> paused.
 
 Updated whenever a unit lands. A fresh session (human or agent) should be
 able to resume from this file + `CONVENTIONS.md` + `docs/backlog.md` +
 `docs/process/agent-prompts.md` without re-deriving anything.
+
+## The owner's rulings of 2026-11-22: the application delete, 503s in delivery, the stale-PROCESSING sweep
+
+Ledger `docs/go-mirror/2026-11-22-owner-rulings.md`; each reverses a position this port had recorded.
+**Deleting an application deletes its config** ("deleting an application should delete its config";
+Go `ebdf116c`): its `app_platform_configs` rows (secrets included) and its config access grants go in
+the delete's transaction, `platform:iam:application:deleted` carries `platformConfigPropertiesDeleted`
+and `platformConfigGrantsDeleted`, and V48 (Go 091) removes the configuration earlier deletions left
+behind and updates the event's seeded schema. An application that owns an ingestion is still refused
+by the foreign key, as in Go (500 `DELETE`). **Delivery answers 503 for every internal error** ("yes
+to 503"; the rest of Go `2a8cd71e`): `/api/dispatch/process` and `/api/dispatch/settled` answer 503,
+never 500, an uncaught exception included, so the router returns the message to the broker instead of
+acking it away (R-57). **The stale-`PROCESSING` sweep** ("75 minute sweep"): the scheduler's leader
+returns a job `PROCESSING` and untouched for 75 minutes to `PENDING`, every 60 s after the stale-`QUEUED`
+sweep, with Go's `last_error` (`fc_scheduler_stale_processing_recovered_total`). Migrations: V48.
 
 ## Ingestion, slices 6 and 7: traces, retention, the unheld count, the metrics (2026-11-21)
 
@@ -171,8 +187,9 @@ one audit row per reveal or a refusal. The config routes are gated by view/manag
 application-service counterparts and confined by application and client; a client is named by id
 or identifier; the delete is an audited use case (`property-deleted`); list rows carry
 `clientIdentifier`; `X-On-Behalf-Of` is recorded. V40 grants the application-service role its
-three config permissions (`:manage`, not Go's `:update`). Not done: the application delete
-cascading its config (Go 091), external secret references (since mirrored, above), the SPA and SDKs.
+three config permissions (`:manage`, not Go's `:update`). Not done then: the application delete
+cascading its config (Go 091; since built on the owner's ruling of 2026-11-22, above), external
+secret references (since mirrored, above), the SPA and SDKs.
 
 ## A function creates dispatch jobs, mirrored from Go (2026-11-21)
 

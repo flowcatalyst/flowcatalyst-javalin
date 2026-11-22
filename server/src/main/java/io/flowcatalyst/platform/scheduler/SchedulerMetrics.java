@@ -30,6 +30,7 @@ public final class SchedulerMetrics {
     final LongAdder fullBatchClaims = new LongAdder();
     final LongAdder alreadyInFlight = new LongAdder();
     final LongAdder staleQueuedRecovered = new LongAdder();
+    final LongAdder staleProcessingRecovered = new LongAdder();
     final LongAdder maintenanceErrors = new LongAdder();
     private volatile LongSupplier heldGroups = () -> 0;
     private volatile long backlogDepth;
@@ -135,8 +136,11 @@ public final class SchedulerMetrics {
             counter(b, "fc_scheduler_stale_queued_recovered_total",
                     "Jobs the leader returned from QUEUED to PENDING after the stale threshold (15 minutes).",
                     staleQueuedRecovered);
+            counter(b, "fc_scheduler_stale_processing_recovered_total",
+                    "Jobs the leader returned from PROCESSING (no outcome recorded) to PENDING after the stale threshold (75 minutes).",
+                    staleProcessingRecovered);
             counter(b, "fc_scheduler_maintenance_errors_total",
-                    "Maintenance sweeps (stale QUEUED, backlog sample) that ended in an error.",
+                    "Maintenance sweeps (stale QUEUED, stale PROCESSING, backlog sample) that ended in an error.",
                     maintenanceErrors);
             b.metricSnapshot(GaugeSnapshot.builder().name("fc_dispatch_queue_backlog_jobs")
                     .help("PENDING jobs (saturating at 100,001). Sampled by the leader every 30 s.")

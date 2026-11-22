@@ -14,7 +14,13 @@ import io.flowcatalyst.platform.function.FunctionAddress;
 import io.flowcatalyst.platform.function.FunctionOwner;
 import io.flowcatalyst.platform.function.FunctionRepository;
 import io.flowcatalyst.platform.function.Runtime;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import io.flowcatalyst.platform.oauthclient.ClientType;
+import io.flowcatalyst.platform.platformconfig.ConfigFixtures;
+import io.flowcatalyst.platform.platformconfig.operations.SetProperty;
+import io.flowcatalyst.platform.platformconfig.operations.SetPropertyCommand;
 import io.flowcatalyst.platform.oauthclient.OAuthClient;
 import io.flowcatalyst.platform.oauthclient.OAuthClientRepository;
 import io.flowcatalyst.platform.principal.Principal;
@@ -46,6 +52,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.slf4j.LoggerFactory;
 
 import javax.sql.DataSource;
 import java.time.Instant;
@@ -404,6 +411,149 @@ class ApplicationOperationsTest {
         var ev = runAsAnchor(DeleteApplication.of(repo, functions), new DeleteCommand(seeded.applicationId()));
         assertThat(ev.applicationId()).isEqualTo(seeded.applicationId());
         assertThat(repo.findById(seeded.applicationId())).as("succeeds once the function is gone").isEmpty();
+    }
+
+    // ── Delete: the application's platform configuration goes with it ──────
+
+    private static final String PLAINTEXT = "s3cr3t-appdel-" + RUN;
+
+    /// The application's platform configuration as it would stand before a
+    /// delete: two SECRETs set through the use case (sealed at rest), an external
+    /// secret reference, a row of each reserved section (`ingest` and `secrets`,
+    /// an ingestion's config entry and its bound secret) and a config access grant
+    /// (written by a Go platform on the same database; this port writes none).
+    /// Answers the number of value rows.
+    private static int configure(String appCode) {
+        var rules = ConfigFixtures.rules(Optional.of(ConfigFixtures.freshKey()));
+        for (String p : List.of("api-key", "sftp-password")) {
+            Auth.runAs(ConfigFixtures.superAdmin(), () -> SetProperty.of(rules).run(uow,
+                    new SetPropertyCommand(appCode, "creds", p, PLAINTEXT, "SECRET", null, null, null), EC));
+        }
+        ConfigFixtures.insertSecretRow(appCode, "creds", "aws-ref", null, "aws-sm://prod/" + appCode + "/key");
+        ConfigFixtures.insertSecretRow(appCode, "secrets", "ing-bound", null, "aws-sm://prod/" + appCode + "/bound");
+        DB.execute("INSERT INTO app_platform_configs (id, application_code, section, property, scope, value_type, value, "
+                + "created_at, updated_at) VALUES (?, ?, 'ingest', 'orders.batch', 'GLOBAL', 'PLAIN', '10', now(), now())",
+                EntityType.PLATFORM_CONFIG.generate(), appCode);
+        DB.execute("INSERT INTO app_platform_config_access (id, application_code, role_code, can_read, can_write, created_at) "
+                + "VALUES (?, ?, ?, true, true, now())", "pca_" + UUID.randomUUID().toString().replace("-", "").substring(0, 13),
+                appCode, appCode + ":editor");
+        return 5;
+    }
+
+    private static int configRows(String appCode) {
+        return DB.fetchCount(DSL.table("app_platform_configs"), DSL.field("application_code").eq(appCode));
+    }
+
+    private static int grantRows(String appCode) {
+        return DB.fetchCount(DSL.table("app_platform_config_access"), DSL.field("application_code").eq(appCode));
+    }
+
+    /// Owner ruling 2026-11-22 ("deleting an application should delete its
+    /// config"; Go `ebdf116c`, `TestDeleteApplication_CascadesPlatformConfig`):
+    /// the delete removes the application's platform-config values (secrets
+    /// sealed at rest, external references and the reserved sections included)
+    /// and its config access grants in its transaction, the event carries the two
+    /// counts, no value of a deleted secret is in the event, the audit row or a
+    /// log line, and a new application created with the same code starts with
+    /// none of it. Another application's configuration is untouched.
+    @Test
+    void deleteRemovesThePlatformConfigurationAndCountsItInTheEvent() {
+        var seeded = created("appdelpcfg", "Configured");
+        String appCode = code("appdelpcfg");
+        var other = created("appdelkeep", "Kept");
+        int values = configure(appCode);
+        configure(code("appdelkeep"));
+        deactivate(seeded.applicationId());
+        assertThat(configRows(appCode)).isEqualTo(values);
+        assertThat(grantRows(appCode)).isEqualTo(1);
+
+        Logger root = (Logger) LoggerFactory.getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME);
+        var logs = new ListAppender<ILoggingEvent>();
+        logs.start();
+        root.addAppender(logs);
+        ApplicationEvents.ApplicationDeleted ev;
+        try {
+            ev = runAsAnchor(DeleteApplication.of(repo, functions), new DeleteCommand(seeded.applicationId()));
+        } finally {
+            root.detachAppender(logs);
+        }
+
+        assertThat(ev.platformConfigPropertiesDeleted()).as("values, secrets included").isEqualTo(values);
+        assertThat(ev.platformConfigGrantsDeleted()).isEqualTo(1);
+        assertThat(configRows(appCode)).as("every value row is gone").isZero();
+        assertThat(grantRows(appCode)).as("and the grant").isZero();
+        assertThat(configRows(code("appdelkeep"))).as("another application's rows are untouched").isEqualTo(values);
+        assertThat(grantRows(code("appdelkeep"))).isEqualTo(1);
+        assertThat(repo.findById(other.applicationId())).isPresent();
+
+        var events = eventsFor(seeded.applicationId(), ApplicationEvents.DELETED);
+        assertThat(events).hasSize(1);
+        String data = events.getFirst().get("data", String.class);
+        var parsed = json(data);
+        assertThat(parsed.get("platformConfigPropertiesDeleted").asLong()).isEqualTo(values);
+        assertThat(parsed.get("platformConfigGrantsDeleted").asLong()).isEqualTo(1);
+        assertThat(parsed.size()).as("ids and counts only").isEqualTo(4);
+        var audits = auditsFor(seeded.applicationId(), "DeleteCommand");
+        assertThat(audits).hasSize(1);
+        for (String text : List.of(data, audits.getFirst().get("operation_json", String.class))) {
+            assertThat(text).doesNotContain(PLAINTEXT).doesNotContain("aws-sm://").doesNotContain("api-key");
+        }
+        assertThat(logs.list).allSatisfy(e -> {
+            assertThat(e.getFormattedMessage()).doesNotContain(PLAINTEXT);
+            assertThat(String.valueOf(e.getKeyValuePairs())).doesNotContain(PLAINTEXT);
+            if (e.getThrowableProxy() != null) assertThat(e.getThrowableProxy().getMessage()).doesNotContain(PLAINTEXT);
+        });
+
+        var again = created("appdelpcfg", "Same code, new application");
+        assertThat(again.applicationId()).isNotEqualTo(seeded.applicationId());
+        assertThat(configRows(appCode)).as("the new application inherits no values or secrets").isZero();
+        assertThat(grantRows(appCode)).as("nor access grants").isZero();
+    }
+
+    /// An application with no platform configuration deletes with two zero counts.
+    @Test
+    void deleteOfAnUnconfiguredApplicationCountsZero() {
+        var seeded = created("appdelzero", "Bare");
+        deactivate(seeded.applicationId());
+        var ev = runAsAnchor(DeleteApplication.of(repo, functions), new DeleteCommand(seeded.applicationId()));
+        assertThat(ev.platformConfigPropertiesDeleted()).isZero();
+        assertThat(ev.platformConfigGrantsDeleted()).isZero();
+        var data = json(eventsFor(seeded.applicationId(), ApplicationEvents.DELETED).getFirst().get("data", String.class));
+        assertThat(data.get("platformConfigPropertiesDeleted").asLong()).isZero();
+        assertThat(data.get("platformConfigGrantsDeleted").asLong()).isZero();
+    }
+
+    /// An application that still owns an ingestion is not deleted, as in Go:
+    /// `ing_ingestions.application_id` has a foreign key with no action (V41, Go
+    /// 088), so the delete's statement fails and the whole transaction rolls back,
+    /// its platform configuration included (the `ingest` and `secrets` sections an
+    /// ingestion reads stay with it). Go answers this as its store failure, 500
+    /// `DELETE` "repository delete failed"; so does this port. Neither has a named
+    /// refusal for it.
+    @Test
+    void deleteOfAnApplicationThatOwnsAnIngestionFailsAndKeepsItsConfiguration() {
+        var seeded = created("appdeling", "Ingests");
+        String appCode = code("appdeling");
+        int values = configure(appCode);
+        deactivate(seeded.applicationId());
+        String clientId = client("appdeling");
+        String ingestion = EntityType.INGESTION.generate();
+        DB.execute("INSERT INTO ing_ingestions (id, application_id, client_id, code, name, active, version, latest_version, source, split, "
+                + "target, keep_failed_payloads, created_at, updated_at) VALUES (?, ?, ?, 'orders', 'Orders', true, 0, 0, "
+                + "'{\"kind\":\"sqs\",\"region\":\"eu-west-1\",\"queue\":\"q\"}'::jsonb, '{\"kind\":\"none\"}'::jsonb, "
+                + "'{\"code\":\"a:b:c:d\",\"batchSize\":1}'::jsonb, false, now(), now())", ingestion, seeded.applicationId(), clientId);
+
+        assertUseCaseError(() -> runAsAnchor(DeleteApplication.of(repo, functions), new DeleteCommand(seeded.applicationId())),
+                UseCaseError.Internal.class, "DELETE");
+        assertThat(repo.findById(seeded.applicationId())).as("the application survives").isPresent();
+        assertThat(configRows(appCode)).as("its configuration is rolled back with it").isEqualTo(values);
+        assertThat(grantRows(appCode)).isEqualTo(1);
+        assertThat(eventsFor(seeded.applicationId(), ApplicationEvents.DELETED)).isEmpty();
+
+        DB.execute("DELETE FROM ing_ingestions WHERE id = ?", ingestion);
+        var ev = runAsAnchor(DeleteApplication.of(repo, functions), new DeleteCommand(seeded.applicationId()));
+        assertThat(ev.platformConfigPropertiesDeleted()).as("deletes once the ingestion is gone").isEqualTo(values);
+        assertThat(configRows(appCode)).isZero();
     }
 
     @Test

@@ -77,4 +77,16 @@ class SchedulerEventsTest {
         assertThat(events).extracting(e -> e.getString("sweep")).containsExactly("stale_queued");
         maintenance.close();
     }
+
+    @Test
+    void theStaleProcessingSweepRecordsItsQueueSweepEvent() throws Exception {
+        var maintenance = new QueueMaintenance(new DispatchJobLifecycle(DATA_SOURCE), new DispatchJobRepository(DATA_SOURCE),
+                () -> true, new SchedulerMetrics(1), QueueMaintenance.Timing.DEFAULTS,
+                java.time.Clock.fixed(java.time.Instant.parse("2001-01-01T00:00:00Z"), java.time.ZoneOffset.UTC));
+        List<RecordedEvent> events = Recorded.from(io.flowcatalyst.platform.scheduler.jfr.QueueSweepEvent.class,
+                maintenance::sweepAll);
+
+        assertThat(events).extracting(e -> e.getString("sweep")).containsExactly("stale_queued", "stale_processing");
+        maintenance.close();
+    }
 }

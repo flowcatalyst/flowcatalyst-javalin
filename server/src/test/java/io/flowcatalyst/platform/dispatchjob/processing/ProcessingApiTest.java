@@ -1243,12 +1243,12 @@ class ProcessingApiTest {
                 && message != null && "delivery in progress".equals(message.asText());
     }
 
-    // ── injected repository failures: the three 500 ack:false branches (audit finding, test-gap) ──
+    // ── injected repository failures: every internal error is 503 ack:false (Go 2a8cd71e, owner ruling 2026-11-22) ──
 
     /// A thin decorator over the real [DispatchJobRepository] (via
     /// [ProcessingRepository], the seam `ProcessingApi` was narrowed to for
     /// exactly this purpose): every call delegates except the ONE this test
-    /// configures to fail, so a genuine 500/`ack:false` branch is pinned
+    /// configures to fail, so a genuine 503/`ack:false` branch is pinned
     /// against a real database instead of only reasoned about from reading
     /// the code — the three prior audit finding was that nothing could make
     /// any of them actually happen.
@@ -1263,6 +1263,9 @@ class ProcessingApiTest {
         boolean failScheduleRetry;
         boolean failMarkFailed;
         boolean failReclaim;
+        /// Throws an `Error` (a defect, not a handled failure): what no catch in the handler takes.
+        boolean errorFromFindById;
+        boolean errorFromMarkCompleted;
         /// `findById` fails from this call on (1-based); 0 = never.
         int failFindByIdFromCall;
         private final AtomicInteger findByIdCalls = new AtomicInteger();
@@ -1278,6 +1281,7 @@ class ProcessingApiTest {
         @Override
         public Optional<DispatchJob> findById(String id) {
             int call = findByIdCalls.incrementAndGet();
+            if (errorFromFindById) throw new AssertionError("injected: a defect in the load");
             if (failFindById || (failFindByIdFromCall > 0 && call >= failFindByIdFromCall)) {
                 throw new RuntimeException("injected: load failed");
             }
@@ -1320,6 +1324,7 @@ class ProcessingApiTest {
 
         @Override
         public void markCompleted(String id, Instant createdAt, Instant completedAt, Long durationMillis) {
+            if (errorFromMarkCompleted) throw new AssertionError("injected: a defect in the status write");
             if (failMarkCompleted) throw new RuntimeException("injected: mark completed failed");
             transitions.markCompleted(id, createdAt, completedAt, durationMillis);
         }
@@ -1345,8 +1350,10 @@ class ProcessingApiTest {
         });
     }
 
+    /// Go `TestProcess_InternalErrorAnswers503` (there: every query fails on a closed pool; here the
+    /// load fails, the first query the handler makes).
     @Test
-    void loadFailureIsA500ThatNacksWithoutDelivering() {
+    void loadFailureIsA503ThatNacksWithoutDelivering() {
         var failing = new FailingRepo(repo, lifecycle);
         failing.failFindById = true;
         try (TestHttp failingHttp = httpOver(failing)) {
@@ -1355,14 +1362,15 @@ class ProcessingApiTest {
             var body = "{\"messageId\":\"%s\"}".formatted(id);
             var r = failingHttp.post("/api/dispatch/process", body, "Authorization", "Bearer " + verifier.sign(id));
 
-            assertThat(r.statusCode()).isEqualTo(500);
+            assertThat(r.statusCode()).isEqualTo(503);
             assertThat(json(r).get("ack").asBoolean()).isFalse();
+            assertThat(json(r).get("message").asText()).isEqualTo("load failed");
             assertThat(hits.get()).as("no delivery attempted").isZero();
         }
     }
 
     @Test
-    void groupHeldBeforeFailureIsA500ThatNacksAndLeavesTheJobUntouched() {
+    void groupHeldBeforeFailureIsA503ThatNacksAndLeavesTheJobUntouched() {
         var failing = new FailingRepo(repo, lifecycle);
         failing.failGroupHeldBefore = true;
         try (TestHttp failingHttp = httpOver(failing)) {
@@ -1373,15 +1381,16 @@ class ProcessingApiTest {
             var body = "{\"messageId\":\"%s\"}".formatted(id);
             var r = failingHttp.post("/api/dispatch/process", body, "Authorization", "Bearer " + verifier.sign(id));
 
-            assertThat(r.statusCode()).isEqualTo(500);
+            assertThat(r.statusCode()).isEqualTo(503);
             assertThat(json(r).get("ack").asBoolean()).isFalse();
+            assertThat(json(r).get("message").asText()).isEqualTo("blocked check failed");
             assertThat(hits.get()).as("no delivery attempted — the check failed before dispatch").isZero();
             assertThat(reload(id).status()).as("job status untouched").isEqualTo(DispatchJobStatus.PENDING);
         }
     }
 
     @Test
-    void rescheduleFailureWhileHeldIsA500ThatNacksAndLeavesTheJobUntouched() {
+    void rescheduleFailureWhileHeldIsA503ThatNacksAndLeavesTheJobUntouched() {
         var failing = new FailingRepo(repo, lifecycle);
         failing.failReschedule = true;
         try (TestHttp failingHttp = httpOver(failing)) {
@@ -1404,8 +1413,9 @@ class ProcessingApiTest {
             var body = "{\"messageId\":\"%s\"}".formatted(id);
             var r = failingHttp.post("/api/dispatch/process", body, "Authorization", "Bearer " + verifier.sign(id));
 
-            assertThat(r.statusCode()).isEqualTo(500);
+            assertThat(r.statusCode()).isEqualTo(503);
             assertThat(json(r).get("ack").asBoolean()).isFalse();
+            assertThat(json(r).get("message").asText()).isEqualTo("revert failed");
             assertThat(hits.get()).as("group held — no HTTP call was ever made").isZero();
             // A successful revert would have moved this to PENDING (spec §5, §9's first
             // invariant); the injected failure means the job is left exactly as it was.
@@ -1414,14 +1424,57 @@ class ProcessingApiTest {
         }
     }
 
+    /// Anything the handler did not catch answers 503 `internal error`, never the listener's 500
+    /// (Go `serve`'s deferred `recover`; owner ruling 2026-11-22). Before the claim: nothing is
+    /// sent and the job is left where the copy that comes back can pick it up. Mutants: no guard
+    /// (500 "unmapped failure"), a guard that takes only `RuntimeException`.
+    @Test
+    void anUncaughtFailureBeforeTheClaimIs503AndLeavesTheJobAsItWas() {
+        var failing = new FailingRepo(repo, lifecycle);
+        failing.errorFromFindById = true;
+        try (TestHttp failingHttp = httpOver(failing)) {
+            String id = seedJob(Seed.of(code("proc-panic-load")));
+            var r = process(failingHttp, id);
+            assertThat(r.statusCode()).as(r.body()).isEqualTo(503);
+            assertThat(json(r).get("ack").asBoolean()).isFalse();
+            assertThat(json(r).get("message").asText()).isEqualTo("internal error");
+            assertThat(hits.get()).isZero();
+            assertThat(reload(id).status()).isEqualTo(DispatchJobStatus.PENDING);
+        }
+    }
+
+    /// After the claim: the delivery went out, its outcome was not written, the job stays
+    /// `PROCESSING` and the 503 keeps the message, so its next copy takes the claim over once the
+    /// lease has run out (here: the copy arrives after the lease, delivers and completes).
+    @Test
+    void anUncaughtFailureAfterTheClaimIs503AndTheNextCopyTakesTheClaimOver() {
+        var failing = new FailingRepo(repo, lifecycle);
+        failing.errorFromMarkCompleted = true;
+        String id = seedJob(Seed.of(code("proc-panic-write")));
+        try (TestHttp failingHttp = httpOver(failing)) {
+            var r = process(failingHttp, id);
+            assertThat(r.statusCode()).as(r.body()).isEqualTo(503);
+            assertThat(json(r).get("ack").asBoolean()).isFalse();
+            assertThat(json(r).get("message").asText()).isEqualTo("internal error");
+            assertThat(hits.get()).isEqualTo(1);
+            assertThat(reload(id).status()).isEqualTo(DispatchJobStatus.PROCESSING);
+        }
+        markProcessing(id, Duration.ofMinutes(10)); // the lease has run out
+        var again = process(id);
+        assertThat(again.statusCode()).as(again.body()).isEqualTo(200);
+        assertThat(json(again).get("ack").asBoolean()).isTrue();
+        assertThat(hits.get()).as("at-least-once: the copy delivers again").isEqualTo(2);
+        assertThat(reload(id).status()).isEqualTo(DispatchJobStatus.COMPLETED);
+    }
+
     /// A claim that THREW leaves ownership unknown, and delivering anyway is
     /// exactly the duplicate the claim exists to prevent — so unlike the
     /// best-effort flip it replaced, a claim failure NACKs and makes no call.
     ///
     /// Mutant: swallow the exception and deliver anyway (what the code did
-    /// before) and both the 500 and the zero hit count fail.
+    /// before) and both the 503 and the zero hit count fail.
     @Test
-    void claimFailureIsA500ThatNacksWithoutDelivering() {
+    void claimFailureIsA503ThatNacksWithoutDelivering() {
         var failing = new FailingRepo(repo, lifecycle);
         failing.failClaim = true;
         try (TestHttp failingHttp = httpOver(failing)) {
@@ -1430,8 +1483,9 @@ class ProcessingApiTest {
             var body = "{\"messageId\":\"%s\"}".formatted(id);
             var r = failingHttp.post("/api/dispatch/process", body, "Authorization", "Bearer " + verifier.sign(id));
 
-            assertThat(r.statusCode()).isEqualTo(500);
+            assertThat(r.statusCode()).isEqualTo(503);
             assertThat(json(r).get("ack").asBoolean()).as("NACK so the queue redelivers").isFalse();
+            assertThat(json(r).get("message").asText()).isEqualTo("claim failed");
             assertThat(hits.get()).as("ownership unknown — no delivery").isZero();
             assertThat(repo.attemptsByJob(id)).as("no attempt row").isEmpty();
             assertThat(reload(id).status()).as("job left exactly where a redelivery can pick it up")
@@ -1637,17 +1691,17 @@ class ProcessingApiTest {
     }
 
     /// Reloading the job after a lost claim, or taking the claim over, can fail: the answer is
-    /// the 500 of any other load or claim failure (Java's recorded position; Go answers 503),
-    /// and nothing is sent.
+    /// the 503 of any other load or claim failure (Go; owner ruling 2026-11-22), and nothing is
+    /// sent.
     @Test
-    void aReloadOrTakeoverFailureAfterALostClaimIsA500WithoutDelivering() {
+    void aReloadOrTakeoverFailureAfterALostClaimIsA503WithoutDelivering() {
         var failing = new FailingRepo(repo, lifecycle);
         failing.failFindByIdFromCall = 2; // the first load works, the reload after the lost claim fails
         try (TestHttp failingHttp = httpOver(failing)) {
             String id = seedJob(Seed.of(code("proc-lease-reloadfail")));
             markProcessing(id, Duration.ofMinutes(10));
             var r = process(failingHttp, id);
-            assertThat(r.statusCode()).isEqualTo(500);
+            assertThat(r.statusCode()).isEqualTo(503);
             assertThat(json(r).get("ack").asBoolean()).isFalse();
             assertThat(json(r).get("message").asText()).isEqualTo("load failed");
             assertThat(hits.get()).isZero();
@@ -1658,7 +1712,7 @@ class ProcessingApiTest {
             String id = seedJob(Seed.of(code("proc-lease-reclaimfail")));
             markProcessing(id, Duration.ofMinutes(10));
             var r = process(failingHttp, id);
-            assertThat(r.statusCode()).isEqualTo(500);
+            assertThat(r.statusCode()).isEqualTo(503);
             assertThat(json(r).get("ack").asBoolean()).isFalse();
             assertThat(json(r).get("message").asText()).isEqualTo("claim failed");
             assertThat(hits.get()).as("ownership unknown: no delivery").isZero();
