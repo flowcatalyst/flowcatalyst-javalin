@@ -176,6 +176,19 @@ public record Subscription(
         return clientId.equals(eventClientId);
     }
 
+    /// Whether this subscription may receive an event addressed to
+    /// `eventAudience` (`msg_events.audience_application_code`, Go
+    /// `docs/client-lifecycle-spec.md` §4.3, Go `fan_out.go` `matchesAudience`): an event
+    /// with no audience reaches every subscription, as before; an addressed one
+    /// reaches only a subscription whose `applicationCode` equals it. Only the
+    /// subscription sync sets `applicationCode`, for a caller that reaches the
+    /// application, so a subscription made in the console (no application) never
+    /// receives an addressed event.
+    public boolean matchesAudience(String eventAudience) {
+        if (eventAudience == null) return true;
+        return eventAudience.equals(applicationCode);
+    }
+
     // ── Transitions (spec §2) ──────────────────────────────────────────────
 
     /// → `PAUSED`. Idempotent: pausing a paused subscription is not an error

@@ -7,6 +7,7 @@ package io.flowcatalyst.db.generated;
 import io.flowcatalyst.db.generated.tables.AppApplicationOpenapiSpecs;
 import io.flowcatalyst.db.generated.tables.AppApplications;
 import io.flowcatalyst.db.generated.tables.AppClientConfigs;
+import io.flowcatalyst.db.generated.tables.AppClientLifecycleRevisions;
 import io.flowcatalyst.db.generated.tables.AppDocs;
 import io.flowcatalyst.db.generated.tables.AppPlatformConfigAccess;
 import io.flowcatalyst.db.generated.tables.AppPlatformConfigs;
@@ -110,6 +111,7 @@ import java.util.Arrays;
 import java.util.List;
 
 import org.jooq.Catalog;
+import org.jooq.Sequence;
 import org.jooq.Table;
 import org.jooq.impl.DSL;
 import org.jooq.impl.SchemaImpl;
@@ -142,6 +144,11 @@ public class Public extends SchemaImpl {
      * The table <code>public.app_client_configs</code>.
      */
     public final AppClientConfigs APP_CLIENT_CONFIGS = AppClientConfigs.APP_CLIENT_CONFIGS;
+
+    /**
+     * The table <code>public.app_client_lifecycle_revisions</code>.
+     */
+    public final AppClientLifecycleRevisions APP_CLIENT_LIFECYCLE_REVISIONS = AppClientLifecycleRevisions.APP_CLIENT_LIFECYCLE_REVISIONS;
 
     /**
      * The table <code>public.app_docs</code>.
@@ -648,11 +655,19 @@ public class Public extends SchemaImpl {
     }
 
     @Override
+    public final List<Sequence<?>> getSequences() {
+        return Arrays.asList(
+            Sequences.APP_CLIENT_LIFECYCLE_REVISION_SEQ
+        );
+    }
+
+    @Override
     public final List<Table<?>> getTables() {
         return Arrays.asList(
             AppApplicationOpenapiSpecs.APP_APPLICATION_OPENAPI_SPECS,
             AppApplications.APP_APPLICATIONS,
             AppClientConfigs.APP_CLIENT_CONFIGS,
+            AppClientLifecycleRevisions.APP_CLIENT_LIFECYCLE_REVISIONS,
             AppDocs.APP_DOCS,
             AppPlatformConfigAccess.APP_PLATFORM_CONFIG_ACCESS,
             AppPlatformConfigs.APP_PLATFORM_CONFIGS,

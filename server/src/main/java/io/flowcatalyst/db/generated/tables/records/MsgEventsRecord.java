@@ -259,6 +259,20 @@ public class MsgEventsRecord extends UpdatableRecordImpl<MsgEventsRecord> {
         return (String) get(16);
     }
 
+    /**
+     * Setter for <code>public.msg_events.audience_application_code</code>.
+     */
+    public void setAudienceApplicationCode(String value) {
+        set(17, value);
+    }
+
+    /**
+     * Getter for <code>public.msg_events.audience_application_code</code>.
+     */
+    public String getAudienceApplicationCode() {
+        return (String) get(17);
+    }
+
     // -------------------------------------------------------------------------
     // Primary key information
     // -------------------------------------------------------------------------
@@ -282,7 +296,7 @@ public class MsgEventsRecord extends UpdatableRecordImpl<MsgEventsRecord> {
     /**
      * Create a detached, initialised MsgEventsRecord
      */
-    public MsgEventsRecord(String id, String specVersion, String type, String source, String subject, OffsetDateTime time, JSONB data, String correlationId, String causationId, String deduplicationId, String messageGroup, String clientId, JSONB contextData, OffsetDateTime createdAt, OffsetDateTime projectedAt, OffsetDateTime fannedOutAt, String payloadId) {
+    public MsgEventsRecord(String id, String specVersion, String type, String source, String subject, OffsetDateTime time, JSONB data, String correlationId, String causationId, String deduplicationId, String messageGroup, String clientId, JSONB contextData, OffsetDateTime createdAt, OffsetDateTime projectedAt, OffsetDateTime fannedOutAt, String payloadId, String audienceApplicationCode) {
         super(MsgEvents.MSG_EVENTS);
 
         setId(id);
@@ -302,6 +316,7 @@ public class MsgEventsRecord extends UpdatableRecordImpl<MsgEventsRecord> {
         setProjectedAt(projectedAt);
         setFannedOutAt(fannedOutAt);
         setPayloadId(payloadId);
+        setAudienceApplicationCode(audienceApplicationCode);
         resetTouchedOnNotNull();
     }
 }

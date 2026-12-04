@@ -211,6 +211,46 @@ class FanOutTest {
     }
 
     @Test
+    @DisplayName("an addressed event reaches only its own application's subscriptions; one without an audience reaches all")
+    void addressedEventReachesOnlyItsApplication() {
+        // V50 = Go 138, Go docs/client-lifecycle-spec.md §4.3, Go fan_out_audience_pg_test.go.
+        // Mutant: drop matchesAudience from FanOut's match, or audience_application_code from
+        // the claim's RETURNING; the "only its own" assertions fail.
+        String type = StreamFixture.type("audience");
+        String own = "aud-own-" + RUN;
+        String other = "aud-other-" + RUN;
+        String ownSub = StreamFixture.subscription("audience-own", "https://example.test/hook",
+                DispatchMode.IMMEDIATE, null, type);
+        String otherSub = StreamFixture.subscription("audience-other", "https://example.test/hook",
+                DispatchMode.IMMEDIATE, null, type);
+        String wildSub = StreamFixture.subscription("audience-wild", "https://example.test/hook",
+                DispatchMode.IMMEDIATE, null, "app" + RUN + ":audience:*:*");
+        String consoleSub = StreamFixture.subscription("audience-console", "https://example.test/hook",
+                DispatchMode.IMMEDIATE, null, type);
+        DB.update(MSG_SUBSCRIPTIONS).set(MSG_SUBSCRIPTIONS.APPLICATION_CODE, own)
+                .where(MSG_SUBSCRIPTIONS.ID.eq(ownSub)).execute();
+        DB.update(MSG_SUBSCRIPTIONS).set(MSG_SUBSCRIPTIONS.APPLICATION_CODE, other)
+                .where(MSG_SUBSCRIPTIONS.ID.in(otherSub, wildSub)).execute();
+
+        String addressed = StreamFixture.event(type, "test://src", null, "{}", null, "g:clt_1", null, Instant.now());
+        DB.update(MSG_EVENTS).set(MSG_EVENTS.AUDIENCE_APPLICATION_CODE, own)
+                .where(MSG_EVENTS.ID.eq(addressed)).execute();
+        String open = StreamFixture.event(type, "test://src", null, "{}", null, null, null, Instant.now());
+
+        fanOut(fixed(ownSub, otherSub, wildSub, consoleSub)).step(BIG_BATCH);
+
+        assertThat(subscriptionsReached(addressed)).as("the addressed event reaches its own application's subscription only")
+                .containsExactly(ownSub);
+        assertThat(subscriptionsReached(open)).as("an event without an audience reaches every matching subscription")
+                .containsExactlyInAnyOrder(ownSub, otherSub, wildSub, consoleSub);
+    }
+
+    private static List<String> subscriptionsReached(String eventId) {
+        return DB.select(MSG_DISPATCH_JOBS.SUBSCRIPTION_ID).from(MSG_DISPATCH_JOBS)
+                .where(MSG_DISPATCH_JOBS.EVENT_ID.eq(eventId)).fetch(MSG_DISPATCH_JOBS.SUBSCRIPTION_ID);
+    }
+
+    @Test
     @DisplayName("a subscription with no event-type patterns matches nothing")
     void noPatternsMatchesNothing() {
         String type = StreamFixture.type("nopatterns");

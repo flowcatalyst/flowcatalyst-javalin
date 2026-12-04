@@ -141,6 +141,11 @@ public class MsgEvents extends TableImpl<MsgEventsRecord> {
      */
     public final TableField<MsgEventsRecord, String> PAYLOAD_ID = createField(DSL.name("payload_id"), SQLDataType.VARCHAR(13), this, "");
 
+    /**
+     * The column <code>public.msg_events.audience_application_code</code>.
+     */
+    public final TableField<MsgEventsRecord, String> AUDIENCE_APPLICATION_CODE = createField(DSL.name("audience_application_code"), SQLDataType.VARCHAR(100), this, "");
+
     private MsgEvents(Name alias, Table<MsgEventsRecord> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
     }

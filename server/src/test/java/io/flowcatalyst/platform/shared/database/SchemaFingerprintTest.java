@@ -152,6 +152,28 @@ class SchemaFingerprintTest {
             "INDEX\tmsg_payloads\tmsg_payloads_pkey\tCREATE UNIQUE INDEX msg_payloads_pkey ON ONLY public.msg_payloads USING btree (id, created_at)\ttrue",
             "TABLE\tmsg_payloads\tp\tRANGE (created_at)");
 
+    /// V49 and V50 (Go `137_client_lifecycle_revisions.sql` and `138_event_audience.sql`, statement
+    /// for statement) create `app_client_lifecycle_revisions` with its sequence and add
+    /// `audience_application_code` to `msg_events`. The fixture predates both: named and exact, and
+    /// any other change to those objects still fails. Drop the list when the fixture is next
+    /// re-captured from a Go database at 138 or later.
+    static final List<String> CLIENT_LIFECYCLE_LINES_GO_137_138 = List.of(
+            "COLUMN\tapp_client_lifecycle_revisions\tapplication_id\t1\tcharacter varying\t17\t\tNO\t\tNO",
+            "COLUMN\tapp_client_lifecycle_revisions\tchanged_at\t4\ttimestamp with time zone\t\t\tNO\t\tNO",
+            "COLUMN\tapp_client_lifecycle_revisions\tclient_id\t2\tcharacter varying\t17\t\tNO\t\tNO",
+            "COLUMN\tapp_client_lifecycle_revisions\trevision\t3\tbigint\t\t64\tNO\t\tNO",
+            "COLUMN\tmsg_events\taudience_application_code\t18\tcharacter varying\t100\t\tYES\t\tNO",
+            "CONSTRAINT\tapp_client_lifecycle_revisions\tapp_client_lifecycle_revisions_pkey\tp\tPRIMARY KEY (application_id, client_id)",
+            "INDEX\tapp_client_lifecycle_revisions\tapp_client_lifecycle_revisions_pkey\tCREATE UNIQUE INDEX app_client_lifecycle_revisions_pkey ON public.app_client_lifecycle_revisions USING btree (application_id, client_id)\ttrue",
+            "SEQUENCE\tapp_client_lifecycle_revision_seq\tbigint\t1\t1\t9223372036854775807\t1\tNO",
+            "TABLE\tapp_client_lifecycle_revision_seq\tS\t",
+            "TABLE\tapp_client_lifecycle_revisions\tr\t");
+
+    static boolean isClientLifecycleLine(String fingerprintLine) {
+        String[] fields = fingerprintLine.split("\t", -1);
+        return fields.length > 1 && fields[1].startsWith("app_client_lifecycle_revision");
+    }
+
     static boolean isPayloadTableLine(String fingerprintLine) {
         String[] fields = fingerprintLine.split("\t", -1);
         return fields.length > 1 && "msg_payloads".equals(fields[1]);
@@ -305,6 +327,16 @@ class SchemaFingerprintTest {
         assertThat(expected.lines().toList()).as("the fixture predates Go 122")
                 .doesNotContainAnyElementsOf(PAYLOAD_TABLE_LINES_GO_122);
 
+        // V49 and V50 (Go 137 and 138), which the fixture predates: exactly Go's lines.
+        assertThat(javaLines).as("the revision table, its sequence and the audience column as Go 137 and 138 make them")
+                .containsAll(CLIENT_LIFECYCLE_LINES_GO_137_138);
+        assertThat(javaLines.stream().filter(SchemaFingerprintTest::isClientLifecycleLine).toList())
+                .as("the revision table and its sequence have no line beyond Go 137's")
+                .containsExactlyInAnyOrderElementsOf(CLIENT_LIFECYCLE_LINES_GO_137_138.stream()
+                        .filter(SchemaFingerprintTest::isClientLifecycleLine).toList());
+        assertThat(expected.lines().toList()).as("the fixture predates Go 137")
+                .doesNotContainAnyElementsOf(CLIENT_LIFECYCLE_LINES_GO_137_138);
+
         // V41..V47's tables (Go 088 to 097 and 114), which the fixture predates: exactly the lines
         // Go's own migrations make on the fixture (IngestionSchemaAdoptionTest), and no ing_ line in
         // the fixture. Drop this when the fixture is next re-captured from a Go database at 114 or later.
@@ -318,6 +350,7 @@ class SchemaFingerprintTest {
                 .filter(l -> !isArchiveTableLine(l))
                 .filter(l -> !DISPATCH_JOB_CONNECTION_AND_KEYS_LINES_GO_082_099.contains(l))
                 .filter(l -> !PAYLOAD_TABLE_LINES_GO_122.contains(l))
+                .filter(l -> !CLIENT_LIFECYCLE_LINES_GO_137_138.contains(l))
                 .filter(l -> !DISPATCH_POOL_OWNER_LINES_GO_078.contains(l))
                 .filter(l -> !SCHEDULER_INDEXES_V22.contains(l)).toList();
         var expectedLinesExceptDivergent = expected.lines().filter(l -> !isDivergentConstraintLine(l))

@@ -14,6 +14,18 @@ Updated whenever a unit lands. A fresh session (human or agent) should be
 able to resume from this file + `CONVENTIONS.md` + `docs/backlog.md` +
 `docs/process/agent-prompts.md` without re-deriving anything.
 
+## Client lifecycle: Go 137 and 138, and the fan-out's audience rule (2026-12-04)
+
+Ledger `docs/go-mirror/2026-12-04-client-lifecycle-audience.md`; mirrored on the owner's word that the
+Java platform is in use beside Go. **V49** (Go 137) creates `app_client_lifecycle_revisions` and its
+sequence and grants `platform:application-service:client-state:view` to an existing service role;
+**V50** (Go 138) adds `msg_events.audience_application_code`. `FanOut` gives an event with an audience
+only to subscriptions whose `application_code` equals it (`Subscription#matchesAudience`); an event
+without one fans out as before. Not here: Go's client-state read and the announcement Go's event sink
+writes when a client's status or an application's enabling changes, so a change made through this port
+is not announced. This rule ships before, or with, the Go release that writes addressed events.
+Migrations: V49, V50.
+
 ## The owner's rulings of 2026-11-22: the application delete, 503s in delivery, the stale-PROCESSING sweep
 
 Ledger `docs/go-mirror/2026-11-22-owner-rulings.md`; each reverses a position this port had recorded.

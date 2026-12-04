@@ -7,6 +7,7 @@ package io.flowcatalyst.db.generated;
 import io.flowcatalyst.db.generated.tables.AppApplicationOpenapiSpecs;
 import io.flowcatalyst.db.generated.tables.AppApplications;
 import io.flowcatalyst.db.generated.tables.AppClientConfigs;
+import io.flowcatalyst.db.generated.tables.AppClientLifecycleRevisions;
 import io.flowcatalyst.db.generated.tables.AppDocs;
 import io.flowcatalyst.db.generated.tables.AppPlatformConfigAccess;
 import io.flowcatalyst.db.generated.tables.AppPlatformConfigs;
@@ -127,6 +128,11 @@ public class Tables {
      * The table <code>public.app_client_configs</code>.
      */
     public static final AppClientConfigs APP_CLIENT_CONFIGS = AppClientConfigs.APP_CLIENT_CONFIGS;
+
+    /**
+     * The table <code>public.app_client_lifecycle_revisions</code>.
+     */
+    public static final AppClientLifecycleRevisions APP_CLIENT_LIFECYCLE_REVISIONS = AppClientLifecycleRevisions.APP_CLIENT_LIFECYCLE_REVISIONS;
 
     /**
      * The table <code>public.app_docs</code>.

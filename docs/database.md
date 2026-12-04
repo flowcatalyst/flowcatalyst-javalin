@@ -92,8 +92,8 @@ records only (no POJOs/DAOs), package `io.flowcatalyst.db.generated`,
 `jsonb → org.jooq.JSONB`, `timestamptz → java.time.OffsetDateTime`. Excluded:
 `flyway_schema_history`, `goose_db_version` and the dated partitions
 (`.*_\d{4}_\d{2}`). The `*_id_seq` sequences backing `serial` columns are not
-generated (jOOQ's default `includeSystemSequences=false`), hence no
-`Sequences.java`.
+generated (jOOQ's default `includeSystemSequences=false`). `Sequences.java` holds the
+one sequence a migration creates itself, `app_client_lifecycle_revision_seq` (V49, Go 137).
 
 ```sh
 # regenerate (writes into server/src/main/java, commit the result)
@@ -110,7 +110,9 @@ to the exec classpath only (it is not a project dependency).
 ## Adding a migration
 
 1. `server/src/main/resources/db/migration/V<n>__<snake_name>.sql`, additive
-   only (see ground rules).
+   only (see ground rules), and its file name on a line of
+   `server/src/main/resources/db/migration.index` (the native image's list;
+   `IndexedMigrationsTest` fails without it).
 2. `mvn -pl server -Pjooq-codegen process-test-classes` and commit the
    regenerated code.
 3. Run the migration tests; `tools/jooq-verify.sh` in CI guards drift.

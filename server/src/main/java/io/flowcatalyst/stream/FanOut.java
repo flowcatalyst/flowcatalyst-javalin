@@ -57,7 +57,7 @@ public final class FanOut implements Projector.Step {
             RETURNING e.id, e.type, e.source, e.subject,
                       CASE WHEN e.payload_id IS NULL THEN e.data::text END AS data, e.payload_id,
                       e.correlation_id, e.message_group, e.client_id, e.context_data::text AS context_data,
-                      e.created_at
+                      e.created_at, e.audience_application_code
             """;
 
     private final DataSource dataSource;
@@ -173,7 +173,10 @@ public final class FanOut implements Projector.Step {
         var jobs = new ArrayList<DispatchJobLifecycle.FanOutJob>();
         for (ClaimedEvent event : claimed) {
             for (Subscription sub : subs) {
-                if (!sub.matchesClient(event.clientId()) || !sub.matchesEventType(event.type())) {
+                // An addressed event (an audience, V50 = Go 138) reaches only the
+                // subscriptions of the application it names (Subscription#matchesAudience).
+                if (!sub.matchesClient(event.clientId()) || !sub.matchesAudience(event.audience())
+                        || !sub.matchesEventType(event.type())) {
                     continue;
                 }
                 // The raising subscription's queue is copied verbatim onto the job
@@ -244,14 +247,16 @@ public final class FanOut implements Projector.Step {
                         r.get("message_group", String.class),
                         r.get("client_id", String.class),
                         r.get("context_data", String.class),
-                        r.get("created_at", OffsetDateTime.class).toInstant()))
+                        r.get("created_at", OffsetDateTime.class).toInstant(),
+                        r.get("audience_application_code", String.class)))
                 .toList();
     }
 
     /// `data` is `null` for an event of the new shape (`payloadId` set) and for a legacy
-    /// event with no data.
+    /// event with no data. `audience` is the application code the event is addressed to, or
+    /// `null` for an event every matching subscription receives.
     private record ClaimedEvent(String id, String type, String source, String subject, String data, String payloadId,
                                  String correlationId, String messageGroup, String clientId, String contextData,
-                                 Instant createdAt) {
+                                 Instant createdAt, String audience) {
     }
 }
