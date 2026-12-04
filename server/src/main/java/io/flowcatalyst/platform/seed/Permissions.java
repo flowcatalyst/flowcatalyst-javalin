@@ -167,6 +167,12 @@ public final class Permissions {
     public static final String ADMIN_BATCH_EVENTS_WRITE = "platform:messaging:batch:events-write";
     public static final String ADMIN_BATCH_DISPATCH_JOBS_WRITE = "platform:messaging:batch:dispatch-jobs-write";
     public static final String ADMIN_BATCH_AUDIT_LOGS_WRITE = "platform:admin:batch:audit-logs-write";
+    // Ingest of PUSH, USAGE and MAIL outbox rows (Go seed/permissions.go): the push gateway,
+    // metering and mail. This port serves none of the three; the application-service role holds
+    // them so that this port's role sync never strips Go's grants (below).
+    public static final String ADMIN_BATCH_PUSH_WRITE = "platform:messaging:batch:push-write";
+    public static final String ADMIN_BATCH_USAGE_WRITE = "platform:messaging:batch:usage-write";
+    public static final String ADMIN_BATCH_MAIL_WRITE = "platform:messaging:batch:mail-write";
 
     // ── IAM context — users, roles, access control ──────────────────────
     public static final String IAM_USER_READ = "platform:iam:user:view";
@@ -269,7 +275,41 @@ public final class Permissions {
             // Sync its own application's dispatch pools (Go F19). The messaging permission itself (the
             // sync route has no application-service variant): the handler confines the caller to its
             // bound applications and SyncDispatchPools to pools that application owns.
-            ADMIN_DISPATCH_POOL_SYNC);
+            ADMIN_DISPATCH_POOL_SYNC,
+            // Every other permission Go's seed grants this role (Go internal/platform/seed/
+            // permissions.go permsApplicationService, flowcatalyst-go platform/mcp-auth 63ea40c6),
+            // in Go's order. This port serves few of their routes; the role carries them anyway,
+            // because the anchor's sync of the built-in roles (SyncPlatformRoles) writes this list
+            // over the stored role, and a code missing here would be taken from every application's
+            // service account on a database Go also serves. Go's migrations grant several of them
+            // (Go 139 = V49, 152 = V53, 171 = V58); PlatformCatalogueTest fails when a migration
+            // grants the role a code this list lacks.
+            "platform:application-service:scheduled-job:fire",
+            // Go's name for the config write, which this port calls ':config:manage' (above,
+            // config-permissions.md section A.2). Held as well so that Go's config routes keep
+            // working for a service account after this port syncs the roles.
+            "platform:application-service:config:update",
+            ADMIN_BATCH_PUSH_WRITE,
+            ADMIN_BATCH_USAGE_WRITE,
+            "platform:application-service:meters:sync",
+            "platform:application-service:usage:check",
+            "platform:application-service:usage:view",
+            ADMIN_BATCH_MAIL_WRITE,
+            "platform:application-service:mail-types:sync",
+            "platform:application-service:resources:sync",
+            "platform:application-service:push:sync",
+            "platform:application-service:client-state:view",
+            "platform:application-service:client-offboarding:claim",
+            "platform:application-service:client-offboarding:report",
+            "platform:application-service:event:view",
+            "platform:application-service:dispatch-job:view",
+            "platform:application-service:user:view",
+            "platform:application-service:user:create",
+            "platform:application-service:invitation:view",
+            "platform:application-service:invitation:manage",
+            "platform:app-update:update:view",
+            "platform:app-update:update:publish",
+            "platform:app-update:rollout:manage");
 
     // ── Function context — platform/client-owned functions (spec function-api.md §2) ──
     public static final String FUNCTION_VIEW = "platform:function:function:view";

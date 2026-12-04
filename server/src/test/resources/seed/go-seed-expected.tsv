@@ -78,6 +78,11 @@
 # Owner rulings 2026-11-22: the platform:iam:application:deleted schema row carries the two counts of Go
 # ebdf116c (platformConfigPropertiesDeleted, platformConfigGrantsDeleted), read verbatim from Go's
 # internal/migrate/sql/091_platform_config_orphans.sql at 88b1914e.
+# 2026-12-04 (docs/go-mirror/2026-12-04-mcp-auth.md): the 23 perm rows of platform:application-service
+# that Go's seed grants and this fixture lacked, hand-added in Go's order, read from Go
+# internal/platform/seed/permissions.go permsApplicationService at flowcatalyst-go 63ea40c6 (branch
+# platform/mcp-auth). They include ':config:update', Go's name for the write that is ':config:manage'
+# here; the role holds both. A live-database re-dump was not run.
 role	platform:super-admin	Platform Super Admin	Full access to all platform operations	CODE	platform	false
 role	platform:admin	Platform Admin	Manages clients, applications, and platform configuration	CODE	platform	false
 role	platform:admin-readonly	Platform Admin Read-Only	View-only access to clients, applications, and platform configuration	CODE	platform	false
@@ -300,6 +305,29 @@ perm	platform:application-service	platform:messaging:batch:events-write
 perm	platform:application-service	platform:messaging:batch:dispatch-jobs-write
 perm	platform:application-service	platform:admin:batch:audit-logs-write
 perm	platform:application-service	platform:messaging:dispatch-pool:sync
+perm	platform:application-service	platform:application-service:scheduled-job:fire
+perm	platform:application-service	platform:application-service:config:update
+perm	platform:application-service	platform:messaging:batch:push-write
+perm	platform:application-service	platform:messaging:batch:usage-write
+perm	platform:application-service	platform:application-service:meters:sync
+perm	platform:application-service	platform:application-service:usage:check
+perm	platform:application-service	platform:application-service:usage:view
+perm	platform:application-service	platform:messaging:batch:mail-write
+perm	platform:application-service	platform:application-service:mail-types:sync
+perm	platform:application-service	platform:application-service:resources:sync
+perm	platform:application-service	platform:application-service:push:sync
+perm	platform:application-service	platform:application-service:client-state:view
+perm	platform:application-service	platform:application-service:client-offboarding:claim
+perm	platform:application-service	platform:application-service:client-offboarding:report
+perm	platform:application-service	platform:application-service:event:view
+perm	platform:application-service	platform:application-service:dispatch-job:view
+perm	platform:application-service	platform:application-service:user:view
+perm	platform:application-service	platform:application-service:user:create
+perm	platform:application-service	platform:application-service:invitation:view
+perm	platform:application-service	platform:application-service:invitation:manage
+perm	platform:application-service	platform:app-update:update:view
+perm	platform:application-service	platform:app-update:update:publish
+perm	platform:application-service	platform:app-update:rollout:manage
 perm	platform:router	platform:messaging:dispatch-pool:view
 perm	platform:function-publisher	platform:function:function:view
 perm	platform:function-publisher	platform:function:version:publish

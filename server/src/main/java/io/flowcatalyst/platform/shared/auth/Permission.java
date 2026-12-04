@@ -184,6 +184,9 @@ public enum Permission {
     // messaging / batch
     BATCH_EVENTS_WRITE("platform:messaging:batch:events-write"),
     BATCH_DISPATCH_JOBS_WRITE("platform:messaging:batch:dispatch-jobs-write"),
+    BATCH_PUSH_WRITE("platform:messaging:batch:push-write"),
+    BATCH_USAGE_WRITE("platform:messaging:batch:usage-write"),
+    BATCH_MAIL_WRITE("platform:messaging:batch:mail-write"),
 
     // admin / batch
     BATCH_AUDIT_LOGS_WRITE("platform:admin:batch:audit-logs-write"),
@@ -295,6 +298,32 @@ public enum Permission {
     /// Publish its own application's OpenAPI document (the SDK definitions sync).
     /// The sync operation confines it to the applications it is bound to.
     APP_SVC_APPLICATION_OPENAPI_SYNC("platform:application-service:application-openapi:sync"),
+
+    // application-service: the rest of Go's grants to the role (seed.Permissions#APPLICATION_SERVICE
+    // says why this port carries them). No route here requires them yet.
+    APP_SVC_SCHEDULED_JOB_FIRE("platform:application-service:scheduled-job:fire"),
+    /// Go's name for the config write ([#APP_SVC_CONFIG_MANAGE] here).
+    APP_SVC_CONFIG_UPDATE("platform:application-service:config:update"),
+    APP_SVC_METERS_SYNC("platform:application-service:meters:sync"),
+    APP_SVC_USAGE_CHECK("platform:application-service:usage:check"),
+    APP_SVC_USAGE_VIEW("platform:application-service:usage:view"),
+    APP_SVC_MAIL_TYPES_SYNC("platform:application-service:mail-types:sync"),
+    APP_SVC_RESOURCES_SYNC("platform:application-service:resources:sync"),
+    APP_SVC_PUSH_SYNC("platform:application-service:push:sync"),
+    APP_SVC_CLIENT_STATE_VIEW("platform:application-service:client-state:view"),
+    APP_SVC_CLIENT_OFFBOARDING_CLAIM("platform:application-service:client-offboarding:claim"),
+    APP_SVC_CLIENT_OFFBOARDING_REPORT("platform:application-service:client-offboarding:report"),
+    APP_SVC_EVENT_VIEW("platform:application-service:event:view"),
+    APP_SVC_DISPATCH_JOB_VIEW("platform:application-service:dispatch-job:view"),
+    APP_SVC_USER_VIEW("platform:application-service:user:view"),
+    APP_SVC_USER_CREATE("platform:application-service:user:create"),
+    APP_SVC_INVITATION_VIEW("platform:application-service:invitation:view"),
+    APP_SVC_INVITATION_MANAGE("platform:application-service:invitation:manage"),
+
+    // app-update (Go docs/app-updates-design.md section 10): phone-app updates, Go's only.
+    UPDATE_VIEW("platform:app-update:update:view"),
+    UPDATE_PUBLISH("platform:app-update:update:publish"),
+    ROLLOUT_MANAGE("platform:app-update:rollout:manage"),
 
     // function / function (spec function-api.md §2)
     FUNCTION_VIEW("platform:function:function:view"),

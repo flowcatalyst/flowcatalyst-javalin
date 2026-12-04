@@ -31,8 +31,11 @@ Ledger `docs/go-mirror/2026-12-04-mcp-auth.md` (Go `docs/mcp-auth-spec.md`). **V
 service role; **V59** (Go 172) adds `oauth_oidc_login_states.oauth_resource`. Go's statements byte for
 byte, idempotent; jOOQ regenerated. Nothing else is built: the resources sync and list, the `resource`
 parameter, metadata clients, the consent page, the discovery document and `iss` are Go's only, and
-while this port serves `/oauth/*` resource-bound grants must not exist (route `/oauth/*` to Go). Open:
-`Permissions.APPLICATION_SERVICE` lacks the grant, so `SyncPlatformRoles` would remove it.
+while this port serves `/oauth/*` resource-bound grants must not exist (route `/oauth/*` to Go).
+`Permissions.APPLICATION_SERVICE` (and the `Permission` enum and the seed) now hold every code Go's seed
+grants the application-service role, 23 more, among them `resources:sync`, the mail grants, `client-state:view`
+and Go's `:config:update` beside `:config:manage`, so `SyncPlatformRoles` no longer strips a grant Go's
+migrations make; `PlatformCatalogueTest` checks the list against every grant migration and against Go's list.
 Migrations: V57, V58, V59.
 
 ## Client lifecycle: Go 137 and 138, and the fan-out's audience rule (2026-12-04)

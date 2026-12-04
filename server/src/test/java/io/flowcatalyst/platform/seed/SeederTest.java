@@ -119,7 +119,7 @@ class SeederTest {
                 .fetch().stream()
                 .map(r -> line("perm", r.value1(), r.value2()))
                 .toList();
-        assertThat(actual).hasSize(248).containsExactlyInAnyOrderElementsOf(expected.get("perm"));
+        assertThat(actual).hasSize(271).containsExactlyInAnyOrderElementsOf(expected.get("perm"));
     }
 
     @Test
@@ -264,7 +264,7 @@ class SeederTest {
     void secondRunChangesNothing() {
         assertThat(secondRun).isEqualTo(firstRun);
         assertThat(firstRun.get("iam_roles")).hasSize(24);
-        assertThat(firstRun.get("iam_role_permissions")).hasSize(248);
+        assertThat(firstRun.get("iam_role_permissions")).hasSize(271);
         assertThat(firstRun.get("msg_event_types")).hasSize(157);
         assertThat(firstRun.get("msg_event_type_spec_versions")).hasSize(157);
         assertThat(firstRun.get("app_applications")).hasSize(1);

@@ -264,8 +264,12 @@ Size: S under half a day, M about a day, L several days. "Go tests" are under
   holder (`EVENT_VIEW`, `DISPATCH_JOB_VIEW`) is unchanged; an all-applications caller is not
   narrowed; client reach stays on top. One rule, Go `sdk.AppScope.ConfinedCodes`
   (`internal/platform/shared/sdk/app_scope.go`).
-- **Java files.** `server/.../platform/seed/Permissions.java` (`APPLICATION_SERVICE`, around line 207:
-  append the six), `seed/PlatformRoles.java` (role at ~line 216), new
+- **Done 2026-12-04** (`2026-12-04-mcp-auth.md`): the six are in `Permissions.APPLICATION_SERVICE`,
+  in `shared/auth/Permission.java` and in the seed, with every other code of Go's grant to the role,
+  so this port's role sync no longer strips them. The migration that grants them to an existing
+  role, the confinement and the routes below are still to do.
+- **Java files.** `server/.../platform/seed/Permissions.java` (`APPLICATION_SERVICE`: the six are
+  there), `seed/PlatformRoles.java` (role at ~line 216), new
   `server/src/main/resources/db/migration/V38__application_service_admin_pages.sql` (the next free
   number; V34 to V37 are taken),
   `shared/auth/Checks.java` (add the confinement helper beside `requireApplicationRead`/

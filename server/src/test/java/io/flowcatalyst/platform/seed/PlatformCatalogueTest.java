@@ -2,10 +2,16 @@ package io.flowcatalyst.platform.seed;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import tools.jackson.databind.JsonNode;
 import org.junit.jupiter.api.Test;
@@ -69,6 +75,120 @@ class PlatformCatalogueTest {
                 "platform:messaging:batch:events-write",
                 "platform:messaging:batch:dispatch-jobs-write",
                 "platform:admin:batch:audit-logs-write");
+    }
+
+    /// Every permission a migration grants the built-in application-service role is in
+    /// [Permissions#APPLICATION_SERVICE]. The anchor's sync of the built-in roles
+    /// ([io.flowcatalyst.platform.role.operations.SyncPlatformRoles]) writes that list over the
+    /// stored role, so a grant one of Go's migrations makes (mirrored here as a V-file) and the
+    /// list lacks would be taken from every application's service account on a database Go also
+    /// serves. Reads every file `db/migration.index` names; a statement counts when it inserts into
+    /// `iam_role_permissions` for `r.name = 'platform:application-service'`. Mutant: a code left
+    /// out of the list (the mail, resources and client-state grants were, before 2026-12-04).
+    @Test
+    void applicationServiceRoleHoldsEveryGrantTheMigrationsGive() throws IOException {
+        Set<String> granted = new TreeSet<>();
+        Set<String> files = new TreeSet<>();
+        Pattern code = Pattern.compile("'(platform:[^':]+:[^':]+:[^']+)'");
+        for (String file : resource("/db/migration.index").lines().map(String::strip).filter(l -> !l.isEmpty()).toList()) {
+            for (String statement : resource("/db/migration/" + file).split(";")) {
+                String sql = statement.lines().filter(l -> !l.strip().startsWith("--"))
+                        .reduce("", (a, b) -> a + "\n" + b);
+                if (!sql.contains("INSERT INTO iam_role_permissions")
+                        || !sql.contains("r.name = 'platform:application-service'")) {
+                    continue;
+                }
+                files.add(file);
+                Matcher m = code.matcher(sql);
+                while (m.find()) {
+                    granted.add(m.group(1));
+                }
+            }
+        }
+        assertThat(files).as("the grant migrations the scan must find")
+                .contains("V24__application_service_batch_permissions.sql", "V49__client_lifecycle_revisions.sql",
+                        "V53__mail_permissions.sql", "V58__oauth_resource_permissions.sql");
+        assertThat(granted).as("granted by %s", files).contains(
+                "platform:application-service:client-state:view", "platform:messaging:batch:mail-write",
+                "platform:application-service:mail-types:sync", "platform:application-service:resources:sync");
+        assertThat(Permissions.APPLICATION_SERVICE).containsAll(granted);
+        var role = PlatformRoles.all().stream().filter(r -> r.name().equals("platform:application-service"))
+                .findFirst().orElseThrow();
+        assertThat(role.permissions()).containsAll(granted);
+    }
+
+    /// Go's whole grant to the role (`permsApplicationService` in Go
+    /// `internal/platform/seed/permissions.go` at flowcatalyst-go `63ea40c6`), which Go's own role
+    /// sync writes: this port's list holds every code of it, so neither sync takes a code the other
+    /// grants away from Go. Java's list may hold more (`:config:manage`, Java's name for Go's
+    /// `:config:update`; the role definition adds `router:view`).
+    @Test
+    void applicationServiceRoleHoldsGosGrant() {
+        assertThat(Permissions.APPLICATION_SERVICE).containsAll(List.of(
+                "platform:application-service:event:create",
+                "platform:application-service:event-type:view",
+                "platform:application-service:event-type:create",
+                "platform:application-service:event-type:update",
+                "platform:application-service:event-type:delete",
+                "platform:application-service:subscription:view",
+                "platform:application-service:subscription:create",
+                "platform:application-service:subscription:update",
+                "platform:application-service:subscription:delete",
+                "platform:application-service:connection:view",
+                "platform:application-service:connection:create",
+                "platform:application-service:connection:update",
+                "platform:application-service:connection:delete",
+                "platform:application-service:role:view",
+                "platform:application-service:role:create",
+                "platform:application-service:role:update",
+                "platform:application-service:role:delete",
+                "platform:application-service:permission:view",
+                "platform:application-service:permission:sync",
+                "platform:application-service:scheduled-job-instance:write",
+                "platform:application-service:docs:sync",
+                "platform:application-service:scheduled-job:sync",
+                "platform:application-service:scheduled-job:fire",
+                "platform:application-service:process:view",
+                "platform:application-service:process:sync",
+                "platform:application-service:config:view",
+                "platform:application-service:config:update",
+                "platform:application-service:config:reveal",
+                "platform:application-service:application:view",
+                "platform:application-service:application-openapi:sync",
+                "platform:messaging:dispatch-pool:sync",
+                "platform:messaging:batch:events-write",
+                "platform:messaging:batch:dispatch-jobs-write",
+                "platform:admin:batch:audit-logs-write",
+                "platform:messaging:batch:push-write",
+                "platform:messaging:batch:usage-write",
+                "platform:application-service:meters:sync",
+                "platform:application-service:usage:check",
+                "platform:application-service:usage:view",
+                "platform:messaging:batch:mail-write",
+                "platform:application-service:mail-types:sync",
+                "platform:application-service:resources:sync",
+                "platform:application-service:push:sync",
+                "platform:application-service:client-state:view",
+                "platform:application-service:client-offboarding:claim",
+                "platform:application-service:client-offboarding:report",
+                "platform:application-service:event:view",
+                "platform:application-service:dispatch-job:view",
+                "platform:application-service:user:view",
+                "platform:application-service:user:create",
+                "platform:application-service:invitation:view",
+                "platform:application-service:invitation:manage",
+                "platform:app-update:update:view",
+                "platform:app-update:update:publish",
+                "platform:app-update:rollout:manage"));
+        assertThat(new HashSet<>(Permissions.APPLICATION_SERVICE)).as("no code twice")
+                .hasSameSizeAs(Permissions.APPLICATION_SERVICE);
+    }
+
+    private static String resource(String path) throws IOException {
+        try (InputStream in = PlatformCatalogueTest.class.getResourceAsStream(path)) {
+            assertThat(in).as(path).isNotNull();
+            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        }
     }
 
     /// The dispatch-job write permissions in the built-in roles (Go
@@ -184,7 +304,7 @@ class PlatformCatalogueTest {
             assertThat(r.permissions()).isNotEmpty().doesNotHaveDuplicates();
             total += r.permissions().size();
         }
-        assertThat(total).isEqualTo(248);
+        assertThat(total).isEqualTo(271);
         assertThat(roles.get(0).permissions()).containsExactly(Permissions.ADMIN_ALL);
         // router-api-auth.md rule 3: the application-service permissions, then router:view for
         // the SDK's in-flight check — and nothing that operates the router.
