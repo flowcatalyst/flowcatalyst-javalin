@@ -246,9 +246,9 @@ class FanOutTest {
     }
 
     @Test
-    @DisplayName("the platform's events reach an application's subscription only addressed, or as a field revocation")
+    @DisplayName("the platform's events reach an application's subscription only addressed, the field revocations included")
     void platformEventsReachAnApplicationOnlyAsAllowed() {
-        // V51 = Go 139, Go docs/client-lifecycle-spec.md §4.5, Go fan_out_audience_pg_test.go.
+        // V51 = Go 139, Go docs/client-lifecycle-spec.md §4.5 (D9 and D11), Go fan_out_audience_pg_test.go.
         // Mutant: drop PlatformEvents.applicationMayReceive from FanOut's match; the application's
         // subscriptions then receive the client's suspension.
         String app = "pev-app-" + RUN;
@@ -256,28 +256,41 @@ class FanOutTest {
                 "platform:admin:client:*", "platform:iam:field-worker:suspended", "platform:lifecycle:client:changed");
         String wildSub = StreamFixture.subscription("pev-wild", "https://example.test/hook", DispatchMode.IMMEDIATE, null,
                 "*:*:*:*");
+        String otherSub = StreamFixture.subscription("pev-other", "https://example.test/hook", DispatchMode.IMMEDIATE,
+                null, "platform:iam:field-worker:suspended");
         String consoleSub = StreamFixture.subscription("pev-console", "https://example.test/hook", DispatchMode.IMMEDIATE,
-                null, "platform:admin:client:*");
+                null, "platform:admin:client:*", "platform:iam:field-worker:suspended");
         String platformSub = StreamFixture.subscription("pev-platform", "https://example.test/hook",
-                DispatchMode.IMMEDIATE, null, "platform:admin:client:*");
+                DispatchMode.IMMEDIATE, null, "platform:admin:client:*", "platform:iam:field-worker:suspended");
         DB.update(MSG_SUBSCRIPTIONS).set(MSG_SUBSCRIPTIONS.APPLICATION_CODE, app)
                 .where(MSG_SUBSCRIPTIONS.ID.in(appSub, wildSub)).execute();
+        DB.update(MSG_SUBSCRIPTIONS).set(MSG_SUBSCRIPTIONS.APPLICATION_CODE, "pev-other-" + RUN)
+                .where(MSG_SUBSCRIPTIONS.ID.eq(otherSub)).execute();
         DB.update(MSG_SUBSCRIPTIONS).set(MSG_SUBSCRIPTIONS.APPLICATION_CODE, "platform")
                 .where(MSG_SUBSCRIPTIONS.ID.eq(platformSub)).execute();
 
         String suspended = StreamFixture.event("platform:admin:client:suspended", "platform:admin", null, "{}", null,
                 null, null, Instant.now());
+        // A field revocation (D11): the record, unaddressed, and a copy addressed to the application
+        // the worker is granted.
         String revoked = StreamFixture.event("platform:iam:field-worker:suspended", "platform:field", null, "{}", null,
                 null, null, Instant.now());
+        String revokedCopy = StreamFixture.event("platform:iam:field-worker:suspended", "platform:field", null, "{}",
+                null, null, null, Instant.now());
+        DB.update(MSG_EVENTS).set(MSG_EVENTS.AUDIENCE_APPLICATION_CODE, app).where(MSG_EVENTS.ID.eq(revokedCopy))
+                .execute();
         String changed = StreamFixture.event("platform:lifecycle:client:changed", "platform:lifecycle", null, "{}", null,
                 null, null, Instant.now());
         DB.update(MSG_EVENTS).set(MSG_EVENTS.AUDIENCE_APPLICATION_CODE, app).where(MSG_EVENTS.ID.eq(changed)).execute();
 
-        fanOut(fixed(appSub, wildSub, consoleSub, platformSub)).step(BIG_BATCH);
+        fanOut(fixed(appSub, wildSub, otherSub, consoleSub, platformSub)).step(BIG_BATCH);
 
         assertThat(subscriptionsReached(suspended)).as("a client's suspension reaches the console's and the platform's only")
                 .containsExactlyInAnyOrder(consoleSub, platformSub);
-        assertThat(subscriptionsReached(revoked)).as("a field revocation is delivered unaddressed to the application")
+        assertThat(subscriptionsReached(revoked)).as("a field revocation's record reaches the console's and the platform's only")
+                .containsExactlyInAnyOrder(consoleSub, platformSub);
+        assertThat(subscriptionsReached(revokedCopy))
+                .as("the copy addressed to the application reaches its subscriptions only, not another application's")
                 .containsExactlyInAnyOrder(appSub, wildSub);
         assertThat(subscriptionsReached(changed)).as("the announcement addressed to the application reaches it")
                 .containsExactlyInAnyOrder(appSub, wildSub);

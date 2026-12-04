@@ -57,8 +57,8 @@ with the Go change:
 
 | Go | Here | What |
 |---|---|---|
-| `internal/platform/platformevents` | `io.flowcatalyst.platform.subscription.PlatformEvents` | the codes an application may bind (the lifecycle announcement, the three field revocations, the seven mail outcomes, each by exact code), and the ones delivered unaddressed (the field revocations) |
-| `fan_out.go` | `FanOut` | an application's subscription (one with an application code) receives a `platform:` event only addressed to it or when the type is a field revocation; a console subscription (no code) and one of the `platform` application receive every platform event |
+| `internal/platform/platformevents` | `io.flowcatalyst.platform.subscription.PlatformEvents` | the codes an application may bind (the lifecycle announcement, the three field revocations, the seven mail outcomes, each by exact code); since D11 none is delivered unaddressed |
+| `fan_out.go` | `FanOut` | an application's subscription (one with an application code) receives a `platform:` event only addressed to it (the field revocations too, since D11); a console subscription (no code) and one of the `platform` application receive every platform event that is not addressed |
 | `SyncSubscriptions` Validate | `SyncSubscriptions.validateInput` | a binding to any other platform type, a wildcard included, is a 400 `PLATFORM_EVENT_TYPE_NOT_SUBSCRIBABLE`; nothing of the sync is written |
 | function wiring (`reconcileSubscriptions`) | `FunctionTriggerSync.checkPublish` (`checkPlatformEvent`) | a function's manifest is refused the same way, at publish here (Go refuses at promotion) |
 | `139_platform_event_bindings.sql` | `V51__platform_event_bindings.sql` | moves the existing bindings that are not allowed to `msg_subscription_event_types_archive` (V26's table) with `archived_reason` `139_platform_event_type_not_subscribable`, and raises the counts as a NOTICE; the archive is the report |
@@ -70,5 +70,11 @@ mutation-checked by removing its call (the test fails); `ClientLifecycleMigratio
 the console's and the platform's bindings stay). V51 changes no schema (its table and index exist from
 V26), so the fingerprint is unchanged.
 
-Open, as in Go (decision D11): the field revocations are delivered unaddressed, so every application that
-binds them receives every client's revocations.
+**D11** (the owner's approval of 2026-12-04; Go `docs/client-lifecycle-spec.md` §4.5): the field
+revocations leave the unaddressed list (`PlatformEvents.DELIVERED_UNADDRESSED` is removed). Go writes
+each once as the record, unaddressed, and once per application the worker, device or session concerns,
+addressed to it, in the same transaction; this port has no field identity, so there is nothing to
+address here, only the fan-out rule to mirror. `FanOutTest.platformEventsReachAnApplicationOnlyAsAllowed`
+covers it: the record reaches the console's and the platform's subscriptions only, the copy its own
+application's only, not another application's that binds the type. No migration. Ship it with the Go
+release that writes the copies (`docs/STATUS.md`).

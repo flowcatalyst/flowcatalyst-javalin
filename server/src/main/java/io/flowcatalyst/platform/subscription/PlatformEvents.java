@@ -11,10 +11,10 @@ import java.util.Set;
 /// The platform's events (type code `platform:…`) describe every client and every
 /// application. An application's subscription (one with an application code: made
 /// by the subscription sync or by a function's wiring) receives one only when it is
-/// addressed to that application (`msg_events.audience_application_code`), or when
-/// its type is one of the three field revocations, delivered unaddressed. A
-/// subscription with no application code (the console's) and one of the platform's
-/// own application keep receiving every platform event. The fan-out, the sync and
+/// addressed to that application (`msg_events.audience_application_code`); since
+/// decision D11 no platform event reaches an application unaddressed. A subscription
+/// with no application code (the console's) and one of the platform's own
+/// application keep receiving every platform event that is not addressed. The fan-out, the sync and
 /// the function wiring all use this class, so they cannot disagree.
 public final class PlatformEvents {
 
@@ -26,8 +26,9 @@ public final class PlatformEvents {
 
     /// The platform event types an application may bind, each by its exact code:
     /// the client lifecycle's announcement (addressed); the three field revocations
-    /// the framework's `OnFieldRevocation` uses (unaddressed, see
-    /// [#DELIVERED_UNADDRESSED]); the seven mail outcomes the framework's
+    /// the framework's `OnFieldRevocation` uses (addressed, decision D11: the Go
+    /// platform writes each once as the record and once per application it
+    /// concerns; this port has no field identity and writes none); the seven mail outcomes the framework's
     /// `OnMailOutcomes` subscribes to (not emitted yet; only ever delivered addressed).
     public static final Set<String> BINDABLE = Set.of(
             "platform:lifecycle:client:changed",
@@ -41,14 +42,6 @@ public final class PlatformEvents {
             "platform:mail:delivery:dropped",
             "platform:mail:type:paused",
             "platform:mail:type:resumed");
-
-    /// The platform event types an application receives without an audience: the
-    /// field revocations, written once per worker, device or session. A known gap,
-    /// decision D11 (address them to the applications granted).
-    public static final Set<String> DELIVERED_UNADDRESSED = Set.of(
-            "platform:iam:field-worker:suspended",
-            "platform:iam:field-device:revoked",
-            "platform:iam:field-session:revoked");
 
     private PlatformEvents() {
     }
@@ -82,16 +75,13 @@ public final class PlatformEvents {
     /// The fan-out's rule for a platform event (the audience rule itself is
     /// [Subscription#matchesAudience], applied as well): a subscription with no
     /// application code, or of the platform's own application, receives it; an
-    /// application's subscription only when it is addressed to that application or
-    /// its type is [#DELIVERED_UNADDRESSED]. Other events are not affected.
+    /// application's subscription only when it is addressed to that application (the
+    /// field revocations included, decision D11). Other events are not affected.
     public static boolean applicationMayReceive(String subscriptionApplication, String eventType, String audience) {
         if (subscriptionApplication == null || PLATFORM_APPLICATION.equals(subscriptionApplication)
                 || !isPlatformPattern(eventType)) {
             return true;
         }
-        if (audience != null) {
-            return audience.equals(subscriptionApplication);
-        }
-        return DELIVERED_UNADDRESSED.contains(eventType);
+        return audience != null && audience.equals(subscriptionApplication);
     }
 }
