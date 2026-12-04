@@ -57,7 +57,17 @@ import io.flowcatalyst.db.generated.tables.IngTestRequests;
 import io.flowcatalyst.db.generated.tables.IngTraceLog;
 import io.flowcatalyst.db.generated.tables.IngTraceWindows;
 import io.flowcatalyst.db.generated.tables.IngVersions;
+import io.flowcatalyst.db.generated.tables.MailAppSettings;
+import io.flowcatalyst.db.generated.tables.MailDeliveries;
+import io.flowcatalyst.db.generated.tables.MailDomains;
+import io.flowcatalyst.db.generated.tables.MailIngestKeys;
+import io.flowcatalyst.db.generated.tables.MailLimits;
+import io.flowcatalyst.db.generated.tables.MailMessages;
 import io.flowcatalyst.db.generated.tables.MailOutbox;
+import io.flowcatalyst.db.generated.tables.MailPauses;
+import io.flowcatalyst.db.generated.tables.MailSenders;
+import io.flowcatalyst.db.generated.tables.MailSuppressions;
+import io.flowcatalyst.db.generated.tables.MailTypes;
 import io.flowcatalyst.db.generated.tables.MsgConnections;
 import io.flowcatalyst.db.generated.tables.MsgDispatchJobAttempts;
 import io.flowcatalyst.db.generated.tables.MsgDispatchJobKeys;
@@ -396,9 +406,59 @@ public class Public extends SchemaImpl {
     public final IngVersions ING_VERSIONS = IngVersions.ING_VERSIONS;
 
     /**
+     * The table <code>public.mail_app_settings</code>.
+     */
+    public final MailAppSettings MAIL_APP_SETTINGS = MailAppSettings.MAIL_APP_SETTINGS;
+
+    /**
+     * The table <code>public.mail_deliveries</code>.
+     */
+    public final MailDeliveries MAIL_DELIVERIES = MailDeliveries.MAIL_DELIVERIES;
+
+    /**
+     * The table <code>public.mail_domains</code>.
+     */
+    public final MailDomains MAIL_DOMAINS = MailDomains.MAIL_DOMAINS;
+
+    /**
+     * The table <code>public.mail_ingest_keys</code>.
+     */
+    public final MailIngestKeys MAIL_INGEST_KEYS = MailIngestKeys.MAIL_INGEST_KEYS;
+
+    /**
+     * The table <code>public.mail_limits</code>.
+     */
+    public final MailLimits MAIL_LIMITS = MailLimits.MAIL_LIMITS;
+
+    /**
+     * The table <code>public.mail_messages</code>.
+     */
+    public final MailMessages MAIL_MESSAGES = MailMessages.MAIL_MESSAGES;
+
+    /**
      * The table <code>public.mail_outbox</code>.
      */
     public final MailOutbox MAIL_OUTBOX = MailOutbox.MAIL_OUTBOX;
+
+    /**
+     * The table <code>public.mail_pauses</code>.
+     */
+    public final MailPauses MAIL_PAUSES = MailPauses.MAIL_PAUSES;
+
+    /**
+     * The table <code>public.mail_senders</code>.
+     */
+    public final MailSenders MAIL_SENDERS = MailSenders.MAIL_SENDERS;
+
+    /**
+     * The table <code>public.mail_suppressions</code>.
+     */
+    public final MailSuppressions MAIL_SUPPRESSIONS = MailSuppressions.MAIL_SUPPRESSIONS;
+
+    /**
+     * The table <code>public.mail_types</code>.
+     */
+    public final MailTypes MAIL_TYPES = MailTypes.MAIL_TYPES;
 
     /**
      * The table <code>public.msg_connections</code>.
@@ -717,7 +777,17 @@ public class Public extends SchemaImpl {
             IngTraceLog.ING_TRACE_LOG,
             IngTraceWindows.ING_TRACE_WINDOWS,
             IngVersions.ING_VERSIONS,
+            MailAppSettings.MAIL_APP_SETTINGS,
+            MailDeliveries.MAIL_DELIVERIES,
+            MailDomains.MAIL_DOMAINS,
+            MailIngestKeys.MAIL_INGEST_KEYS,
+            MailLimits.MAIL_LIMITS,
+            MailMessages.MAIL_MESSAGES,
             MailOutbox.MAIL_OUTBOX,
+            MailPauses.MAIL_PAUSES,
+            MailSenders.MAIL_SENDERS,
+            MailSuppressions.MAIL_SUPPRESSIONS,
+            MailTypes.MAIL_TYPES,
             MsgConnections.MSG_CONNECTIONS,
             MsgDispatchJobAttempts.MSG_DISPATCH_JOB_ATTEMPTS,
             MsgDispatchJobKeys.MSG_DISPATCH_JOB_KEYS,

@@ -14,6 +14,16 @@ Updated whenever a unit lands. A fresh session (human or agent) should be
 able to resume from this file + `CONVENTIONS.md` + `docs/backlog.md` +
 `docs/process/agent-prompts.md` without re-deriving anything.
 
+## Applications' mail: Go 151 to 155 (2026-12-04)
+
+Ledger `docs/go-mirror/2026-12-04-mail.md`; mirrored on the owner's word that the Java platform is in
+use beside Go. **V52..V56** (Go 151 to 155) create the mail tables (`mail_types`, `mail_domains`,
+`mail_senders`, `mail_messages` and `mail_deliveries` partitioned by month, `mail_ingest_keys`, and the
+controls) and grant the mail batch and the mail-type sync to an existing application-service role.
+Not here: ingest, sending, provider callbacks and the operator's routes and pages, which are Go's
+(`/api/mail/*` and `/api/applications/*/mail-types/sync` must reach Go). The fan-out needs nothing new.
+Migrations: V52, V53, V54, V55, V56.
+
 ## Client lifecycle: Go 137 and 138, and the fan-out's audience rule (2026-12-04)
 
 Ledger `docs/go-mirror/2026-12-04-client-lifecycle-audience.md`; mirrored on the owner's word that the

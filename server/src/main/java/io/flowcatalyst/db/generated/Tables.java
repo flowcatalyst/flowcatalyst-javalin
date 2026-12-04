@@ -57,7 +57,17 @@ import io.flowcatalyst.db.generated.tables.IngTestRequests;
 import io.flowcatalyst.db.generated.tables.IngTraceLog;
 import io.flowcatalyst.db.generated.tables.IngTraceWindows;
 import io.flowcatalyst.db.generated.tables.IngVersions;
+import io.flowcatalyst.db.generated.tables.MailAppSettings;
+import io.flowcatalyst.db.generated.tables.MailDeliveries;
+import io.flowcatalyst.db.generated.tables.MailDomains;
+import io.flowcatalyst.db.generated.tables.MailIngestKeys;
+import io.flowcatalyst.db.generated.tables.MailLimits;
+import io.flowcatalyst.db.generated.tables.MailMessages;
 import io.flowcatalyst.db.generated.tables.MailOutbox;
+import io.flowcatalyst.db.generated.tables.MailPauses;
+import io.flowcatalyst.db.generated.tables.MailSenders;
+import io.flowcatalyst.db.generated.tables.MailSuppressions;
+import io.flowcatalyst.db.generated.tables.MailTypes;
 import io.flowcatalyst.db.generated.tables.MsgConnections;
 import io.flowcatalyst.db.generated.tables.MsgDispatchJobAttempts;
 import io.flowcatalyst.db.generated.tables.MsgDispatchJobKeys;
@@ -380,9 +390,59 @@ public class Tables {
     public static final IngVersions ING_VERSIONS = IngVersions.ING_VERSIONS;
 
     /**
+     * The table <code>public.mail_app_settings</code>.
+     */
+    public static final MailAppSettings MAIL_APP_SETTINGS = MailAppSettings.MAIL_APP_SETTINGS;
+
+    /**
+     * The table <code>public.mail_deliveries</code>.
+     */
+    public static final MailDeliveries MAIL_DELIVERIES = MailDeliveries.MAIL_DELIVERIES;
+
+    /**
+     * The table <code>public.mail_domains</code>.
+     */
+    public static final MailDomains MAIL_DOMAINS = MailDomains.MAIL_DOMAINS;
+
+    /**
+     * The table <code>public.mail_ingest_keys</code>.
+     */
+    public static final MailIngestKeys MAIL_INGEST_KEYS = MailIngestKeys.MAIL_INGEST_KEYS;
+
+    /**
+     * The table <code>public.mail_limits</code>.
+     */
+    public static final MailLimits MAIL_LIMITS = MailLimits.MAIL_LIMITS;
+
+    /**
+     * The table <code>public.mail_messages</code>.
+     */
+    public static final MailMessages MAIL_MESSAGES = MailMessages.MAIL_MESSAGES;
+
+    /**
      * The table <code>public.mail_outbox</code>.
      */
     public static final MailOutbox MAIL_OUTBOX = MailOutbox.MAIL_OUTBOX;
+
+    /**
+     * The table <code>public.mail_pauses</code>.
+     */
+    public static final MailPauses MAIL_PAUSES = MailPauses.MAIL_PAUSES;
+
+    /**
+     * The table <code>public.mail_senders</code>.
+     */
+    public static final MailSenders MAIL_SENDERS = MailSenders.MAIL_SENDERS;
+
+    /**
+     * The table <code>public.mail_suppressions</code>.
+     */
+    public static final MailSuppressions MAIL_SUPPRESSIONS = MailSuppressions.MAIL_SUPPRESSIONS;
+
+    /**
+     * The table <code>public.mail_types</code>.
+     */
+    public static final MailTypes MAIL_TYPES = MailTypes.MAIL_TYPES;
 
     /**
      * The table <code>public.msg_connections</code>.

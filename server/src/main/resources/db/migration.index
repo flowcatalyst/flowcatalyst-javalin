@@ -49,3 +49,8 @@ V48__platform_config_orphans.sql
 V49__client_lifecycle_revisions.sql
 V50__event_audience.sql
 V51__platform_event_bindings.sql
+V52__mail_types.sql
+V53__mail_permissions.sql
+V54__mail_senders.sql
+V55__mail_record.sql
+V56__mail_controls.sql
