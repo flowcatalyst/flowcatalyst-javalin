@@ -102,6 +102,7 @@ import io.flowcatalyst.db.generated.tables.OauthIdentityProviders;
 import io.flowcatalyst.db.generated.tables.OauthIdpRoleMappings;
 import io.flowcatalyst.db.generated.tables.OauthOidcLoginStates;
 import io.flowcatalyst.db.generated.tables.OauthOidcPayloads;
+import io.flowcatalyst.db.generated.tables.OauthResources;
 import io.flowcatalyst.db.generated.tables.PortalApps;
 import io.flowcatalyst.db.generated.tables.PortalIdentities;
 import io.flowcatalyst.db.generated.tables.PortalIdentityApps;
@@ -631,6 +632,11 @@ public class Public extends SchemaImpl {
     public final OauthOidcPayloads OAUTH_OIDC_PAYLOADS = OauthOidcPayloads.OAUTH_OIDC_PAYLOADS;
 
     /**
+     * The table <code>public.oauth_resources</code>.
+     */
+    public final OauthResources OAUTH_RESOURCES = OauthResources.OAUTH_RESOURCES;
+
+    /**
      * The table <code>public.portal_apps</code>.
      */
     public final PortalApps PORTAL_APPS = PortalApps.PORTAL_APPS;
@@ -822,6 +828,7 @@ public class Public extends SchemaImpl {
             OauthIdpRoleMappings.OAUTH_IDP_ROLE_MAPPINGS,
             OauthOidcLoginStates.OAUTH_OIDC_LOGIN_STATES,
             OauthOidcPayloads.OAUTH_OIDC_PAYLOADS,
+            OauthResources.OAUTH_RESOURCES,
             PortalApps.PORTAL_APPS,
             PortalIdentities.PORTAL_IDENTITIES,
             PortalIdentityApps.PORTAL_IDENTITY_APPS,

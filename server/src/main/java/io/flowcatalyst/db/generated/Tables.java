@@ -102,6 +102,7 @@ import io.flowcatalyst.db.generated.tables.OauthIdentityProviders;
 import io.flowcatalyst.db.generated.tables.OauthIdpRoleMappings;
 import io.flowcatalyst.db.generated.tables.OauthOidcLoginStates;
 import io.flowcatalyst.db.generated.tables.OauthOidcPayloads;
+import io.flowcatalyst.db.generated.tables.OauthResources;
 import io.flowcatalyst.db.generated.tables.PortalApps;
 import io.flowcatalyst.db.generated.tables.PortalIdentities;
 import io.flowcatalyst.db.generated.tables.PortalIdentityApps;
@@ -613,6 +614,11 @@ public class Tables {
      * The table <code>public.oauth_oidc_payloads</code>.
      */
     public static final OauthOidcPayloads OAUTH_OIDC_PAYLOADS = OauthOidcPayloads.OAUTH_OIDC_PAYLOADS;
+
+    /**
+     * The table <code>public.oauth_resources</code>.
+     */
+    public static final OauthResources OAUTH_RESOURCES = OauthResources.OAUTH_RESOURCES;
 
     /**
      * The table <code>public.portal_apps</code>.

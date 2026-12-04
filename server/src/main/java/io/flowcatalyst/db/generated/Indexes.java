@@ -86,6 +86,7 @@ import io.flowcatalyst.db.generated.tables.OauthIdentityProviders;
 import io.flowcatalyst.db.generated.tables.OauthIdpRoleMappings;
 import io.flowcatalyst.db.generated.tables.OauthOidcLoginStates;
 import io.flowcatalyst.db.generated.tables.OauthOidcPayloads;
+import io.flowcatalyst.db.generated.tables.OauthResources;
 import io.flowcatalyst.db.generated.tables.PortalIdentities;
 import io.flowcatalyst.db.generated.tables.PortalIdentityApps;
 import io.flowcatalyst.db.generated.tables.TntAnchorDomains;
@@ -308,6 +309,7 @@ public class Indexes {
     public static final Index IDX_OAUTH_IDP_ALLOWED_ROLES_IDP = Internal.createIndex(DSL.name("idx_oauth_idp_allowed_roles_idp"), OauthIdentityProviderAllowedRoles.OAUTH_IDENTITY_PROVIDER_ALLOWED_ROLES, new OrderField[] { OauthIdentityProviderAllowedRoles.OAUTH_IDENTITY_PROVIDER_ALLOWED_ROLES.IDENTITY_PROVIDER_ID }, false);
     public static final Index IDX_OAUTH_IDP_ROLE_MAPPINGS_IDP_ROLE_NAME = Internal.createIndex(DSL.name("idx_oauth_idp_role_mappings_idp_role_name"), OauthIdpRoleMappings.OAUTH_IDP_ROLE_MAPPINGS, new OrderField[] { OauthIdpRoleMappings.OAUTH_IDP_ROLE_MAPPINGS.IDP_ROLE_NAME }, true);
     public static final Index IDX_OAUTH_OIDC_LOGIN_STATES_EXPIRES = Internal.createIndex(DSL.name("idx_oauth_oidc_login_states_expires"), OauthOidcLoginStates.OAUTH_OIDC_LOGIN_STATES, new OrderField[] { OauthOidcLoginStates.OAUTH_OIDC_LOGIN_STATES.EXPIRES_AT }, false);
+    public static final Index IDX_OAUTH_RESOURCES_APPLICATION = Internal.createIndex(DSL.name("idx_oauth_resources_application"), OauthResources.OAUTH_RESOURCES, new OrderField[] { OauthResources.OAUTH_RESOURCES.APPLICATION_ID }, false);
     public static final Index IDX_PORTAL_IDENTITIES_CLIENT_EMAIL_PREFIX = Internal.createIndex(DSL.name("idx_portal_identities_client_email_prefix"), PortalIdentities.PORTAL_IDENTITIES, new OrderField[] { PortalIdentities.PORTAL_IDENTITIES.CLIENT_ID, PortalIdentities.PORTAL_IDENTITIES.EMAIL }, false);
     public static final Index IDX_PORTAL_IDENTITIES_EMAIL = Internal.createIndex(DSL.name("idx_portal_identities_email"), PortalIdentities.PORTAL_IDENTITIES, new OrderField[] { PortalIdentities.PORTAL_IDENTITIES.EMAIL }, false);
     public static final Index IDX_PORTAL_IDENTITY_APPS_APP = Internal.createIndex(DSL.name("idx_portal_identity_apps_app"), PortalIdentityApps.PORTAL_IDENTITY_APPS, new OrderField[] { PortalIdentityApps.PORTAL_IDENTITY_APPS.PORTAL_APP_ID }, false);
@@ -341,4 +343,5 @@ public class Indexes {
     public static final Index UQ_MAIL_SUPPRESSIONS_ADDRESS = Internal.createIndex(DSL.name("uq_mail_suppressions_address"), MailSuppressions.MAIL_SUPPRESSIONS, new OrderField[] { MailSuppressions.MAIL_SUPPRESSIONS.CLIENT_KEY, MailSuppressions.MAIL_SUPPRESSIONS.ADDRESS_LOWER }, true);
     public static final Index UQ_MAIL_TYPES_CODE = Internal.createIndex(DSL.name("uq_mail_types_code"), MailTypes.MAIL_TYPES, new OrderField[] { MailTypes.MAIL_TYPES.CODE }, true);
     public static final Index UQ_MSG_SPEC_VERSIONS_EVENT_TYPE_VERSION = Internal.createIndex(DSL.name("uq_msg_spec_versions_event_type_version"), MsgEventTypeSpecVersions.MSG_EVENT_TYPE_SPEC_VERSIONS, new OrderField[] { MsgEventTypeSpecVersions.MSG_EVENT_TYPE_SPEC_VERSIONS.EVENT_TYPE_ID, MsgEventTypeSpecVersions.MSG_EVENT_TYPE_SPEC_VERSIONS.VERSION }, true);
+    public static final Index UQ_OAUTH_RESOURCES_URI = Internal.createIndex(DSL.name("uq_oauth_resources_uri"), OauthResources.OAUTH_RESOURCES, new OrderField[] { OauthResources.OAUTH_RESOURCES.URI }, true);
 }

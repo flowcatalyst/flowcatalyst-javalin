@@ -54,3 +54,6 @@ V53__mail_permissions.sql
 V54__mail_senders.sql
 V55__mail_record.sql
 V56__mail_controls.sql
+V57__oauth_resources.sql
+V58__oauth_resource_permissions.sql
+V59__oidc_login_state_resource.sql

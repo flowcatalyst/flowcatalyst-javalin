@@ -150,6 +150,11 @@ public class OauthOidcLoginStates extends TableImpl<OauthOidcLoginStatesRecord> 
      */
     public final TableField<OauthOidcLoginStatesRecord, String> PORTAL_CLIENT_ID = createField(DSL.name("portal_client_id"), SQLDataType.VARCHAR(17), this, "");
 
+    /**
+     * The column <code>public.oauth_oidc_login_states.oauth_resource</code>.
+     */
+    public final TableField<OauthOidcLoginStatesRecord, String> OAUTH_RESOURCE = createField(DSL.name("oauth_resource"), SQLDataType.VARCHAR(1000), this, "");
+
     private OauthOidcLoginStates(Name alias, Table<OauthOidcLoginStatesRecord> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
     }

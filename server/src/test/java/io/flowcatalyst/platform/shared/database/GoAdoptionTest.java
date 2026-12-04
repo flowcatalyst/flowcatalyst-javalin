@@ -105,13 +105,16 @@ class GoAdoptionTest {
         // application bindings to the platform's events) is data-only and a no-op here: this fixture
         // has no subscriptions. V52..V56 (Go 151 to 155, applications' mail) are real changes here:
         // the fixture predates them; their lines are named below. V53's grants are a no-op here: this
-        // fixture has no roles.
-        assertThat(result.migrationsExecuted).isEqualTo(55);
+        // fixture has no roles. V57 and V59 (Go 170 and 172, oauth_resources and
+        // oauth_oidc_login_states.oauth_resource) are real changes here: the fixture predates them; their
+        // lines are named below. V58 (Go 171, the application-service role's resources:sync grant) is
+        // data-only and a no-op here: this fixture has no roles.
+        assertThat(result.migrationsExecuted).isEqualTo(58);
         assertThat(result.migrations).extracting(m -> m.version)
-                .containsExactly("2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31", "32", "33", "34", "35", "36", "37", "38", "39", "40", "41", "42", "43", "44", "45", "46", "47", "48", "49", "50", "51", "52", "53", "54", "55", "56");
+                .containsExactly("2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31", "32", "33", "34", "35", "36", "37", "38", "39", "40", "41", "42", "43", "44", "45", "46", "47", "48", "49", "50", "51", "52", "53", "54", "55", "56", "57", "58", "59");
 
         MigrationInfo[] applied = Migrator.flyway(ds).info().applied();
-        assertThat(applied).hasSize(56);
+        assertThat(applied).hasSize(59);
         assertThat(applied[0].getVersion().getVersion()).isEqualTo("1");
         assertThat(applied[0].getState()).isEqualTo(MigrationState.BASELINE);
         for (int i = 1; i < applied.length; i++) {
@@ -131,7 +134,7 @@ class GoAdoptionTest {
                 assertThat(rs.getString(1)).isEqualTo("BASELINE");
                 assertThat(rs.getString(2)).isEqualTo("1");
                 assertThat(rs.getBoolean(3)).isTrue();
-                for (int v = 2; v <= 56; v++) {
+                for (int v = 2; v <= 59; v++) {
                     assertThat(rs.next()).isTrue();
                     assertThat(rs.getString(2)).isEqualTo(String.valueOf(v));
                     assertThat(rs.getBoolean(3)).isTrue();
@@ -344,6 +347,9 @@ class GoAdoptionTest {
         // V52..V56 (Go 151 to 155): exactly Go's lines arrive.
         assertThat(before.lines().toList()).doesNotContainAnyElementsOf(SchemaFingerprintTest.MAIL_LINES_GO_151_155);
         assertThat(afterLines).containsAll(SchemaFingerprintTest.MAIL_LINES_GO_151_155);
+        // V57 and V59 (Go 170 and 172): exactly Go's lines arrive.
+        assertThat(before.lines().toList()).doesNotContainAnyElementsOf(SchemaFingerprintTest.OAUTH_RESOURCE_LINES_GO_170_172);
+        assertThat(afterLines).containsAll(SchemaFingerprintTest.OAUTH_RESOURCE_LINES_GO_170_172);
         // V41..V47 create the ing_* tables: exactly the lines Go's own migrations make.
         assertThat(IngestionSchemaAdoptionTest.ingLines(before)).isEmpty();
         assertThat(IngestionSchemaAdoptionTest.ingLines(String.join("\n", afterLines)))
@@ -355,6 +361,7 @@ class GoAdoptionTest {
                 .filter(l -> !SchemaFingerprintTest.PAYLOAD_TABLE_LINES_GO_122.contains(l))
                 .filter(l -> !SchemaFingerprintTest.CLIENT_LIFECYCLE_LINES_GO_137_138.contains(l))
                 .filter(l -> !SchemaFingerprintTest.MAIL_LINES_GO_151_155.contains(l))
+                .filter(l -> !SchemaFingerprintTest.OAUTH_RESOURCE_LINES_GO_170_172.contains(l))
                 .filter(l -> !SchemaFingerprintTest.DISPATCH_POOL_OWNER_LINES_GO_078.contains(l))
                 .filter(l -> !SchemaFingerprintTest.isArchiveTableLine(l))
                 .filter(l -> !SchemaFingerprintTest.isDivergentConstraintLine(l))
@@ -367,7 +374,7 @@ class GoAdoptionTest {
                 .filter(l -> !SchemaFingerprintTest.FOREIGN_KEYS_DROPPED_GO_114.contains(l))
                 .toList();
         assertThat(afterWithoutNewLines)
-                .as("V2..V7, V9, V10, V12 and V14 change nothing beyond V8's/V13's new Java-only tables, the one named divergent constraint, V18's one widened column, V20/V22's three replaced indexes and one new one, V26's archive table, V30's, V34/V35's, V37's, V41..V47's, V49/V50's and V52..V56's Go-adopted lines, V36's three dropped foreign keys, and V23 leaves no queue table")
+                .as("V2..V7, V9, V10, V12 and V14 change nothing beyond V8's/V13's new Java-only tables, the one named divergent constraint, V18's one widened column, V20/V22's three replaced indexes and one new one, V26's archive table, V30's, V34/V35's, V37's, V41..V47's, V49/V50's, V52..V56's and V57/V59's Go-adopted lines, V36's three dropped foreign keys, and V23 leaves no queue table")
                 .containsExactlyInAnyOrderElementsOf(beforeWithoutDivergent);
         assertThat(javaOnlyTableLines).as("V8 adds mail_outbox and V13 adds the fn_ tables").isNotEmpty();
 

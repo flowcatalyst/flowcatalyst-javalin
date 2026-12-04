@@ -24,6 +24,17 @@ Not here: ingest, sending, provider callbacks and the operator's routes and page
 (`/api/mail/*` and `/api/applications/*/mail-types/sync` must reach Go). The fan-out needs nothing new.
 Migrations: V52, V53, V54, V55, V56.
 
+## Protected resources for applications' MCP endpoints: Go 170 to 172, migrations only (2026-12-04)
+
+Ledger `docs/go-mirror/2026-12-04-mcp-auth.md` (Go `docs/mcp-auth-spec.md`). **V57** (Go 170) creates
+`oauth_resources`; **V58** (Go 171) grants `platform:application-service:resources:sync` to an existing
+service role; **V59** (Go 172) adds `oauth_oidc_login_states.oauth_resource`. Go's statements byte for
+byte, idempotent; jOOQ regenerated. Nothing else is built: the resources sync and list, the `resource`
+parameter, metadata clients, the consent page, the discovery document and `iss` are Go's only, and
+while this port serves `/oauth/*` resource-bound grants must not exist (route `/oauth/*` to Go). Open:
+`Permissions.APPLICATION_SERVICE` lacks the grant, so `SyncPlatformRoles` would remove it.
+Migrations: V57, V58, V59.
+
 ## Client lifecycle: Go 137 and 138, and the fan-out's audience rule (2026-12-04)
 
 Ledger `docs/go-mirror/2026-12-04-client-lifecycle-audience.md`; mirrored on the owner's word that the

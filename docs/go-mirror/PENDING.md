@@ -173,12 +173,14 @@ The pause still holds for everything in the sections below this one.
   Go's 2026-11-10 fixes (`FLOWCATALYST_APP_KEY_PREVIOUS` a list; the three statements of Go 114
   that apply here = Java V36), commit `6d0d4337`.
 
-**Migrations: Java is at V56** (ingestion slice 2 needed none; V48 = Go 091, the owner's rulings of 2026-11-22; V49 = Go 137 and V50 = Go 138, the client lifecycle's revisions and event audience, V51 = Go 139, the platform's events kept from applications, `2026-12-04-client-lifecycle-audience.md`; V52..V56 = Go 151 to 155, applications' mail, `2026-12-04-mail.md`). V34 = Go 082, V35 = Go 099, V36 = three statements of Go 114,
+**Migrations: Java is at V59** (ingestion slice 2 needed none; V48 = Go 091, the owner's rulings of 2026-11-22; V49 = Go 137 and V50 = Go 138, the client lifecycle's revisions and event audience, V51 = Go 139, the platform's events kept from applications, `2026-12-04-client-lifecycle-audience.md`; V52..V56 = Go 151 to 155, applications' mail, `2026-12-04-mail.md`; V57..V59 = Go 170..172, protected resources and the resource parameter, `2026-12-04-mcp-auth.md`). V34 = Go 082, V35 = Go 099, V36 = three statements of Go 114,
 V37 = Go 122, V38 = Go 085, V39 = Go 123, V40 = Java-first (the application-service role's
 config permissions; Go has no migration for them), V41..V46 = Go 088, 089, 090, 093, 094, 097 (the
 ingestion tables), V47 = the three `ing_*` statements of Go 114, V48 = Go 091, V49 = Go 137, V50 =
-Go 138, V51 = Go 139, V52..V56 = Go 151 to 155. The next free number is **V57**, whatever Go number
-it mirrors; the V34 the sections below reserve for A1 (Go 080) is taken, so A1 becomes V57 or later.
+Go 138, V51 = Go 139, V52..V56 = Go 151 to 155, V57 = Go 170, V58 = Go 171, V59 = Go 172. The next free
+number is **V60**, whatever Go number it mirrors (Flyway runs with `outOfOrder(false)`, so a later
+mirror of Go 140..144 or 150 takes V60 or later); the V34 the sections below reserve for A1 (Go 080)
+is taken, so A1 becomes V60 or later.
 
 ## How to resume
 

@@ -374,6 +374,31 @@ class SchemaFingerprintTest {
         return fields.length > 1 && fields[1].startsWith("app_client_lifecycle_revision");
     }
 
+    /// V57 and V59 (Go `170_oauth_resources.sql` and `172_oidc_login_state_resource.sql`, statement
+    /// for statement) create `oauth_resources` with its two indexes and add `oauth_resource` to
+    /// `oauth_oidc_login_states`; V58 (Go 171) is data only. The fixture predates them: named and
+    /// exact, and any other change to those objects still fails. Drop the list when the fixture is
+    /// next re-captured from a Go database at 172 or later.
+    static final List<String> OAUTH_RESOURCE_LINES_GO_170_172 = List.of(
+            "COLUMN\toauth_oidc_login_states\toauth_resource\t19\tcharacter varying\t1000\t\tYES\t\tNO",
+            "COLUMN\toauth_resources\tapplication_code\t4\tcharacter varying\t100\t\tNO\t\tNO",
+            "COLUMN\toauth_resources\tapplication_id\t3\tcharacter varying\t17\t\tNO\t\tNO",
+            "COLUMN\toauth_resources\tcreated_at\t6\ttimestamp with time zone\t\t\tNO\tnow()\tNO",
+            "COLUMN\toauth_resources\tid\t1\tcharacter varying\t17\t\tNO\t\tNO",
+            "COLUMN\toauth_resources\tname\t5\tcharacter varying\t100\t\tNO\t\tNO",
+            "COLUMN\toauth_resources\tupdated_at\t7\ttimestamp with time zone\t\t\tNO\tnow()\tNO",
+            "COLUMN\toauth_resources\turi\t2\tcharacter varying\t500\t\tNO\t\tNO",
+            "CONSTRAINT\toauth_resources\toauth_resources_pkey\tp\tPRIMARY KEY (id)",
+            "INDEX\toauth_resources\tidx_oauth_resources_application\tCREATE INDEX idx_oauth_resources_application ON public.oauth_resources USING btree (application_id)\ttrue",
+            "INDEX\toauth_resources\toauth_resources_pkey\tCREATE UNIQUE INDEX oauth_resources_pkey ON public.oauth_resources USING btree (id)\ttrue",
+            "INDEX\toauth_resources\tuq_oauth_resources_uri\tCREATE UNIQUE INDEX uq_oauth_resources_uri ON public.oauth_resources USING btree (uri)\ttrue",
+            "TABLE\toauth_resources\tr\t");
+
+    static boolean isOauthResourceLine(String fingerprintLine) {
+        String[] fields = fingerprintLine.split("\t", -1);
+        return fields.length > 1 && "oauth_resources".equals(fields[1]);
+    }
+
     static boolean isPayloadTableLine(String fingerprintLine) {
         String[] fields = fingerprintLine.split("\t", -1);
         return fields.length > 1 && "msg_payloads".equals(fields[1]);
@@ -543,6 +568,15 @@ class SchemaFingerprintTest {
                 .containsExactlyInAnyOrderElementsOf(MAIL_LINES_GO_151_155);
         assertThat(expected.lines().toList()).as("the fixture predates Go 151")
                 .doesNotContainAnyElementsOf(MAIL_LINES_GO_151_155);
+        // V57 and V59 (Go 170 and 172), which the fixture predates: exactly Go's lines.
+        assertThat(javaLines).as("oauth_resources and the login state's resource column as Go 170 and 172 make them")
+                .containsAll(OAUTH_RESOURCE_LINES_GO_170_172);
+        assertThat(javaLines.stream().filter(SchemaFingerprintTest::isOauthResourceLine).toList())
+                .as("oauth_resources has no line beyond Go 170's")
+                .containsExactlyInAnyOrderElementsOf(OAUTH_RESOURCE_LINES_GO_170_172.stream()
+                        .filter(SchemaFingerprintTest::isOauthResourceLine).toList());
+        assertThat(expected.lines().toList()).as("the fixture predates Go 170")
+                .doesNotContainAnyElementsOf(OAUTH_RESOURCE_LINES_GO_170_172);
 
         // V41..V47's tables (Go 088 to 097 and 114), which the fixture predates: exactly the lines
         // Go's own migrations make on the fixture (IngestionSchemaAdoptionTest), and no ing_ line in
@@ -559,6 +593,7 @@ class SchemaFingerprintTest {
                 .filter(l -> !PAYLOAD_TABLE_LINES_GO_122.contains(l))
                 .filter(l -> !CLIENT_LIFECYCLE_LINES_GO_137_138.contains(l))
                 .filter(l -> !MAIL_LINES_GO_151_155.contains(l))
+                .filter(l -> !OAUTH_RESOURCE_LINES_GO_170_172.contains(l))
                 .filter(l -> !DISPATCH_POOL_OWNER_LINES_GO_078.contains(l))
                 .filter(l -> !SCHEDULER_INDEXES_V22.contains(l)).toList();
         var expectedLinesExceptDivergent = expected.lines().filter(l -> !isDivergentConstraintLine(l))

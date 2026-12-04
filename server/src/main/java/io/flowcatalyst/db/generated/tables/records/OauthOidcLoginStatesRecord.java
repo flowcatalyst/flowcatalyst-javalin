@@ -282,6 +282,20 @@ public class OauthOidcLoginStatesRecord extends UpdatableRecordImpl<OauthOidcLog
         return (String) get(17);
     }
 
+    /**
+     * Setter for <code>public.oauth_oidc_login_states.oauth_resource</code>.
+     */
+    public void setOauthResource(String value) {
+        set(18, value);
+    }
+
+    /**
+     * Getter for <code>public.oauth_oidc_login_states.oauth_resource</code>.
+     */
+    public String getOauthResource() {
+        return (String) get(18);
+    }
+
     // -------------------------------------------------------------------------
     // Primary key information
     // -------------------------------------------------------------------------
@@ -305,7 +319,7 @@ public class OauthOidcLoginStatesRecord extends UpdatableRecordImpl<OauthOidcLog
     /**
      * Create a detached, initialised OauthOidcLoginStatesRecord
      */
-    public OauthOidcLoginStatesRecord(String state, String emailDomain, String identityProviderId, String emailDomainMappingId, String nonce, String codeVerifier, String returnUrl, String oauthClientId, String oauthRedirectUri, String oauthScope, String oauthState, String oauthCodeChallenge, String oauthCodeChallengeMethod, String oauthNonce, String interactionUid, OffsetDateTime createdAt, OffsetDateTime expiresAt, String portalClientId) {
+    public OauthOidcLoginStatesRecord(String state, String emailDomain, String identityProviderId, String emailDomainMappingId, String nonce, String codeVerifier, String returnUrl, String oauthClientId, String oauthRedirectUri, String oauthScope, String oauthState, String oauthCodeChallenge, String oauthCodeChallengeMethod, String oauthNonce, String interactionUid, OffsetDateTime createdAt, OffsetDateTime expiresAt, String portalClientId, String oauthResource) {
         super(OauthOidcLoginStates.OAUTH_OIDC_LOGIN_STATES);
 
         setState(state);
@@ -326,6 +340,7 @@ public class OauthOidcLoginStatesRecord extends UpdatableRecordImpl<OauthOidcLog
         setCreatedAt(createdAt);
         setExpiresAt(expiresAt);
         setPortalClientId(portalClientId);
+        setOauthResource(oauthResource);
         resetTouchedOnNotNull();
     }
 }
