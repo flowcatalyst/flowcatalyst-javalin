@@ -3,6 +3,7 @@ package io.flowcatalyst.platform.subscription.operations;
 import io.flowcatalyst.platform.connection.Connection;
 import io.flowcatalyst.platform.connection.ConnectionRepository;
 import io.flowcatalyst.platform.dispatchpool.DispatchPoolRepository;
+import io.flowcatalyst.platform.subscription.PlatformEvents;
 import io.flowcatalyst.platform.subscription.Subscription;
 import io.flowcatalyst.platform.subscription.SubscriptionRepository;
 import io.flowcatalyst.platform.subscription.SubscriptionSource;
@@ -50,7 +51,7 @@ public final class SyncSubscriptions {
                 .validate(cmd -> {
                     UseCaseException.requireNonBlank(cmd.applicationCode(), "APPLICATION_CODE_REQUIRED",
                             "Application code is required");
-                    cmd.subscriptions().forEach(SyncSubscriptions::validateInput);
+                    cmd.subscriptions().forEach(in -> validateInput(cmd.applicationCode(), in));
                 })
                 .authorize(cmd -> Access.checkSyncAccess(cmd.applicationId(), cmd.applicationCode(), cmd.clientId()))
                 .execute((cmd, ec) -> {
@@ -112,12 +113,17 @@ public final class SyncSubscriptions {
     /// The sync row rules (spec §4): presence only — no code normalisation, no
     /// URL format check. `sharedConnection` requires `connectionCode`
     /// (`code-first-connections.md` §3).
-    private static void validateInput(SyncSubscriptionInput in) {
+    /// An application binds the platform's own events only by the allowed codes
+    /// (V51 = Go 139, Go `docs/client-lifecycle-spec.md` §4.5, [PlatformEvents]).
+    private static void validateInput(String applicationCode, SyncSubscriptionInput in) {
         UseCaseException.requireNonBlank(in.code(), "CODE_REQUIRED", "Subscription code is required");
         UseCaseException.requireNonBlank(in.name(), "NAME_REQUIRED", "Subscription name is required");
         UseCaseException.requireNonBlank(in.target(), "TARGET_REQUIRED", "Target endpoint URL is required");
         if (in.eventTypes().isEmpty()) {
             throw UseCaseException.validation("EVENT_TYPES_REQUIRED", "At least one event type is required");
+        }
+        for (SyncEventTypeBindingInput et : in.eventTypes()) {
+            PlatformEvents.checkBinding(applicationCode, in.code(), et.eventTypeCode());
         }
         if (in.sharedConnection() && (in.connectionCode() == null || in.connectionCode().isBlank())) {
             throw UseCaseException.validation("SHARED_CONNECTION_REQUIRES_CODE",

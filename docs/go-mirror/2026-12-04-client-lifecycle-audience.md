@@ -47,3 +47,28 @@ addressed events, would deliver each to every subscription to `platform:lifecycl
 whatever its application: another application would learn which clients of others changed. The rule
 here makes a rollback from Go to this port safe. The order is in Go's `docs/client-lifecycle-spec.md`
 section 9.
+
+## D9: the platform's events are not an application's (Go 139 = V51)
+
+The owner ruled on 2026-12-04 that an application may no longer receive the platform's own events
+(Go `docs/client-lifecycle-spec.md` §4.5): an application could sync a subscription to
+`platform:admin:client:*` and receive every client's names, suspension reasons and notes. Mirrored here
+with the Go change:
+
+| Go | Here | What |
+|---|---|---|
+| `internal/platform/platformevents` | `io.flowcatalyst.platform.subscription.PlatformEvents` | the codes an application may bind (the lifecycle announcement, the three field revocations, the seven mail outcomes, each by exact code), and the ones delivered unaddressed (the field revocations) |
+| `fan_out.go` | `FanOut` | an application's subscription (one with an application code) receives a `platform:` event only addressed to it or when the type is a field revocation; a console subscription (no code) and one of the `platform` application receive every platform event |
+| `SyncSubscriptions` Validate | `SyncSubscriptions.validateInput` | a binding to any other platform type, a wildcard included, is a 400 `PLATFORM_EVENT_TYPE_NOT_SUBSCRIBABLE`; nothing of the sync is written |
+| function wiring (`reconcileSubscriptions`) | `FunctionTriggerSync.checkPublish` (`checkPlatformEvent`) | a function's manifest is refused the same way, at publish here (Go refuses at promotion) |
+| `139_platform_event_bindings.sql` | `V51__platform_event_bindings.sql` | moves the existing bindings that are not allowed to `msg_subscription_event_types_archive` (V26's table) with `archived_reason` `139_platform_event_type_not_subscribable`, and raises the counts as a NOTICE; the archive is the report |
+
+Tests: `FanOutTest.platformEventsReachAnApplicationOnlyAsAllowed`,
+`SubscriptionOperationsTest.syncRefusesAnApplicationsBindingToThePlatformsEvents`,
+`FunctionTriggerSyncTest.publishRejectsASubscriptionToThePlatformsEventsAndPersistsNothing`, each
+mutation-checked by removing its call (the test fails); `ClientLifecycleMigrationsTest.v51…` (run twice;
+the console's and the platform's bindings stay). V51 changes no schema (its table and index exist from
+V26), so the fingerprint is unchanged.
+
+Open, as in Go (decision D11): the field revocations are delivered unaddressed, so every application that
+binds them receives every client's revocations.

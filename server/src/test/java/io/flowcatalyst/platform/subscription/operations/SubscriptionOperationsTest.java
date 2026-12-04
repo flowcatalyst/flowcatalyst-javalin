@@ -19,6 +19,7 @@ import io.flowcatalyst.platform.shared.tsid.EntityType;
 import io.flowcatalyst.platform.subscription.ConfigEntry;
 import io.flowcatalyst.platform.shared.dispatch.DispatchMode;
 import io.flowcatalyst.platform.subscription.EventTypeBinding;
+import io.flowcatalyst.platform.subscription.PlatformEvents;
 import io.flowcatalyst.platform.subscription.Subscription;
 import io.flowcatalyst.platform.subscription.SubscriptionRepository;
 import io.flowcatalyst.platform.subscription.SubscriptionRepository.ListFilter;
@@ -732,6 +733,26 @@ class SubscriptionOperationsTest {
     }
 
     // ── Sync ───────────────────────────────────────────────────────────────
+
+    /// V51 = Go 139, Go `docs/client-lifecycle-spec.md` §4.5: an application's sync binds the
+    /// platform's own events only by the allowed codes; any other platform type, a wildcard
+    /// included, is a 400 `PLATFORM_EVENT_TYPE_NOT_SUBSCRIBABLE` and nothing is written.
+    /// Mutant: drop the `checkBinding` loop from `validateInput`; the refusals pass through.
+    @Test
+    void syncRefusesAnApplicationsBindingToThePlatformsEvents() {
+        String appCode = "subplatevt" + RUN;
+        for (String refused : List.of("platform:admin:client:*", "platform:admin:client:suspended", "platform:*:*:*")) {
+            assertUseCaseError(() -> runAsAnchor(SyncSubscriptions.of(repo, connections, pools), sync(appCode, false,
+                            row(code("subplatevt-refused"), "R", "https://r.example.test/hook", null, null, null, true,
+                                    "subsync:orders:order:created", refused))),
+                    UseCaseError.Validation.class, PlatformEvents.NOT_SUBSCRIBABLE);
+            assertThat(repo.findByCode(code("subplatevt-refused"), appCode, null)).as("nothing written").isEmpty();
+        }
+        var allowed = runAsAnchor(SyncSubscriptions.of(repo, connections, pools), sync(appCode, false,
+                row(code("subplatevt-allowed"), "A", "https://a.example.test/hook", null, null, null, true,
+                        "platform:lifecycle:client:changed", "platform:iam:field-worker:suspended", "subsync:orders:order:created")));
+        assertThat(allowed.created()).isEqualTo(1);
+    }
 
     @Test
     void syncCreatesUpdatesAndRemovesApiRowsResolvingPoolsAndSparingUiRows() {

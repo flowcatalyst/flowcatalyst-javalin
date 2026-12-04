@@ -24,7 +24,10 @@ only to subscriptions whose `application_code` equals it (`Subscription#matchesA
 without one fans out as before. Not here: Go's client-state read and the announcement Go's event sink
 writes when a client's status or an application's enabling changes, so a change made through this port
 is not announced. This rule ships before, or with, the Go release that writes addressed events.
-Migrations: V49, V50.
+**D9** (Go 139 = **V51**): an application's subscription no longer receives the platform's own events
+except addressed to it or a field revocation (`PlatformEvents`, `FanOut`); the sync and a function's
+publish refuse other bindings (400 `PLATFORM_EVENT_TYPE_NOT_SUBSCRIBABLE`); V51 moves the existing ones
+to the archive under `139_platform_event_type_not_subscribable`. Migrations: V49, V50, V51.
 
 ## The owner's rulings of 2026-11-22: the application delete, 503s in delivery, the stale-PROCESSING sweep
 

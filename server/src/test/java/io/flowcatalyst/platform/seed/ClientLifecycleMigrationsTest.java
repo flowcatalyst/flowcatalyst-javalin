@@ -60,4 +60,52 @@ class ClientLifecycleMigrationsTest {
         assertThat(column.get("is_nullable", String.class)).isEqualTo("YES");
         assertThat(column.get("column_default", String.class)).as("no default: no table rewrite").isNull();
     }
+
+    /// V51 = Go 139: an application's bindings to the platform's events that are not allowed move to
+    /// the archive under the reason an operator reads; the allowed codes, its own events, a console
+    /// subscription and the platform's own keep theirs. Run twice; the counts are the report.
+    @Test
+    void v51MovesAnApplicationsPlatformBindingsToTheArchive() throws Exception {
+        DSLContext db = DSL.using(TestPg.dataSource(), SQLDialect.POSTGRES);
+        String[][] subs = {
+                {"sub_v51app000001", "orders", "API"},
+                {"sub_v51fn0000001", "orders", "FUNCTION"},
+                {"sub_v51console01", null, "UI"},
+                {"sub_v51platform1", "platform", "API"}};
+        for (String[] s : subs) {
+            db.execute("INSERT INTO msg_subscriptions (id, code, name, target, status, mode, source, application_code) "
+                    + "VALUES (?, ?, ?, 'https://v51.test/hook', 'ACTIVE', 'NEXT_ON_ERROR', ?, ?)", s[0], s[0], s[0], s[2], s[1]);
+        }
+        bind(db, "sub_v51app000001", "platform:admin:client:*", "platform:admin:user:created",
+                "platform:lifecycle:client:changed", "platform:iam:field-worker:suspended", "orders:sales:order:created");
+        bind(db, "sub_v51fn0000001", "platform:iam:*:*");
+        bind(db, "sub_v51console01", "platform:admin:client:*");
+        bind(db, "sub_v51platform1", "platform:admin:client:*");
+
+        String sql = migrationSql("V51__platform_event_bindings.sql");
+        db.execute(sql);
+        db.execute(sql);
+
+        assertThat(bindings(db, "sub_v51app000001")).containsExactly("orders:sales:order:created",
+                "platform:iam:field-worker:suspended", "platform:lifecycle:client:changed");
+        assertThat(bindings(db, "sub_v51fn0000001")).as("a function's wildcard over the platform's events goes").isEmpty();
+        assertThat(bindings(db, "sub_v51console01")).as("a console subscription is not touched").containsExactly("platform:admin:client:*");
+        assertThat(bindings(db, "sub_v51platform1")).as("nor the platform's own").containsExactly("platform:admin:client:*");
+        assertThat(db.fetchCount(DSL.table("msg_subscription_event_types_archive"),
+                DSL.field("archived_reason").eq("139_platform_event_type_not_subscribable")
+                        .and(DSL.field("subscription_id").like("sub_v51%"))))
+                .as("the three removed bindings are the report, once").isEqualTo(3);
+    }
+
+    private static void bind(DSLContext db, String subscriptionId, String... patterns) {
+        for (String p : patterns) {
+            db.execute("INSERT INTO msg_subscription_event_types (subscription_id, event_type_code) VALUES (?, ?)",
+                    subscriptionId, p);
+        }
+    }
+
+    private static java.util.List<String> bindings(DSLContext db, String subscriptionId) {
+        return db.fetch("SELECT event_type_code FROM msg_subscription_event_types WHERE subscription_id = ? "
+                + "ORDER BY event_type_code", subscriptionId).getValues(0, String.class);
+    }
 }

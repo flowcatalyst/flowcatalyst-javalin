@@ -101,13 +101,15 @@ class GoAdoptionTest {
         // applications and the application:deleted schema with its two counts) is data-only and a
         // no-op here: this fixture has no platform config rows and no event types. V49 and V50 (Go 137
         // and 138, the client lifecycle's revision table and msg_events.audience_application_code) are
-        // real changes here: the fixture predates them; their lines are named below.
-        assertThat(result.migrationsExecuted).isEqualTo(49);
+        // real changes here: the fixture predates them; their lines are named below. V51 (Go 139, the
+        // application bindings to the platform's events) is data-only and a no-op here: this fixture
+        // has no subscriptions.
+        assertThat(result.migrationsExecuted).isEqualTo(50);
         assertThat(result.migrations).extracting(m -> m.version)
-                .containsExactly("2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31", "32", "33", "34", "35", "36", "37", "38", "39", "40", "41", "42", "43", "44", "45", "46", "47", "48", "49", "50");
+                .containsExactly("2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31", "32", "33", "34", "35", "36", "37", "38", "39", "40", "41", "42", "43", "44", "45", "46", "47", "48", "49", "50", "51");
 
         MigrationInfo[] applied = Migrator.flyway(ds).info().applied();
-        assertThat(applied).hasSize(50);
+        assertThat(applied).hasSize(51);
         assertThat(applied[0].getVersion().getVersion()).isEqualTo("1");
         assertThat(applied[0].getState()).isEqualTo(MigrationState.BASELINE);
         for (int i = 1; i < applied.length; i++) {
@@ -127,7 +129,7 @@ class GoAdoptionTest {
                 assertThat(rs.getString(1)).isEqualTo("BASELINE");
                 assertThat(rs.getString(2)).isEqualTo("1");
                 assertThat(rs.getBoolean(3)).isTrue();
-                for (int v = 2; v <= 50; v++) {
+                for (int v = 2; v <= 51; v++) {
                     assertThat(rs.next()).isTrue();
                     assertThat(rs.getString(2)).isEqualTo(String.valueOf(v));
                     assertThat(rs.getBoolean(3)).isTrue();

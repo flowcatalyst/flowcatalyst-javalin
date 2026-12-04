@@ -2,6 +2,7 @@ package io.flowcatalyst.stream;
 
 import io.flowcatalyst.db.generated.tables.MsgEvents;
 import io.flowcatalyst.platform.dispatchjob.DispatchJobLifecycle;
+import io.flowcatalyst.platform.subscription.PlatformEvents;
 import io.flowcatalyst.platform.subscription.Subscription;
 import io.flowcatalyst.sdk.tsid.Tsid;
 import io.flowcatalyst.sdk.usecase.jdbc.DbTx;
@@ -177,6 +178,12 @@ public final class FanOut implements Projector.Step {
                 // subscriptions of the application it names (Subscription#matchesAudience).
                 if (!sub.matchesClient(event.clientId()) || !sub.matchesAudience(event.audience())
                         || !sub.matchesEventType(event.type())) {
+                    continue;
+                }
+                // The platform's own events reach an application's subscription only
+                // addressed to it, or when the type is delivered unaddressed (V51 = Go 139,
+                // Go docs/client-lifecycle-spec.md §4.5, PlatformEvents).
+                if (!PlatformEvents.applicationMayReceive(sub.applicationCode(), event.type(), event.audience())) {
                     continue;
                 }
                 // The raising subscription's queue is copied verbatim onto the job

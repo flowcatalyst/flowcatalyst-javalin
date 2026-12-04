@@ -38,6 +38,7 @@ import io.flowcatalyst.platform.shared.auth.Scope;
 import io.flowcatalyst.platform.shared.json.Json;
 import io.flowcatalyst.platform.shared.platformsink.PlatformSink;
 import io.flowcatalyst.platform.subscription.EventTypeBinding;
+import io.flowcatalyst.platform.subscription.PlatformEvents;
 import io.flowcatalyst.platform.subscription.Subscription;
 import io.flowcatalyst.platform.subscription.SubscriptionRepository;
 import io.flowcatalyst.platform.subscription.operations.SubscriptionEvents;
@@ -373,6 +374,21 @@ class FunctionTriggerSyncTest {
         assertThatThrownBy(() -> publish(f.address(), "t1", m))
                 .isInstanceOf(UseCaseException.class)
                 .extracting(e -> ((UseCaseException) e).code()).isEqualTo("EVENT_TYPE_NOT_FOUND");
+        assertThat(versions.listByFunction(f.id())).as("publish must persist nothing on failure").isEmpty();
+    }
+
+    /// V51 = Go 139, Go `docs/client-lifecycle-spec.md` §4.5: a function is its application's and
+    /// binds the platform's own events only by the allowed codes, as the subscription sync does.
+    /// Mutant: drop `checkPlatformEvent` from `checkPublish`; the type is then reported as not found.
+    @Test
+    void publishRejectsASubscriptionToThePlatformsEventsAndPersistsNothing() {
+        String appId = persistApplication("t1p");
+        Function f = createFunction(appId, new FunctionOwner.Platform());
+        JsonNode m = manifest("default", false, null, List.of(sub("platform:admin:client:suspended", "/events/a")), List.of());
+
+        assertThatThrownBy(() -> publish(f.address(), "t1p", m))
+                .isInstanceOf(UseCaseException.class)
+                .extracting(e -> ((UseCaseException) e).code()).isEqualTo(PlatformEvents.NOT_SUBSCRIBABLE);
         assertThat(versions.listByFunction(f.id())).as("publish must persist nothing on failure").isEmpty();
     }
 

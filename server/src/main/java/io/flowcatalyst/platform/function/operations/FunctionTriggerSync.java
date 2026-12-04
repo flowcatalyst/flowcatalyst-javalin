@@ -35,6 +35,7 @@ import io.flowcatalyst.platform.scheduledjob.operations.ScheduledJobEvents;
 import io.flowcatalyst.platform.serviceaccount.OutboundCredentials;
 import io.flowcatalyst.platform.serviceaccount.ServiceAccountRepository;
 import io.flowcatalyst.platform.subscription.EventTypeBinding;
+import io.flowcatalyst.platform.subscription.PlatformEvents;
 import io.flowcatalyst.platform.subscription.Subscription;
 import io.flowcatalyst.platform.subscription.SubscriptionRepository;
 import io.flowcatalyst.platform.subscription.operations.SubscriptionEvents;
@@ -155,6 +156,7 @@ public final class FunctionTriggerSync implements TriggerSync {
         List<UseCaseError> errors = new ArrayList<>();
 
         for (Manifest.SubscriptionSpec spec : manifest.subscriptions()) {
+            checkPlatformEvent(function, spec).ifPresent(errors::add);
             checkEventType(spec).ifPresent(errors::add);
         }
 
@@ -175,6 +177,19 @@ public final class FunctionTriggerSync implements TriggerSync {
         // promote — nothing is written here, same as every other onPublish check.
         errors.addAll(checkPublicRoutes(function, manifest));
         return errors;
+    }
+
+    /// A function is its application's: it binds the platform's own events only by
+    /// the allowed codes, as the subscription sync does (V51 = Go 139, Go
+    /// `docs/client-lifecycle-spec.md` §4.5, [PlatformEvents]).
+    private Optional<UseCaseError> checkPlatformEvent(Function function, Manifest.SubscriptionSpec spec) {
+        try {
+            PlatformEvents.checkBinding(applicationCodeOf(function), "function " + function.address().render(),
+                    spec.eventType());
+            return Optional.empty();
+        } catch (UseCaseException e) {
+            return Optional.of(e.error());
+        }
     }
 
     private Optional<UseCaseError> checkEventType(Manifest.SubscriptionSpec spec) {

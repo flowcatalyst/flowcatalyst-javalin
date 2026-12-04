@@ -245,6 +245,44 @@ class FanOutTest {
                 .containsExactlyInAnyOrder(ownSub, otherSub, wildSub, consoleSub);
     }
 
+    @Test
+    @DisplayName("the platform's events reach an application's subscription only addressed, or as a field revocation")
+    void platformEventsReachAnApplicationOnlyAsAllowed() {
+        // V51 = Go 139, Go docs/client-lifecycle-spec.md §4.5, Go fan_out_audience_pg_test.go.
+        // Mutant: drop PlatformEvents.applicationMayReceive from FanOut's match; the application's
+        // subscriptions then receive the client's suspension.
+        String app = "pev-app-" + RUN;
+        String appSub = StreamFixture.subscription("pev-app", "https://example.test/hook", DispatchMode.IMMEDIATE, null,
+                "platform:admin:client:*", "platform:iam:field-worker:suspended", "platform:lifecycle:client:changed");
+        String wildSub = StreamFixture.subscription("pev-wild", "https://example.test/hook", DispatchMode.IMMEDIATE, null,
+                "*:*:*:*");
+        String consoleSub = StreamFixture.subscription("pev-console", "https://example.test/hook", DispatchMode.IMMEDIATE,
+                null, "platform:admin:client:*");
+        String platformSub = StreamFixture.subscription("pev-platform", "https://example.test/hook",
+                DispatchMode.IMMEDIATE, null, "platform:admin:client:*");
+        DB.update(MSG_SUBSCRIPTIONS).set(MSG_SUBSCRIPTIONS.APPLICATION_CODE, app)
+                .where(MSG_SUBSCRIPTIONS.ID.in(appSub, wildSub)).execute();
+        DB.update(MSG_SUBSCRIPTIONS).set(MSG_SUBSCRIPTIONS.APPLICATION_CODE, "platform")
+                .where(MSG_SUBSCRIPTIONS.ID.eq(platformSub)).execute();
+
+        String suspended = StreamFixture.event("platform:admin:client:suspended", "platform:admin", null, "{}", null,
+                null, null, Instant.now());
+        String revoked = StreamFixture.event("platform:iam:field-worker:suspended", "platform:field", null, "{}", null,
+                null, null, Instant.now());
+        String changed = StreamFixture.event("platform:lifecycle:client:changed", "platform:lifecycle", null, "{}", null,
+                null, null, Instant.now());
+        DB.update(MSG_EVENTS).set(MSG_EVENTS.AUDIENCE_APPLICATION_CODE, app).where(MSG_EVENTS.ID.eq(changed)).execute();
+
+        fanOut(fixed(appSub, wildSub, consoleSub, platformSub)).step(BIG_BATCH);
+
+        assertThat(subscriptionsReached(suspended)).as("a client's suspension reaches the console's and the platform's only")
+                .containsExactlyInAnyOrder(consoleSub, platformSub);
+        assertThat(subscriptionsReached(revoked)).as("a field revocation is delivered unaddressed to the application")
+                .containsExactlyInAnyOrder(appSub, wildSub);
+        assertThat(subscriptionsReached(changed)).as("the announcement addressed to the application reaches it")
+                .containsExactlyInAnyOrder(appSub, wildSub);
+    }
+
     private static List<String> subscriptionsReached(String eventId) {
         return DB.select(MSG_DISPATCH_JOBS.SUBSCRIPTION_ID).from(MSG_DISPATCH_JOBS)
                 .where(MSG_DISPATCH_JOBS.EVENT_ID.eq(eventId)).fetch(MSG_DISPATCH_JOBS.SUBSCRIPTION_ID);
