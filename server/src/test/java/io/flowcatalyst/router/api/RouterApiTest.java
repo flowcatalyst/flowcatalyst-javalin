@@ -43,6 +43,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
@@ -1240,7 +1241,7 @@ class RouterApiTest {
         assertThat(body.isArray()).isTrue();
         var row = findRow(body, "POOL-A", group);
         assertThat(row).as("the freshly flushed group must be listed").isNotNull();
-        assertThat(Instant.parse(row.get("suppressedUntil").asText())).isEqualTo(expiry);
+        assertThat(Instant.parse(row.get("suppressedUntil").asText())).isEqualTo(expiry.truncatedTo(ChronoUnit.MICROS));
 
         poolA.flushRegistry().clear(group); // leave the shared pool clean for later tests
     }
@@ -1365,7 +1366,7 @@ class RouterApiTest {
 
             var afterFlush = json(isolatedHttp.get("/router/monitoring/blocked-groups"));
             var betaAfterFlush = findRow(afterFlush, "BLOCKED-POOL", "beta");
-            assertThat(Instant.parse(betaAfterFlush.get("suppressedUntil").asText())).isEqualTo(expiry);
+            assertThat(Instant.parse(betaAfterFlush.get("suppressedUntil").asText())).isEqualTo(expiry.truncatedTo(ChronoUnit.MICROS));
         } finally {
             gate.countDown();
             pool.close();

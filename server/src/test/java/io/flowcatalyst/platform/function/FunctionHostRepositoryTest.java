@@ -11,6 +11,7 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
@@ -46,7 +47,7 @@ class FunctionHostRepositoryTest {
     void registerHeartbeatAndFindRoundTrip() {
         DnsLabel pool = new DnsLabel("pool-" + RUN + "-" + fresh());
         String id = "host-" + RUN + "-" + fresh();
-        Instant startedAt = Instant.now();
+        Instant startedAt = Instant.now().truncatedTo(ChronoUnit.MICROS);
         FunctionHost host = FunctionHost.register(id, pool, startedAt);
         persist(host);
 
@@ -67,7 +68,7 @@ class FunctionHostRepositoryTest {
         assertThat(reloadedAgain.state()).isEqualTo(FunctionHost.HostState.DRAINING);
         assertThat(reloadedAgain.pool()).as("pool never changes").isEqualTo(pool);
         assertThat(reloadedAgain.startedAt()).as("started_at is insert-only")
-                .isEqualTo(startedAt.truncatedTo(java.time.temporal.ChronoUnit.MICROS));
+                .isEqualTo(startedAt);
         assertThat(reloadedAgain.loaded()).hasSize(2);
         assertThat(reloadedAgain.loaded()).anySatisfy(lv -> {
             assertThat(lv.version()).isEqualTo(3);

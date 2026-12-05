@@ -49,9 +49,10 @@ test.describe("identity", () => {
         // Reloaded proof: navigate away to the list and back.
         await adminPage.goto("/identity/service-accounts");
         await adminPage.getByText(name).click();
-        // Exact match: `name` itself contains `code` as a substring, so a
-        // loose text match would also hit the name span.
-        await expect(adminPage.getByText(code, { exact: true })).toBeVisible();
+        // Scoped to the drawer subtitle — the list row underneath the open
+        // drawer (and the drawer's Code detail field) also render `code`,
+        // so a bare getByText(code, { exact: true }) is a strict-mode violation.
+        await expect(adminPage.locator(".entity-drawer-subtitle")).toHaveText(code);
         // The secret is never shown again — the detail view only offers to
         // regenerate it, never displays the one just created.
         await expect(adminPage.getByText(clientSecret!)).toHaveCount(0);

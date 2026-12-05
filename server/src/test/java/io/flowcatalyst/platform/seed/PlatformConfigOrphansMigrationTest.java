@@ -51,7 +51,7 @@ class PlatformConfigOrphansMigrationTest {
     /// The schema V48 writes is the seed's, and the one it replaces is what every seed before it wrote.
     @Test
     void theNewSchemaIsTheSeedsAndTheOldOneWhatTheSeedWrote() throws Exception {
-        var m = Pattern.compile("SET schema_content = '([^']+)'::jsonb[\\s\\S]*?AND sv.schema_content = '([^']+)'::jsonb")
+        var m = Pattern.compile("SET schema_content = '([^']+)'::jsonb[\\s\\S]*?AND sv.schema_content::jsonb = '([^']+)'::jsonb")
                 .matcher(migrationSql());
         assertThat(m.find()).isTrue();
         assertThat(tree(m.group(1))).isEqualTo(PlatformEventSchemas.all().get("platform:iam:application:deleted"));

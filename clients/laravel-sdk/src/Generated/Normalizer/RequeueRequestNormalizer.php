@@ -43,6 +43,7 @@ class RequeueRequestNormalizer implements DenormalizerInterface, NormalizerInter
         }
         elseif (\array_key_exists('$schema', $data) && $data['$schema'] === null) {
             $object->setDollarSchema(null);
+            unset($data['$schema']);
         }
         if (\array_key_exists('ids', $data) && $data['ids'] !== null) {
             $values = [];
@@ -54,6 +55,7 @@ class RequeueRequestNormalizer implements DenormalizerInterface, NormalizerInter
         }
         elseif (\array_key_exists('ids', $data) && $data['ids'] === null) {
             $object->setIds(null);
+            unset($data['ids']);
         }
         foreach ($data as $key => $value_1) {
             if (preg_match('/.*/', (string) $key)) {
@@ -70,7 +72,7 @@ class RequeueRequestNormalizer implements DenormalizerInterface, NormalizerInter
             $values[] = $value;
         }
         $dataArray['ids'] = $values;
-        foreach ($data as $key => $value_1) {
+        foreach ($data->additionalPropertyEntries() as $key => $value_1) {
             if (preg_match('/.*/', (string) $key)) {
                 $dataArray[$key] = $value_1;
             }

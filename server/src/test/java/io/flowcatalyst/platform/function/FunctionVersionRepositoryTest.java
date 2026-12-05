@@ -11,6 +11,7 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -130,7 +131,7 @@ class FunctionVersionRepositoryTest {
             return null;
         });
 
-        Instant readyAt = Instant.now().plusSeconds(30);
+        Instant readyAt = Instant.now().plusSeconds(30).truncatedTo(ChronoUnit.MICROS);
         FunctionVersion copy = new FunctionVersion(original.id(), original.functionId(), original.version(),
                 "oci://DIFFERENT", digest("d"), null, null, null, manifest(),
                 new FunctionVersion.VersionState.Ready(readyAt), original.publishedBy(), original.publishedAt());
@@ -156,7 +157,7 @@ class FunctionVersionRepositoryTest {
             REPO.persist(published, tx.dbTx());
             return null;
         });
-        Instant readyAt = Instant.now().plusSeconds(10);
+        Instant readyAt = Instant.now().plusSeconds(10).truncatedTo(ChronoUnit.MICROS);
         FunctionVersion ready = published.markReady(readyAt);
         UOW.inTransaction(tx -> {
             REPO.persist(ready, tx.dbTx());
@@ -172,7 +173,7 @@ class FunctionVersionRepositoryTest {
 
         Instant rawReadyAt = rawReadyAt(published.id());
         assertThat(rawReadyAt).as("ready_at column preserved through the retire update")
-                .isEqualTo(readyAt.truncatedTo(java.time.temporal.ChronoUnit.MICROS));
+                .isEqualTo(readyAt);
     }
 
     private static Instant rawReadyAt(String versionId) {

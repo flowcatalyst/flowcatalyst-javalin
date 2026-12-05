@@ -2,8 +2,11 @@
 
 namespace FlowCatalyst\Generated\Model;
 
-class CreateSubscriptionRequest extends \ArrayObject
+use FlowCatalyst\Generated\Runtime\AdditionalAndPatternProperties;
+use FlowCatalyst\Generated\Runtime\AdditionalPropertiesInterface;
+class CreateSubscriptionRequest implements AdditionalPropertiesInterface
 {
+    use AdditionalAndPatternProperties;
     /**
      * @var array
      */
@@ -22,6 +25,12 @@ class CreateSubscriptionRequest extends \ArrayObject
      * @var string|null
      */
     protected $clientId;
+    /**
+     * Subscribes to client-scoped event types. Omitted means false.
+     *
+     * @var bool|null
+     */
+    protected $clientScoped;
     /**
      * @var string|null
      */
@@ -85,6 +94,12 @@ class CreateSubscriptionRequest extends \ArrayObject
      */
     protected $queue;
     /**
+     * Orders this subscription's dispatch jobs within a message group, lower first. Omitted means 99. Not negative.
+     *
+     * @var int|null
+     */
+    protected $sequence;
+    /**
      * @var string|null
      */
     protected $serviceAccountId;
@@ -130,6 +145,28 @@ class CreateSubscriptionRequest extends \ArrayObject
     {
         $this->initialized['clientId'] = true;
         $this->clientId = $clientId;
+        return $this;
+    }
+    /**
+     * Subscribes to client-scoped event types. Omitted means false.
+     *
+     * @return bool|null
+     */
+    public function getClientScoped(): ?bool
+    {
+        return $this->clientScoped;
+    }
+    /**
+     * Subscribes to client-scoped event types. Omitted means false.
+     *
+     * @param bool|null $clientScoped
+     *
+     * @return self
+     */
+    public function setClientScoped(?bool $clientScoped): self
+    {
+        $this->initialized['clientScoped'] = true;
+        $this->clientScoped = $clientScoped;
         return $this;
     }
     /**
@@ -397,6 +434,28 @@ class CreateSubscriptionRequest extends \ArrayObject
         return $this;
     }
     /**
+     * Orders this subscription's dispatch jobs within a message group, lower first. Omitted means 99. Not negative.
+     *
+     * @return int|null
+     */
+    public function getSequence(): ?int
+    {
+        return $this->sequence;
+    }
+    /**
+     * Orders this subscription's dispatch jobs within a message group, lower first. Omitted means 99. Not negative.
+     *
+     * @param int|null $sequence
+     *
+     * @return self
+     */
+    public function setSequence(?int $sequence): self
+    {
+        $this->initialized['sequence'] = true;
+        $this->sequence = $sequence;
+        return $this;
+    }
+    /**
      * @return string|null
      */
     public function getServiceAccountId(): ?string
@@ -431,5 +490,9 @@ class CreateSubscriptionRequest extends \ArrayObject
         $this->initialized['timeoutSeconds'] = true;
         $this->timeoutSeconds = $timeoutSeconds;
         return $this;
+    }
+    public function definedProperties(): array
+    {
+        return ['dollarSchema' => ['$schema', 'getDollarSchema', 'setDollarSchema'], 'clientId' => ['clientId', 'getClientId', 'setClientId'], 'clientScoped' => ['clientScoped', 'getClientScoped', 'setClientScoped'], 'code' => ['code', 'getCode', 'setCode'], 'connectionId' => ['connectionId', 'getConnectionId', 'setConnectionId'], 'customConfig' => ['customConfig', 'getCustomConfig', 'setCustomConfig'], 'dataOnly' => ['dataOnly', 'getDataOnly', 'setDataOnly'], 'delaySeconds' => ['delaySeconds', 'getDelaySeconds', 'setDelaySeconds'], 'description' => ['description', 'getDescription', 'setDescription'], 'dispatchPoolId' => ['dispatchPoolId', 'getDispatchPoolId', 'setDispatchPoolId'], 'endpoint' => ['endpoint', 'getEndpoint', 'setEndpoint'], 'eventTypes' => ['eventTypes', 'getEventTypes', 'setEventTypes'], 'maxAgeSeconds' => ['maxAgeSeconds', 'getMaxAgeSeconds', 'setMaxAgeSeconds'], 'maxRetries' => ['maxRetries', 'getMaxRetries', 'setMaxRetries'], 'mode' => ['mode', 'getMode', 'setMode'], 'name' => ['name', 'getName', 'setName'], 'queue' => ['queue', 'getQueue', 'setQueue'], 'sequence' => ['sequence', 'getSequence', 'setSequence'], 'serviceAccountId' => ['serviceAccountId', 'getServiceAccountId', 'setServiceAccountId'], 'timeoutSeconds' => ['timeoutSeconds', 'getTimeoutSeconds', 'setTimeoutSeconds']];
     }
 }

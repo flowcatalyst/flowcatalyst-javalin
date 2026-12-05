@@ -150,15 +150,18 @@ jobs:
         run: docker rm -f fc || true
 
   native:
-    name: native-image (${{ matrix.os }})
+    name: native-image (${{ matrix.binary }}, ${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 70
     strategy:
       fail-fast: false
       matrix:
         # ubuntu-latest = amd64; ubuntu-24.04-arm = arm64 (free for public repositories);
         # macos-latest = Apple silicon, the platform proven by hand.
+        # Split fc-server and fcdev into parallel matrix entries so macos-latest
+        # does not hit the 45-minute timeout building both sequentially.
         os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest]
+        binary: [fc-server, fcdev]
     steps:
       - uses: actions/checkout@v4
       - uses: graalvm/setup-graalvm@v1
@@ -167,12 +170,15 @@ jobs:
           distribution: graalvm
           cache: maven
       - name: Build fc-server native binary
+        if: matrix.binary == 'fc-server'
         run: mvn -B -q -DskipTests -pl server -am -Pnative package
       - name: Size
+        if: matrix.binary == 'fc-server'
         run: ls -la server/target/fc-server
       # Same probe as the image job: router-only, no database. The binary must answer
       # /health with the stamped version (STATUS: -Dfc.version + build-time Version init).
       - name: Start router-only and probe /health
+        if: matrix.binary == 'fc-server'
         run: |
           FC_PLATFORM_ENABLED=false FC_API_PORT=18081 FC_METRICS_PORT=19091 server/target/fc-server > native.log 2>&1 &
           pid=$!
@@ -183,7 +189,8 @@ jobs:
           kill $pid || true
           cat native.log
           [ "${ok:-}" = 1 ] || { echo "native binary never answered /health"; exit 1; }
-      - uses: actions/upload-artifact@v4
+      - if: matrix.binary == 'fc-server'
+        uses: actions/upload-artifact@v4
         with:
           name: fc-server-native-${{ matrix.os }}
           path: server/target/fc-server
@@ -191,12 +198,16 @@ jobs:
       # "native binary"); a full start/init would need the embedded Postgres binary
       # downloaded first, so --version is the CI-cheap proof the image links and runs.
       - name: Build fcdev native binary
+        if: matrix.binary == 'fcdev'
         run: mvn -B -q -DskipTests -pl fcdev -am -Pnative package
       - name: Size
+        if: matrix.binary == 'fcdev'
         run: ls -la fcdev/target/fcdev
       - name: Probe fcdev --version
+        if: matrix.binary == 'fcdev'
         run: fcdev/target/fcdev --version
-      - uses: actions/upload-artifact@v4
+      - if: matrix.binary == 'fcdev'
+        uses: actions/upload-artifact@v4
         with:
           name: fcdev-native-${{ matrix.os }}
           path: fcdev/target/fcdev
@@ -205,6 +216,9 @@ jobs:
     name: Go/Java parity corpus
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    # The Java platform port is paused (docs/go-mirror/2026-11-22-pause-and-decisions.md);
+    # keep running the corpus against Go main and uploading the report as advisory.
+    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - name: Check out the Go reference (read-only)
@@ -287,6 +301,9 @@ jobs:
       - name: Runner unit tests
         working-directory: e2e
         run: pnpm test:unit
+      # functions.spec.ts publishes examples/function-hello's shrunk jar (opt-in profile `examples`).
+      - name: Build sample function jars
+        run: mvn -q -B -Pexamples -pl examples/function-hello,examples/function-subscription-test -am verify -Dtest='ShrunkJarTest' -Dsurefire.failIfNoSpecifiedTests=false
       # The runner builds the Java fcdev itself (mvn -pl fcdev -am package -DskipTests) and
       # starts it on a fresh embedded Postgres; the embedded SPA is the committed copy
       # (server/src/main/resources/frontend, refreshed with tools/sync-frontend.sh).

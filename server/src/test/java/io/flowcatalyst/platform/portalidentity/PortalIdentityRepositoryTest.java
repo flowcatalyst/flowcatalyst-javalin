@@ -83,9 +83,13 @@ class PortalIdentityRepositoryTest {
         PortalIdentity p = PortalIdentity.create(clientId, "Find.Me@Example.com", "Findable", PortalIdentitySource.INVITE);
         persist(p);
 
-        assertThat(repo.findById(p.id())).contains(p);
-        assertThat(repo.findByClientAndEmail(clientId, "FIND.ME@EXAMPLE.COM")).contains(p);
-        assertThat(repo.findByClientAndEmail(clientId, "  find.me@example.com  ")).contains(p);
+        PortalIdentity stored = repo.findById(p.id()).orElseThrow();
+        assertThat(stored)
+                .usingRecursiveComparison()
+                .withEqualsForType((a, b) -> Duration.between(a, b).abs().compareTo(Duration.of(1, ChronoUnit.MICROS)) <= 0, Instant.class)
+                .isEqualTo(p);
+        assertThat(repo.findByClientAndEmail(clientId, "FIND.ME@EXAMPLE.COM")).contains(stored);
+        assertThat(repo.findByClientAndEmail(clientId, "  find.me@example.com  ")).contains(stored);
         assertThat(repo.findById("ptu_doesnotexist1")).isEmpty();
     }
 
@@ -133,7 +137,8 @@ class PortalIdentityRepositoryTest {
         assertThat(reloaded.id()).as("id kept from the original row").isEqualTo(original.id());
         assertThat(reloaded.source()).as("source kept from the original row").isEqualTo(PortalIdentitySource.INVITE);
         assertThat(reloaded.passwordHash()).as("password kept from the original row").isEqualTo("hash-original");
-        assertThat(reloaded.createdAt()).as("created_at kept from the original row").isEqualTo(original.createdAt());
+        assertThat(reloaded.createdAt()).as("created_at kept from the original row")
+                .isCloseTo(original.createdAt(), within(1, ChronoUnit.MICROS));
         // The columns the upsert DOES own take the new values.
         assertThat(reloaded.name()).isEqualTo("New Name");
         assertThat(reloaded.status()).isEqualTo(PortalIdentityStatus.DISABLED);

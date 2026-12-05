@@ -64,7 +64,7 @@ public final class JavaSide implements Side {
         env.put("FC_PLATFORM_ENABLED", "true");
         env.put("FC_JWT_ISSUER", baseUrl);
         env.put("FC_EXTERNAL_BASE_URL", baseUrl);
-        env.put("FC_WEBAUTHN_ORIGINS", baseUrl);
+        env.put("FC_WEBAUTHN_ORIGINS", "http://localhost:" + port);
 
         // The four per-group pools a real boot opens (admission.md §11.7),
         // sized from the same budget Main uses; migration and seeding run on

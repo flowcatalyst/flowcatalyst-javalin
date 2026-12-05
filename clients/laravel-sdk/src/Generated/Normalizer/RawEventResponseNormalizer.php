@@ -37,6 +37,12 @@ class RawEventResponseNormalizer implements DenormalizerInterface, NormalizerInt
         if (isset($data['$recursiveRef'])) {
             return new Reference($data['$recursiveRef'], $context['document-origin']);
         }
+        if (\array_key_exists('dataOffloaded', $data) && \is_int($data['dataOffloaded'])) {
+            $data['dataOffloaded'] = (bool) $data['dataOffloaded'];
+        }
+        if (\array_key_exists('dataUnavailable', $data) && \is_int($data['dataUnavailable'])) {
+            $data['dataUnavailable'] = (bool) $data['dataUnavailable'];
+        }
         if (\array_key_exists('$schema', $data) && $data['$schema'] !== null) {
             $object->setDollarSchema($data['$schema']);
         }
@@ -76,6 +82,24 @@ class RawEventResponseNormalizer implements DenormalizerInterface, NormalizerInt
         }
         elseif (\array_key_exists('data', $data) && $data['data'] === null) {
             $object->setData(null);
+        }
+        if (\array_key_exists('dataOffloaded', $data) && $data['dataOffloaded'] !== null) {
+            $object->setDataOffloaded($data['dataOffloaded']);
+        }
+        elseif (\array_key_exists('dataOffloaded', $data) && $data['dataOffloaded'] === null) {
+            $object->setDataOffloaded(null);
+        }
+        if (\array_key_exists('dataSize', $data) && $data['dataSize'] !== null) {
+            $object->setDataSize($data['dataSize']);
+        }
+        elseif (\array_key_exists('dataSize', $data) && $data['dataSize'] === null) {
+            $object->setDataSize(null);
+        }
+        if (\array_key_exists('dataUnavailable', $data) && $data['dataUnavailable'] !== null) {
+            $object->setDataUnavailable($data['dataUnavailable']);
+        }
+        elseif (\array_key_exists('dataUnavailable', $data) && $data['dataUnavailable'] === null) {
+            $object->setDataUnavailable(null);
         }
         if (\array_key_exists('deduplicationId', $data) && $data['deduplicationId'] !== null) {
             $object->setDeduplicationId($data['deduplicationId']);
@@ -120,7 +144,19 @@ class RawEventResponseNormalizer implements DenormalizerInterface, NormalizerInt
             $object->setSubject(null);
         }
         if (\array_key_exists('time', $data) && $data['time'] !== null) {
-            $object->setTime(\DateTime::createFromFormat('Y-m-d\TH:i:sP', $data['time']));
+            $date = \DateTime::createFromFormat('Y-m-d\TH:i:sP', $data['time']);
+            if (false === $date) {
+                if (is_string($data['time']) and 1 === preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/', $data['time'])) {
+                    try {
+                        $date = new \DateTime($data['time']);
+                    } catch (\Exception) {
+                        throw new \FlowCatalyst\Generated\Runtime\Normalizer\InvalidDateException($data['time'], 'Y-m-d\TH:i:sP');
+                    }
+                } else {
+                    throw new \FlowCatalyst\Generated\Runtime\Normalizer\InvalidDateException($data['time'], 'Y-m-d\TH:i:sP');
+                }
+            }
+            $object->setTime($date);
         }
         elseif (\array_key_exists('time', $data) && $data['time'] === null) {
             $object->setTime(null);
@@ -139,7 +175,7 @@ class RawEventResponseNormalizer implements DenormalizerInterface, NormalizerInt
         if ($data->isInitialized('contextData') && null !== $data->getContextData()) {
             $values = [];
             foreach ($data->getContextData() as $value) {
-                $values[] = $this->normalizer->normalize($value, 'json', $context);
+                $values[] = $value === null ? null : new \FlowCatalyst\Generated\Runtime\JsonObject($this->normalizer->normalize($value, 'json', $context));
             }
             $dataArray['contextData'] = $values;
         }
@@ -148,6 +184,15 @@ class RawEventResponseNormalizer implements DenormalizerInterface, NormalizerInt
         }
         if ($data->isInitialized('data') && null !== $data->getData()) {
             $dataArray['data'] = $data->getData();
+        }
+        if ($data->isInitialized('dataOffloaded') && null !== $data->getDataOffloaded()) {
+            $dataArray['dataOffloaded'] = $data->getDataOffloaded();
+        }
+        if ($data->isInitialized('dataSize') && null !== $data->getDataSize()) {
+            $dataArray['dataSize'] = $data->getDataSize();
+        }
+        if ($data->isInitialized('dataUnavailable') && null !== $data->getDataUnavailable()) {
+            $dataArray['dataUnavailable'] = $data->getDataUnavailable();
         }
         if ($data->isInitialized('deduplicationId') && null !== $data->getDeduplicationId()) {
             $dataArray['deduplicationId'] = $data->getDeduplicationId();

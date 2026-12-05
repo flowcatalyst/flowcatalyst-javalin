@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 
 import static io.flowcatalyst.db.generated.Tables.MSG_DISPATCH_JOBS;
@@ -238,7 +239,7 @@ class DispatchJobRepositoryTest {
     @Test
     void attemptsReadOldestFirstWithSuccessDerivedFromStatus() {
         String id = seedWriteRow(Seed.of(code("attempts")));
-        Instant t0 = Instant.now().minusSeconds(30);
+        Instant t0 = Instant.now().minusSeconds(30).truncatedTo(ChronoUnit.MICROS);
         seedAttempt(id, 2, true, 200, null, null, t0.plusSeconds(10));
         seedAttempt(id, 1, false, 503, "upstream down", "HTTP_ERROR", t0);
 

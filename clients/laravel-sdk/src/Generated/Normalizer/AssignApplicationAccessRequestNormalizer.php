@@ -46,6 +46,7 @@ class AssignApplicationAccessRequestNormalizer implements DenormalizerInterface,
         }
         elseif (\array_key_exists('$schema', $data) && $data['$schema'] === null) {
             $object->setDollarSchema(null);
+            unset($data['$schema']);
         }
         if (\array_key_exists('allApplications', $data) && $data['allApplications'] !== null) {
             $object->setAllApplications($data['allApplications']);
@@ -53,6 +54,7 @@ class AssignApplicationAccessRequestNormalizer implements DenormalizerInterface,
         }
         elseif (\array_key_exists('allApplications', $data) && $data['allApplications'] === null) {
             $object->setAllApplications(null);
+            unset($data['allApplications']);
         }
         if (\array_key_exists('applicationIds', $data) && $data['applicationIds'] !== null) {
             $values = [];
@@ -64,6 +66,7 @@ class AssignApplicationAccessRequestNormalizer implements DenormalizerInterface,
         }
         elseif (\array_key_exists('applicationIds', $data) && $data['applicationIds'] === null) {
             $object->setApplicationIds(null);
+            unset($data['applicationIds']);
         }
         foreach ($data as $key => $value_1) {
             if (preg_match('/.*/', (string) $key)) {
@@ -83,7 +86,7 @@ class AssignApplicationAccessRequestNormalizer implements DenormalizerInterface,
             $values[] = $value;
         }
         $dataArray['applicationIds'] = $values;
-        foreach ($data as $key => $value_1) {
+        foreach ($data->additionalPropertyEntries() as $key => $value_1) {
             if (preg_match('/.*/', (string) $key)) {
                 $dataArray[$key] = $value_1;
             }

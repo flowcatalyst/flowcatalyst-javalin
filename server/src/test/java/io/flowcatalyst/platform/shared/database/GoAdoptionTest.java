@@ -497,4 +497,38 @@ class GoAdoptionTest {
 
         assertThat(Migrator.migrate(ds).migrationsExecuted).isZero();
     }
+
+    /// Newer Go databases store `msg_event_type_spec_versions.schema_content` as `json`
+    /// rather than `jsonb`. V25, V27, V39 and V48 compare it against seeded schemas and must
+    /// cast to `jsonb` so adoption succeeds on both `json` and `jsonb` columns (and updates
+    /// matching rows rather than throwing `operator does not exist: json = jsonb`).
+    @Test
+    void goDatabaseWithJsonSchemaContentCompletesSchemaUpdateMigrations() throws Exception {
+        DataSource ds = TestPg.newDatabase("go_adoption_json_schema");
+        GoSchema.load(ds);
+        try (Connection c = ds.getConnection(); Statement st = c.createStatement()) {
+            st.execute("ALTER TABLE msg_event_type_spec_versions ALTER COLUMN schema_content TYPE json USING schema_content::json");
+            st.execute("INSERT INTO public.goose_db_version (version_id, is_applied) VALUES (0, true)");
+            st.execute("INSERT INTO public.goose_db_version (version_id, is_applied) VALUES (57, true)");
+            // Seed one row matching V25's old schema so the UPDATE actually writes into the `json` column.
+            st.execute("""
+                    INSERT INTO msg_event_types (id, code, name, application, subdomain, aggregate, status, source, created_at, updated_at)
+                    VALUES ('evt_v25jsontest01', 'platform:iam:client:activated', 'Client Activated', 'platform', 'iam', 'client', 'CURRENT', 'API', NOW(), NOW())""");
+            st.execute("""
+                    INSERT INTO msg_event_type_spec_versions (id, event_type_id, version, mime_type, schema_type, status, schema_content, created_at, updated_at)
+                    VALUES ('sv_v25jsontest001', 'evt_v25jsontest01', '1.0', 'application/json', 'JSON_SCHEMA', 'CURRENT',
+                            '{"$schema":"http://json-schema.org/draft-07/schema#","additionalProperties":false,"properties":{"clientId":{"type":"string"},"previousStatus":{"type":"string"}},"required":["clientId","previousStatus"],"type":"object"}'::json,
+                            NOW(), NOW())""");
+        }
+
+        MigrateResult result = Migrator.migrate(ds);
+        assertThat(result.success).isTrue();
+        assertThat(result.migrations).extracting(m -> m.version).contains("25", "27", "39", "48");
+
+        try (Connection c = ds.getConnection(); Statement st = c.createStatement();
+             ResultSet rs = st.executeQuery("SELECT schema_content::text FROM msg_event_type_spec_versions WHERE id = 'sv_v25jsontest001'")) {
+            assertThat(rs.next()).isTrue();
+            assertThat(rs.getString(1)).doesNotContain("previousStatus");
+        }
+    }
 }
