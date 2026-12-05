@@ -23,6 +23,7 @@ export const TOP_ORDER = [
 	"secrets",
 	"db",
 	"httpAllow",
+	"dispatches",
 ] as const;
 
 export const LIMITS_ORDER = ["maxDurationMs", "maxConcurrency", "wasmMemoryMb"];
