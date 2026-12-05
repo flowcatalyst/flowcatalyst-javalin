@@ -782,7 +782,9 @@ class PoolTest {
         mediator.answer("m0", new MediationOutcome.Deferred(200, 600, "come back later"));
         var p = pool(2, 0);
 
+        mediator.block();
         IntStream.range(0, 3).forEach(i -> p.submit(ordered("g", "m" + i, DispatchMode.BLOCK_ON_ERROR)));
+        mediator.unblock();
 
         await(() -> broker.nacked.size() == 3);
         assertThat(mediator.attempts("m0")).isOne();
@@ -813,7 +815,9 @@ class PoolTest {
         try {
             var p = pool(2, 0);
 
+            mediator.block();
             IntStream.range(0, 3).forEach(i -> p.submit(ordered("g", "m" + i, DispatchMode.BLOCK_ON_ERROR)));
+            mediator.unblock();
 
             await(() -> broker.nacked.size() == 3);
             assertThat(captured.list)

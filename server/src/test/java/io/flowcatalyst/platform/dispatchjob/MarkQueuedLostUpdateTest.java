@@ -9,6 +9,7 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.concurrent.CompletableFuture;
 
 import static io.flowcatalyst.platform.dispatchjob.DispatchJobFixture.DS;
@@ -48,13 +49,13 @@ class MarkQueuedLostUpdateTest {
     void aMarkWaitingOnARowLockHeldByAReEnterDoesNotMarkTheNewVersion() throws Exception {
         for (ReEnter how : ReEnter.values()) {
             // the job as the claim read it: PENDING at version V1, an hour ago
-            Instant v1 = Instant.now().minusSeconds(3600);
+            Instant v1 = Instant.now().minusSeconds(3600).truncatedTo(ChronoUnit.MICROS);
             String id = seedWriteRow(Seed.of(code("lostupd")).withStatus("PENDING").withMode("BLOCK_ON_ERROR")
                     .withMessageGroup("lu-" + how).withUpdatedAt(v1));
             Instant created = createdAt(id);
             Instant claimedVersion = updatedAt(id);
 
-            Instant v2 = Instant.now();
+            Instant v2 = Instant.now().truncatedTo(ChronoUnit.MICROS);
             try (Connection a = DS.getConnection()) {
                 a.setAutoCommit(false);
                 try (PreparedStatement ps = a.prepareStatement(how.sql)) {
@@ -73,7 +74,7 @@ class MarkQueuedLostUpdateTest {
                 assertThat(marked).as("%s: a mark for the old version marked the job's NEW version", how).isZero();
             }
             assertThat(status(id)).as("%s: the job must stay PENDING", how).isEqualTo("PENDING");
-            assertThat(updatedAt(id)).as("%s: at the new version", how).isEqualTo(v2.truncatedTo(java.time.temporal.ChronoUnit.MICROS));
+            assertThat(updatedAt(id)).as("%s: at the new version", how).isEqualTo(v2);
         }
     }
 
@@ -82,13 +83,13 @@ class MarkQueuedLostUpdateTest {
     @Test
     void aSweepWaitingOnARowLockDoesNotResetAJobWhoseProcessingAgeWasJustRefreshed() throws Exception {
         String group = "lu-reaper-" + DispatchJobFixture.RUN;
-        Instant old = Instant.now().minusSeconds(3600);
+        Instant old = Instant.now().minusSeconds(3600).truncatedTo(ChronoUnit.MICROS);
         seedWriteRow(Seed.of(code("lureap")).withStatus("FAILED").withMode("BLOCK_ON_ERROR").withMessageGroup(group)
                 .withSequence(1).withUpdatedAt(old));
         String id = seedWriteRow(Seed.of(code("lureap")).withStatus("PROCESSING").withMode("BLOCK_ON_ERROR")
                 .withMessageGroup(group).withSequence(2).withUpdatedAt(old));
         Instant created = createdAt(id);
-        Instant v2 = Instant.now();
+        Instant v2 = Instant.now().truncatedTo(ChronoUnit.MICROS);
         try (Connection a = DS.getConnection()) {
             a.setAutoCommit(false);
             try (PreparedStatement ps = a.prepareStatement("UPDATE msg_dispatch_jobs SET updated_at = ? WHERE id = ? AND created_at = ?")) {
