@@ -2,8 +2,11 @@
 
 namespace FlowCatalyst\Generated\Model;
 
-class UpdateApplicationRequest extends \ArrayObject
+use FlowCatalyst\Generated\Runtime\AdditionalAndPatternProperties;
+use FlowCatalyst\Generated\Runtime\AdditionalPropertiesInterface;
+class UpdateApplicationRequest implements AdditionalPropertiesInterface
 {
+    use AdditionalAndPatternProperties;
     /**
      * @var array
      */
@@ -42,6 +45,12 @@ class UpdateApplicationRequest extends \ArrayObject
      * @var string|null
      */
     protected $name;
+    /**
+     * APPLICATION or INTEGRATION
+     *
+     * @var string|null
+     */
+    protected $type;
     /**
      * @var string|null
      */
@@ -177,6 +186,28 @@ class UpdateApplicationRequest extends \ArrayObject
         return $this;
     }
     /**
+     * APPLICATION or INTEGRATION
+     *
+     * @return string|null
+     */
+    public function getType(): ?string
+    {
+        return $this->type;
+    }
+    /**
+     * APPLICATION or INTEGRATION
+     *
+     * @param string|null $type
+     *
+     * @return self
+     */
+    public function setType(?string $type): self
+    {
+        $this->initialized['type'] = true;
+        $this->type = $type;
+        return $this;
+    }
+    /**
      * @return string|null
      */
     public function getWebsite(): ?string
@@ -193,5 +224,9 @@ class UpdateApplicationRequest extends \ArrayObject
         $this->initialized['website'] = true;
         $this->website = $website;
         return $this;
+    }
+    public function definedProperties(): array
+    {
+        return ['dollarSchema' => ['$schema', 'getDollarSchema', 'setDollarSchema'], 'defaultBaseUrl' => ['defaultBaseUrl', 'getDefaultBaseUrl', 'setDefaultBaseUrl'], 'description' => ['description', 'getDescription', 'setDescription'], 'iconUrl' => ['iconUrl', 'getIconUrl', 'setIconUrl'], 'logo' => ['logo', 'getLogo', 'setLogo'], 'logoMimeType' => ['logoMimeType', 'getLogoMimeType', 'setLogoMimeType'], 'name' => ['name', 'getName', 'setName'], 'type' => ['type', 'getType', 'setType'], 'website' => ['website', 'getWebsite', 'setWebsite']];
     }
 }

@@ -185,6 +185,22 @@ export type ApplicationServiceAccountCredentials = {
     principalId: string;
 };
 
+export type ApplyIngestionSetRequest = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    /**
+     * The files the items were read from, as they are in the repository; kept with the apply (at most 2 MB in all)
+     */
+    files?: Array<SetFile>;
+    /**
+     * The set's ingestions, no two of the same application, client and code
+     */
+    items: Array<IngestionSetItem>;
+    [key: string]: unknown | string | Array<SetFile> | Array<IngestionSetItem> | undefined;
+};
+
 export type AssignApplicationAccessRequest = {
     /**
      * A URL to the JSON Schema for this object.
@@ -376,6 +392,9 @@ export type BatchEventItem = {
     deduplicationId?: string;
     id?: string;
     messageGroup?: string;
+    /**
+     * Event source. When absent or blank, the type's {application}:{subdomain} (its first two segments)
+     */
     source?: string;
     specVersion?: string;
     subject?: string;
@@ -608,6 +627,7 @@ export type ConfigResponse = {
     readonly $schema?: string;
     applicationCode: string;
     clientId?: string;
+    clientIdentifier?: string;
     createdAt: string;
     description?: string;
     id: string;
@@ -811,9 +831,9 @@ export type CreateEventRequest = {
      */
     messageGroup?: string;
     /**
-     * Event source URI
+     * Event source URI. When absent or blank, the type's {application}:{subdomain} (its first two segments)
      */
-    source: string;
+    source?: string;
     /**
      * Event subject (optional context)
      */
@@ -843,7 +863,7 @@ export type CreateEventTypeRequest = {
      */
     readonly $schema?: string;
     /**
-     * Optional client scope; absent means anchor-level
+     * Ignored. Event types are platform-wide and have no client; a value is accepted for compatibility and not stored (creating an event type needs anchor scope). Use clientScoped to mark events of this type as carried per client.
      */
     clientId?: string;
     /**
@@ -921,6 +941,70 @@ export type CreateIdpRoleMappingRequest = {
     idpType: string;
     platformRoleName: string;
     [key: string]: unknown | string | undefined;
+};
+
+export type CreateIngestionRequest = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    /**
+     * Code of the owning application, which must be of type INTEGRATION
+     */
+    application: string;
+    /**
+     * The client's id (clt_...) or identifier
+     */
+    client: string;
+    /**
+     * Lowercase letters, digits and hyphens, unique within the application and client
+     */
+    code: string;
+    /**
+     * Keep the first 2 KB of a payload that failed. Off unless the client has agreed.
+     */
+    keepFailedPayloads?: boolean;
+    /**
+     * Make the first version live. Default true; without the promote permission the first version is saved as a draft whatever this says (the answer's save says so), and someone who holds promote makes it live. false always saves a draft.
+     */
+    live?: boolean;
+    name: string;
+    note?: string;
+    /**
+     * Where the data comes from: {kind: http|sftp|s3|sqs|rabbitmq|database-poll|api-poll|custom, ...}
+     */
+    source: unknown;
+    /**
+     * How a payload becomes records: {kind: none|csv|json|xml, ...}
+     */
+    split: unknown;
+    target: Target;
+    [key: string]: unknown | string | boolean | Target | undefined;
+};
+
+export type CreateJobsRequest = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    records: Array<JobRecord>;
+    [key: string]: unknown | string | Array<JobRecord> | undefined;
+};
+
+export type CreateJobsResponse = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    /**
+     * Jobs or events made by this request; records answered with an existing one are not counted
+     */
+    created: number;
+    /**
+     * What the ingestion's target makes of a record; results[].id is a dispatch job's id or an event's
+     */
+    kind: 'DISPATCH_JOB' | 'EVENT';
+    results: Array<JobResult>;
 };
 
 export type CreateMappingRequest = {
@@ -1145,6 +1229,10 @@ export type CreateSubscriptionRequest = {
      */
     readonly $schema?: string;
     clientId?: string;
+    /**
+     * Subscribes to client-scoped event types. Omitted means false.
+     */
+    clientScoped?: boolean;
     code: string;
     connectionId?: string;
     customConfig?: Array<ConfigEntryDto>;
@@ -1168,9 +1256,13 @@ export type CreateSubscriptionRequest = {
      * Dispatch priority: DEFAULT or HIGH_PRIORITY (matched ignoring case). Selects which of the client's two dispatch queues jobs raised from this subscription publish to. Omitted or blank leaves it unset, which publishes as DEFAULT.
      */
     queue?: string;
+    /**
+     * Orders this subscription's dispatch jobs within a message group, lower first. Omitted means 99. Not negative.
+     */
+    sequence?: number;
     serviceAccountId?: string;
     timeoutSeconds?: number;
-    [key: string]: unknown | string | Array<ConfigEntryDto> | boolean | number | Array<EventTypeBindingDto> | undefined;
+    [key: string]: unknown | string | boolean | Array<ConfigEntryDto> | number | Array<EventTypeBindingDto> | undefined;
 };
 
 export type CreateUserRequest = {
@@ -1309,6 +1401,10 @@ export type DispatchJobResponse = {
     mode: string;
     payload?: string;
     payloadContentType: string;
+    /**
+     * True when the job's payload could not be read from the payload store for this response (the store failed, or the payload is missing); payload is then absent. Absent otherwise.
+     */
+    payloadUnavailable?: boolean;
     protocol: string;
     retryStrategy: string;
     scheduledFor?: string;
@@ -1375,6 +1471,22 @@ export type DocSummary = {
     title: string;
 };
 
+export type EditPayloadRequest = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    /**
+     * The new payload text (UTF-8; at most the largest payload the deployment accepts: FC_PAYLOAD_MAX_BYTES while payloads are offloaded (a payload store with FC_PAYLOAD_TABLE_WRITES on), else FC_PAYLOAD_INLINE_MAX_BYTES (1 MiB by default), refused 400 PAYLOAD_TOO_LARGE; valid JSON when the content type is JSON)
+     */
+    payload: string;
+    /**
+     * New media type; omit to keep the job's
+     */
+    payloadContentType?: string;
+    [key: string]: unknown | string | string | undefined;
+};
+
 export type ErrorModel = {
     /**
      * A URL to the JSON Schema for this object.
@@ -1407,6 +1519,14 @@ export type EventRead = {
     application?: string;
     clientId?: string;
     correlationId?: string;
+    /**
+     * True when a list left the data out because it is held in the payload store; the event's detail route returns it. Absent otherwise.
+     */
+    dataOffloaded?: boolean;
+    /**
+     * The data's length in bytes, whether it is held in the database or in the payload store. Absent when the event has no data.
+     */
+    dataSize?: number;
     id: string;
     messageGroup?: string;
     projectedAt: string;
@@ -1430,6 +1550,14 @@ export type EventResponse = {
     correlationId?: string;
     createdAt: string;
     data?: unknown;
+    /**
+     * The data's length in bytes, whether it is held in the database or in the payload store. Absent when the event has no data.
+     */
+    dataSize?: number;
+    /**
+     * True when the data could not be read from the payload store for this response (the store failed, or the payload is missing); data is then absent. Absent otherwise.
+     */
+    dataUnavailable?: boolean;
     deduplicationId: string;
     id: string;
     messageGroup?: string;
@@ -1477,6 +1605,52 @@ export type EventTypeResponse = {
     status: string;
     subdomain: string;
     updatedAt: string;
+};
+
+export type ExchangeWindow = {
+    completed: number;
+    dispatchJobs: number;
+    failed: number;
+    from: string;
+    ingestionId: string;
+    /**
+     * When the last poll in the window ended
+     */
+    lastPollAt?: string;
+    /**
+     * Polls finished in the window, empty ones included
+     */
+    polls?: number;
+    records: number;
+    to: string;
+    [key: string]: unknown | number | string | undefined;
+};
+
+export type Failure = {
+    /**
+     * How many of the payload's records were read before it failed
+     */
+    afterRecords?: number;
+    at: string;
+    /**
+     * payload (the default): a record or payload the runtime could not take. rejected: the platform refused the runtime's jobs request permanently; the ingestion shows it as a notice until someone dismisses it.
+     */
+    category?: 'payload' | 'rejected';
+    /**
+     * The start of what it failed on; the platform keeps it only for an ingestion that keeps failed payloads
+     */
+    excerpt?: string;
+    ingestionId: string;
+    kind: 'REJECTED' | 'NOT_DISPATCHED' | 'SOURCE' | 'AUTH';
+    message: string;
+    version: number;
+    [key: string]: unknown | number | string | 'payload' | 'rejected' | string | 'REJECTED' | 'NOT_DISPATCHED' | 'SOURCE' | 'AUTH' | string | undefined;
+};
+
+export type FieldError = {
+    code: string;
+    field: string;
+    message: string;
 };
 
 export type FireNowRequest = {
@@ -1567,6 +1741,734 @@ export type IdpRoleMappingResponse = {
     updatedAt: string;
 };
 
+export type IngestionConfigDeletedResponse = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    /**
+     * The codes of every ingestion that names the entry; each is now MISSING and does not run until the entry is set again
+     */
+    ingestions: Array<string>;
+    key: string;
+};
+
+export type IngestionConfigResponse = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    /**
+     * The entry's key; absent while the settings are inline
+     */
+    key?: string;
+    /**
+     * Why the entry is INVALID
+     */
+    problems?: Array<FieldError>;
+    /**
+     * A value is checked against the kind's schema when written: always for a built-in kind, for an extension's only while a live runtime reports its settings
+     */
+    schemaChecked: boolean;
+    /**
+     * The secret settings of the entry, for a caller who can update ingestions: the path of each setting, the name of its secret and whether the secret has a value. Never a value. Write a value with secretFields (by field) or secrets (by name)
+     */
+    secrets?: Array<IngestionConfigSecret>;
+    status: 'INLINE' | 'SET' | 'MISSING' | 'INVALID';
+    updatedAt?: string;
+    /**
+     * The entry: the kind's settings as an inline source holds them (an extension kind's settings are the object itself), and optionally targetUrl. Absent when there is no entry, when it is not an object, and when valueHidden
+     */
+    value?: {
+        [key: string]: unknown;
+    };
+    /**
+     * The entry exists but its value is withheld: it is shown only to a caller who can update ingestions (ingestion:update). The status and problems are shown regardless
+     */
+    valueHidden?: boolean;
+};
+
+export type IngestionConfigSecret = {
+    /**
+     * The path of the setting in the entry, such as password or auth.clientSecret
+     */
+    field: string;
+    /**
+     * The name of the secret the entry gives the setting; absent when it names none
+     */
+    name?: string;
+    /**
+     * The secret has a value at this client
+     */
+    set: boolean;
+    /**
+     * When the value was last set, RFC 3339; absent when not set
+     */
+    updatedAt?: string;
+};
+
+export type IngestionConfigStatus = {
+    /**
+     * The entry's key; absent while the settings are inline
+     */
+    key?: string;
+    /**
+     * Why the entry is INVALID
+     */
+    problems?: Array<FieldError>;
+    status: 'INLINE' | 'SET' | 'MISSING' | 'INVALID';
+    updatedAt?: string;
+};
+
+export type IngestionConfigWritten = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    /**
+     * The codes of every ingestion of the application and client that names the entry, which the value was checked against
+     */
+    ingestions: Array<string>;
+    /**
+     * The entry's key; absent while the settings are inline
+     */
+    key?: string;
+    /**
+     * Why the entry is INVALID
+     */
+    problems?: Array<FieldError>;
+    /**
+     * A value is checked against the kind's schema when written: always for a built-in kind, for an extension's only while a live runtime reports its settings
+     */
+    schemaChecked: boolean;
+    /**
+     * The secret settings of the entry, for a caller who can update ingestions: the path of each setting, the name of its secret and whether the secret has a value. Never a value. Write a value with secretFields (by field) or secrets (by name)
+     */
+    secrets?: Array<IngestionConfigSecret>;
+    status: 'INLINE' | 'SET' | 'MISSING' | 'INVALID';
+    updatedAt?: string;
+    /**
+     * The entry: the kind's settings as an inline source holds them (an extension kind's settings are the object itself), and optionally targetUrl. Absent when there is no entry, when it is not an object, and when valueHidden
+     */
+    value?: {
+        [key: string]: unknown;
+    };
+    /**
+     * The entry exists but its value is withheld: it is shown only to a caller who can update ingestions (ingestion:update). The status and problems are shown regardless
+     */
+    valueHidden?: boolean;
+    /**
+     * SCHEMA_UNCHECKED when no live runtime reports the kind's settings, so the value was not checked against them
+     */
+    warnings?: Array<string>;
+};
+
+export type IngestionDefinition = {
+    /**
+     * Keep the first 2 KB of a payload that failed. Off unless the client has agreed.
+     */
+    keepFailedPayloads?: boolean;
+    name: string;
+    /**
+     * Where the data comes from: {kind: http|sftp|s3|sqs|rabbitmq|database-poll|api-poll|custom, ...}
+     */
+    source: unknown;
+    /**
+     * How a payload becomes records: {kind: none|csv|json|xml, ...}
+     */
+    split: unknown;
+    target: Target;
+};
+
+export type IngestionEnableTraceRequest = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    /**
+     * A runtime starts a capture at most this often, 1 to 60 seconds (default 5). 400 TRACE_SAMPLE_INVALID otherwise.
+     */
+    sampleEverySecs?: number;
+    /**
+     * How long each runtime captures: 60, 300 or 900 (default 60). 400 TRACE_WINDOW_INVALID otherwise.
+     */
+    windowSecs?: number;
+    [key: string]: unknown | string | number | undefined;
+};
+
+export type IngestionFailureListResponse = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    failures: Array<IngestionFailureResponse>;
+    hasMore: boolean;
+    /**
+     * Pass as after to read the next page; absent on the last
+     */
+    nextCursor?: string;
+};
+
+export type IngestionFailureResponse = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    afterRecords: number;
+    /**
+     * payload: a record or payload the runtime could not take. rejected: a notice, the platform refused the runtime's jobs permanently
+     */
+    category: 'payload' | 'rejected';
+    createdAt: string;
+    dismissedAt?: string;
+    /**
+     * The principal who dismissed it
+     */
+    dismissedBy?: string;
+    /**
+     * The start of the payload, only for an ingestion that keeps failed payloads
+     */
+    excerpt?: string;
+    id: string;
+    kind: string;
+    message: string;
+    occurredAt: string;
+    runtimeId?: string;
+    version?: number;
+};
+
+export type IngestionHistoryEntry = {
+    /**
+     * The command the operation ran with
+     */
+    details?: unknown;
+    id: string;
+    operation: string;
+    performedAt: string;
+    principalId?: string;
+    principalName?: string;
+};
+
+export type IngestionHistoryResponse = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    entries: Array<IngestionHistoryEntry>;
+    hasMore: boolean;
+};
+
+export type IngestionListResponse = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    hasMore: boolean;
+    ingestions: Array<IngestionResponse>;
+    /**
+     * Pass as after to read the next page; absent on the last
+     */
+    nextCursor?: string;
+};
+
+export type IngestionResponse = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    applicationCode: string;
+    applicationId: string;
+    clientId: string;
+    clientIdentifier: string;
+    code: string;
+    /**
+     * Where the settings stand: INLINE (in the definition), or the config entry the source names: SET, MISSING (the ingestion does not run until it is set) or INVALID
+     */
+    config: IngestionConfigStatus;
+    createdAt: string;
+    id: string;
+    /**
+     * Keep the first 2 KB of a payload that failed. Off unless the client has agreed.
+     */
+    keepFailedPayloads?: boolean;
+    /**
+     * The newest undismissed notice's message
+     */
+    latestNotice?: string;
+    latestNoticeAt?: string;
+    latestVersion: number;
+    /**
+     * Id of the set that owns the ingestion; it is read-only until the set is released
+     */
+    managedBy?: string;
+    name: string;
+    /**
+     * Undismissed notices: rejected failures (GET .../failures?category=rejected&undismissed=true)
+     */
+    notices: number;
+    /**
+     * Set while a running ingestion runs nowhere: 'no runtime carries this kind', or, for a polled source, 'not running: no runtime has held it since <RFC 3339 time>' once no runtime has held its lease for a lease and two minutes
+     */
+    runtimeNotice?: string;
+    /**
+     * What this create or update did: saved and made live, made an existing version live, saved as a draft awaiting promote, matched an existing draft, or changed nothing
+     */
+    save?: IngestionSaveOutcome;
+    /**
+     * Where the data comes from: {kind: http|sftp|s3|sqs|rabbitmq|database-poll|api-poll|custom, ...}
+     */
+    source: unknown;
+    /**
+     * How a payload becomes records: {kind: none|csv|json|xml, ...}
+     */
+    split: unknown;
+    status: 'ACTIVE' | 'PAUSED';
+    target: Target;
+    updatedAt: string;
+    version: number;
+    /**
+     * What the definition says that will not run as meant, such as an sftp source that neither names the server's host key nor accepts any
+     */
+    warnings?: Array<string>;
+};
+
+export type IngestionSaveOutcome = {
+    /**
+     * The definition is in a version that is not live; someone who holds platform:ingestion:ingestion:promote makes it live
+     */
+    awaitingPromote: boolean;
+    message: string;
+    /**
+     * UNCHANGED: the live version already says it, nothing written. SAVED: saved as a new version and made live. MADE_LIVE: a saved version that was not live already says it and was made live, nothing new saved. DRAFT: saved as a new version that is not live. DRAFT_EXISTS: a saved version that is not live already says it, nothing saved
+     */
+    outcome: 'UNCHANGED' | 'SAVED' | 'MADE_LIVE' | 'DRAFT' | 'DRAFT_EXISTS';
+    /**
+     * The live version (UNCHANGED, SAVED, MADE_LIVE) or the draft (DRAFT, DRAFT_EXISTS)
+     */
+    version: number;
+};
+
+export type IngestionSecretFetchResponse = {
+    /**
+     * How many times this runtime has fetched it
+     */
+    fetchCount: number;
+    lastFetchedAt: string;
+    /**
+     * The runtime's service account that made it
+     */
+    principalId?: string;
+    runtimeId: string;
+    /**
+     * The live version the last fetch was made under
+     */
+    version: number;
+};
+
+export type IngestionSecretListResponse = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    /**
+     * The source's settings are in a config entry and the secret names it binds are withheld: they are shown only to a caller who can update ingestions (ingestion:update)
+     */
+    namesHidden?: boolean;
+    secrets: Array<IngestionSecretResponse>;
+};
+
+export type IngestionSecretResponse = {
+    /**
+     * The live definition names it, so its runtime may fetch it; false for a name only fetched under an earlier live version
+     */
+    bound: boolean;
+    /**
+     * Per runtime, newest first; empty when no runtime has fetched it
+     */
+    fetches: Array<IngestionSecretFetchResponse>;
+    name: string;
+};
+
+export type IngestionSetApplyListResponse = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    applies: Array<IngestionSetApplyResponse>;
+};
+
+export type IngestionSetApplyResponse = {
+    appliedAt: string;
+    appliedBy?: string;
+    changes: Array<SetChange>;
+    /**
+     * How many files they were read from
+     */
+    files: number;
+    /**
+     * The earlier apply it applied again
+     */
+    goingBackTo?: string;
+    id: string;
+    /**
+     * How many items it was given
+     */
+    items: number;
+    set: string;
+};
+
+export type IngestionSetArchiveResponse = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    appliedAt: string;
+    appliedBy: string;
+    applyId: string;
+    files: Array<SetFile>;
+    goingBackTo?: string;
+    items: Array<IngestionSetItem>;
+    set: string;
+};
+
+export type IngestionSetItem = {
+    /**
+     * Whether the ingestion runs. When omitted: a new ingestion whose source names a config entry is created paused (set the entry and its secrets, then resume), any other is created active, and one that exists keeps its state, so a pause made since stays. When given, an apply enforces it.
+     */
+    active?: boolean;
+    /**
+     * Code of the owning application, which must be of type INTEGRATION
+     */
+    application: string;
+    /**
+     * The client's id (clt_...) or identifier, or * for every client: one ingestion per client there is when the set is applied (needs a caller that reaches every client)
+     */
+    client: string;
+    code: string;
+    /**
+     * Keep the first 2 KB of a payload that failed. Off unless the client has agreed.
+     */
+    keepFailedPayloads?: boolean;
+    name: string;
+    /**
+     * Where the data comes from: {kind: http|sftp|s3|sqs|rabbitmq|database-poll|api-poll|custom, ...}
+     */
+    source: unknown;
+    /**
+     * How a payload becomes records: {kind: none|csv|json|xml, ...}
+     */
+    split: unknown;
+    target: Target;
+};
+
+export type IngestionSetListResponse = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    sets: Array<IngestionSetResponse>;
+};
+
+export type IngestionSetPlanResponse = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    /**
+     * The recorded apply; absent for a dry run and for an apply that changed nothing
+     */
+    applyId?: string;
+    /**
+     * Each item of the set, then each ingestion removed from it
+     */
+    changes: Array<SetChange>;
+    dryRun: boolean;
+    name: string;
+};
+
+export type IngestionSetReleaseResponse = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    name: string;
+    released: number;
+};
+
+export type IngestionSetResponse = {
+    createdAt: string;
+    id: string;
+    ingestions: number;
+    name: string;
+    updatedAt: string;
+};
+
+export type IngestionSourceKindListResponse = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    kinds: Array<IngestionSourceKindResponse>;
+};
+
+export type IngestionSourceKindResponse = {
+    builtIn: boolean;
+    description?: string;
+    kind: string;
+    /**
+     * Creating or changing an ingestion of this kind needs this permission
+     */
+    requiredPermission?: string;
+    /**
+     * The kind's settings, as the runtime describes them for the form
+     */
+    settings?: unknown;
+    singleOwner: boolean;
+};
+
+export type IngestionTestResponse = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    completedAt?: string;
+    createdAt: string;
+    /**
+     * The start of the answer, only for an ingestion that keeps failed payloads
+     */
+    excerpt?: string;
+    expiresAt: string;
+    id: string;
+    ingestionId?: string;
+    kind: string;
+    /**
+     * Set while no live runtime carries the kind: the test waits, nothing has failed
+     */
+    notice?: string;
+    outcome?: 'RESULTS' | 'NO_RESULTS' | 'REFUSED' | 'FAILED' | 'NOT_SUPPORTED';
+    /**
+     * How many records the split makes of the answer, when it answered
+     */
+    records?: number;
+    runtimeId?: string;
+    /**
+     * PENDING until a runtime takes it, RUNNING while it tries, DONE with its result, EXPIRED when none answered in time
+     */
+    status: 'PENDING' | 'RUNNING' | 'DONE' | 'EXPIRED';
+    /**
+     * What the runtime did, step by step, for a person
+     */
+    steps?: Array<string>;
+};
+
+export type IngestionTraceAck = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    accepted: number;
+    dropped: number;
+};
+
+export type IngestionTraceBatch = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    records: Array<IngestionTraceRecord>;
+    runtimeId: string;
+    [key: string]: unknown | string | Array<IngestionTraceRecord> | string | undefined;
+};
+
+export type IngestionTraceLogResponse = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    /**
+     * Pass as cursor to fetch the next (older) page; null on the last page
+     */
+    nextCursor: string | null;
+    records: Array<IngestionTraceRecordResponse>;
+};
+
+export type IngestionTraceRecord = {
+    /**
+     * Unix milliseconds, the runtime's clock
+     */
+    at: number;
+    /**
+     * Shared by the records of one capture
+     */
+    captureId: string;
+    /**
+     * Cut to a stub over 80 KiB
+     */
+    data?: unknown;
+    id?: string;
+    ingestionId: string;
+    /**
+     * poll, exchange, http or error
+     */
+    kind: string;
+    /**
+     * info, warn or error
+     */
+    level: string;
+    /**
+     * One line; cut to 1000 characters
+     */
+    message: string;
+    version: number;
+    windowId: string;
+    [key: string]: unknown | number | string | number | undefined;
+};
+
+export type IngestionTraceRecordResponse = {
+    at: string;
+    /**
+     * Shared by the records of one capture: a poll cycle or one exchange
+     */
+    captureId: string;
+    /**
+     * The record's data, by kind
+     */
+    data: unknown;
+    id: string;
+    kind: 'poll' | 'exchange' | 'http' | 'error';
+    level: string;
+    message: string;
+    /**
+     * Sensitive parts withheld (no platform:ingestion:trace:view-bodies): an http record keeps the client, method, URL path, status, sizes, duration, attempt and failure; an exchange record its counts and outcome; a poll record all but its error; an error record nothing in data. The message of an http, exchange or error record is then rebuilt from what stays.
+     */
+    redacted?: boolean;
+    runtimeId: string;
+    version: number;
+    windowId: string;
+};
+
+export type IngestionTraceStateResponse = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    enabledAt: string | null;
+    enabledBy: string | null;
+    /**
+     * No runtime captures past this; switching off sets it to the switch-off time
+     */
+    hardStop: string | null;
+    /**
+     * The window is open now (hardStop is in the future)
+     */
+    live: boolean;
+    /**
+     * The longest window that may be switched on
+     */
+    maxWindowSecs: number;
+    /**
+     * A runtime starts a capture of this ingestion at most this often
+     */
+    sampleEverySecs: number | null;
+    /**
+     * A new id every time tracing is switched on
+     */
+    windowId: string | null;
+    /**
+     * How long each runtime captures, counted from when it first sees the window
+     */
+    windowSecs: number | null;
+};
+
+export type IngestionVersionListResponse = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    versions: Array<IngestionVersionResponse>;
+};
+
+export type IngestionVersionResponse = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    /**
+     * Id of the set apply that produced the version
+     */
+    appliedFrom?: string;
+    createdAt: string;
+    createdBy?: string;
+    /**
+     * sha256 (hex) of the definition's canonical form; a save whose definition has the digest of a saved version reuses that version
+     */
+    digest?: string;
+    /**
+     * A version saved after the live one (or while none is live) that is not live: it waits for someone who holds promote to make it live
+     */
+    draft: boolean;
+    id: string;
+    /**
+     * Keep the first 2 KB of a payload that failed. Off unless the client has agreed.
+     */
+    keepFailedPayloads?: boolean;
+    live: boolean;
+    name: string;
+    note?: string;
+    /**
+     * What this save did (the answer of POST .../versions only)
+     */
+    save?: IngestionSaveOutcome;
+    /**
+     * Where the data comes from: {kind: http|sftp|s3|sqs|rabbitmq|database-poll|api-poll|custom, ...}
+     */
+    source: unknown;
+    /**
+     * How a payload becomes records: {kind: none|csv|json|xml, ...}
+     */
+    split: unknown;
+    target: Target;
+    version: number;
+    /**
+     * What the saved definition says that will not run as meant, such as CONFIG_MISSING for a config entry that is not set (the answer of POST .../versions only)
+     */
+    warnings?: Array<string>;
+};
+
+export type JobRecord = {
+    /**
+     * At most 100 characters
+     */
+    correlationId?: string;
+    /**
+     * The record's idempotency key within the ingestion, at most 100 characters (the runtime sends the sha256 hex of the record's source identity, 64): sending it again answers the job it made first, and of two records in one request with the same key the first makes the job
+     */
+    externalId?: string;
+    /**
+     * Orders the jobs of a group within the target's mode; at most 200 characters
+     */
+    messageGroup?: string;
+    /**
+     * The record, as text
+     */
+    payload: string;
+    /**
+     * Defaults to application/json; at most 100 characters
+     */
+    payloadContentType?: string;
+    /**
+     * At most 500 characters
+     */
+    subject?: string;
+};
+
+export type JobResult = {
+    error?: string;
+    existing?: boolean;
+    id?: string;
+    index: number;
+};
+
 export type LinkedOAuthClient = {
     clientId: string;
     clientName: string;
@@ -1632,6 +2534,32 @@ export type MappingResponse = {
     requiredOidcTenantId?: string;
     scopeType: string;
     updatedAt: string;
+};
+
+export type MatchEmailsRequest = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    /**
+     * Addresses (each entry is parsed like text)
+     */
+    emails?: Array<string>;
+    /**
+     * Pasted address list: commas, semicolons, whitespace or 'Name <addr>' entries
+     */
+    text?: string;
+    [key: string]: unknown | string | Array<string> | undefined;
+};
+
+export type MatchEmailsResponse = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    invalid: Array<string>;
+    matches: Array<PrincipalResponse>;
+    unmatched: Array<string>;
 };
 
 export type MetadataDto = {
@@ -1756,6 +2684,62 @@ export type PermissionResponse = {
     description?: string;
     name: string;
     permission: string;
+};
+
+export type PollRequest = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    /**
+     * The built-in source kinds the runtime carries (http, sftp, s3, sqs, rabbitmq, database-poll, api-poll); absent is all of them. Only ingestions of a kind the runtime carries are listed to it, and a polled kind's fair share counts only the runtimes that carry it.
+     */
+    builtinKinds?: Array<string>;
+    /**
+     * The contract version the runtime speaks; the platform serves the current one and the one before it
+     */
+    contractVersion: number;
+    /**
+     * The runtime process, new on every start (a random UUID). While another instance that polled as this runtimeId is live (polled within one lease and has not said goodbye since), the poll is refused with 409 RUNTIME_ID_IN_USE and changes nothing. Absent: no check.
+     */
+    instanceId?: string;
+    /**
+     * The kinds the runtime's extensions add (and camel-route)
+     */
+    kinds?: Array<RuntimeKind>;
+    /**
+     * The asking runtime; unique among running runtimes
+     */
+    runtimeId: string;
+    /**
+     * Where the runtime can be reached; informational, the platform never calls it
+     */
+    url?: string;
+    [key: string]: unknown | string | Array<string> | number | string | Array<RuntimeKind> | string | string | undefined;
+};
+
+export type PollResponse = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    /**
+     * When the platform read them
+     */
+    asOf: string;
+    /**
+     * Live versions only: every shared ingestion of a kind the runtime carries, and the polled ones whose lease it holds
+     */
+    ingestions: Array<RuntimeIngestion>;
+    leaseFor: string;
+    /**
+     * Pending test requests for kinds the runtime carries
+     */
+    tests: Array<RuntimeTest>;
+    /**
+     * The open trace windows (hardStop in the future) of the ingestions listed above, for this runtime; absent when none. A windowId seen for the first time starts the runtime's own window of windowSecs, ending no later than hardStop; the same windowId again changes nothing; a different one replaces the window; an ingestion no longer listed has none.
+     */
+    traces?: Array<RuntimeTrace>;
 };
 
 export type PoolConfig = {
@@ -2022,6 +3006,9 @@ export type RawDispatchJobResponse = {
     messageGroup?: string;
     mode: string;
     payloadContentType: string;
+    /**
+     * The payload's length in bytes, whether it is held in the database or in the payload store
+     */
     payloadLength: number;
     protocol: string;
     retryStrategy: string;
@@ -2047,6 +3034,18 @@ export type RawEventResponse = {
     contextData?: Array<ContextEntryDto>;
     correlationId?: string;
     data?: unknown;
+    /**
+     * True when a list left the data out because it is held in the payload store; the event's detail route returns it. Absent otherwise.
+     */
+    dataOffloaded?: boolean;
+    /**
+     * The data's length in bytes, whether it is held in the database or in the payload store. Absent when the event has no data.
+     */
+    dataSize?: number;
+    /**
+     * True when the data could not be read from the payload store for this response (the store failed, or the payload is missing); data is then absent. Absent otherwise.
+     */
+    dataUnavailable?: boolean;
     deduplicationId?: string;
     eventType: string;
     id: string;
@@ -2110,6 +3109,54 @@ export type RegisterCompleteResponse = {
      */
     readonly $schema?: string;
     credentialId: string;
+};
+
+export type ReleaseRequest = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    /**
+     * The runtime is shutting down: it stops counting as live at once, for fair shares and for the instance guard.
+     */
+    goodbye: boolean;
+    /**
+     * Single-owner ingestions whose routes have stopped; their leases end now. One the runtime does not hold is ignored.
+     */
+    ingestionIds: Array<string>;
+    /**
+     * The runtime process, as on poll. When it differs from the instance stored for runtimeId the release is refused with 409 RUNTIME_ID_IN_USE and changes nothing.
+     */
+    instanceId?: string;
+    /**
+     * The releasing runtime
+     */
+    runtimeId: string;
+    [key: string]: unknown | string | boolean | Array<string> | string | string | undefined;
+};
+
+export type ReleaseResponse = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    /**
+     * How many of the named leases the runtime held and now has ended
+     */
+    released: number;
+};
+
+export type ReportRequest = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    failures?: Array<Failure>;
+    metrics?: Array<ExchangeWindow>;
+    routes?: Array<RouteState>;
+    runtimeId: string;
+    tests?: Array<TestAnswer>;
+    [key: string]: unknown | string | Array<Failure> | Array<ExchangeWindow> | Array<RouteState> | string | Array<TestAnswer> | undefined;
 };
 
 export type RequestDto = {
@@ -2234,6 +3281,17 @@ export type RotateOAuthClientSecretResponse = {
     previousSecretExpiresAt?: string;
 };
 
+export type RouteState = {
+    error?: string;
+    ingestionId: string;
+    /**
+     * STARTED is running, FAILING is running but the source keeps failing, FAILED could not be built or started
+     */
+    status: 'STARTED' | 'FAILING' | 'FAILED';
+    version: number;
+    [key: string]: unknown | string | string | 'STARTED' | 'FAILING' | 'FAILED' | number | undefined;
+};
+
 export type RouterConfig = {
     /**
      * A URL to the JSON Schema for this object.
@@ -2241,6 +3299,87 @@ export type RouterConfig = {
     readonly $schema?: string;
     processingPools: Array<PoolConfig>;
     queues: Array<QueueConfig>;
+};
+
+export type RuntimeIngestion = {
+    applicationCode: string;
+    clientId: string;
+    clientIdentifier: string;
+    code: string;
+    id: string;
+    keepFailedPayloads: boolean;
+    name: string;
+    source: unknown;
+    split: unknown;
+    target: Target;
+    /**
+     * The live version; a runtime rebuilds the route when it differs
+     */
+    version: number;
+};
+
+export type RuntimeKind = {
+    description?: string;
+    kind: string;
+    requiredPermission?: string;
+    settings?: unknown;
+    [key: string]: unknown | string | string | string | undefined;
+};
+
+export type RuntimeTest = {
+    expiresAt: string;
+    /**
+     * Answer it in the next report under tests
+     */
+    id: string;
+    ingestion: RuntimeIngestion;
+};
+
+export type RuntimeTrace = {
+    /**
+     * The runtime never captures past this, and the platform refuses records dated after it (plus a short grace)
+     */
+    hardStop: string;
+    ingestionId: string;
+    /**
+     * The runtime starts a capture of this ingestion at most this often
+     */
+    sampleEverySecs: number;
+    /**
+     * A new id every time tracing is switched on
+     */
+    windowId: string;
+    /**
+     * How long the runtime captures, counted from when it first sees this windowId
+     */
+    windowSecs: number;
+};
+
+export type SaveIngestionVersionRequest = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    /**
+     * Keep the first 2 KB of a payload that failed. Off unless the client has agreed.
+     */
+    keepFailedPayloads?: boolean;
+    /**
+     * Also make the saved version live (needs the promote permission). Default false.
+     */
+    live?: boolean;
+    name: string;
+    note?: string;
+    /**
+     * Where the data comes from: {kind: http|sftp|s3|sqs|rabbitmq|database-poll|api-poll|custom, ...}
+     */
+    source: unknown;
+    /**
+     * How a payload becomes records: {kind: none|csv|json|xml, ...}
+     */
+    split: unknown;
+    target: Target;
+    [key: string]: unknown | string | boolean | Target | undefined;
 };
 
 export type ScheduledJobInstanceLogResponse = {
@@ -2313,6 +3452,31 @@ export type SearchClientRequest = {
     readonly $schema?: string;
     term: string;
     [key: string]: unknown | string | undefined;
+};
+
+export type SecretResponse = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    applicationCode: string;
+    clientId?: string;
+    property: string;
+    section: string;
+    /**
+     * The value's version: it changes whenever the secret is set. Use it to detect rotation.
+     */
+    updatedAt: string;
+    value: string;
+};
+
+export type SecretValue = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    updatedAt: string;
+    value: string;
 };
 
 export type SendPasswordResetInputBody = {
@@ -2405,6 +3569,16 @@ export type SetApplicationAccessResponse = {
     removed: number;
 };
 
+export type SetChange = {
+    action: 'CREATE' | 'CHANGE' | 'ADOPT' | 'UNCHANGED' | 'REMOVE';
+    application: string;
+    changed: Array<string>;
+    client: string;
+    code: string;
+    ingestionId?: string;
+    warnings?: Array<string>;
+};
+
 export type SetDeveloperCredentialResponse = {
     /**
      * A URL to the JSON Schema for this object.
@@ -2412,6 +3586,43 @@ export type SetDeveloperCredentialResponse = {
     readonly $schema?: string;
     clientSecret?: string;
     id: string;
+};
+
+export type SetFile = {
+    content: string;
+    path: string;
+};
+
+export type SetIngestionConfigRequest = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    /**
+     * Secret values by the path of the setting they belong to (password, credential.secretAccessKey, auth.clientSecret). The platform names the secret: the name the value gives the setting, else the one the entry has now, else the entry's key and the path in kebab case (mix-positions-client-secret), writes the name into the value and the secret under it
+     */
+    secretFields?: {
+        [key: string]: string;
+    };
+    /**
+     * Secret values by secret name, written with the entry as SECRET values of the application's secrets section at the ingestion's client. Each name must be one the value names. Needs no bind-secrets permission for a name the write gives a value
+     */
+    secrets?: {
+        [key: string]: string;
+    };
+    /**
+     * The entry: the kind's settings as an inline source holds them, and optionally targetUrl. A secret setting holds the secret's name
+     */
+    value: {
+        [key: string]: unknown;
+    };
+    [key: string]: unknown | string | {
+        [key: string]: string;
+    } | {
+        [key: string]: string;
+    } | {
+        [key: string]: unknown;
+    } | undefined;
 };
 
 export type SetPropertyRequest = {
@@ -2434,6 +3645,15 @@ export type SpecVersionResponse = {
     schema: unknown;
     status: string;
     version: string;
+};
+
+export type StateValue = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    value: string;
+    [key: string]: unknown | string | string | undefined;
 };
 
 export type StatusChangeRequest = {
@@ -2628,11 +3848,11 @@ export type SyncPrincipalInputRequest = {
     email: string;
     name: string;
     /**
-     * Pre-hashed password (bcrypt/argon2i/argon2id), stored verbatim; migrated on first login
+     * Pre-hashed password (bcrypt/argon2i/argon2id), stored verbatim on a user the sync creates; migrated on first login. Never applied to an existing user (reported in passwordHashIgnored).
      */
     passwordHash?: string;
     /**
-     * Role short names (prefixed with applicationCode)
+     * Role names, the application's own (app:role, matched case-insensitively and not prefixed by the platform). A name that is not a role is not assigned and is reported in skippedRoles; another application's role refuses the sync (403 ROLE_APP_FORBIDDEN).
      */
     roles?: Array<string>;
 };
@@ -2691,7 +3911,14 @@ export type SyncResultResponse = {
     applicationCode: string;
     created: number;
     deleted: number;
+    /**
+     * Principal sync only: emails whose passwordHash was ignored because the user already exists (omitted when none)
+     */
     passwordHashIgnored?: Array<string>;
+    /**
+     * Principal sync only: role names that are not roles and so were not assigned to anyone (lower-cased, each once, in payload order; omitted when none). The rest of the sync applied.
+     */
+    skippedRoles?: Array<string>;
     syncedCodes: Array<string>;
     updated: number;
 };
@@ -2836,6 +4063,83 @@ export type SyncUsersResponse = {
     updated: number;
 };
 
+export type Target = {
+    batchSize: number;
+    /**
+     * A dispatch job's code, application:subdomain:aggregate:action; for an EVENT target, the code of an existing event type
+     */
+    code: string;
+    connection?: string;
+    /**
+     * DISPATCH_JOB only: deliver the record as it is, with its own content type, instead of the platform envelope
+     */
+    dataOnly?: boolean;
+    /**
+     * What each record becomes; DISPATCH_JOB when absent
+     */
+    kind?: 'DISPATCH_JOB' | 'EVENT';
+    /**
+     * Not for an EVENT target
+     */
+    mode?: string;
+    /**
+     * Not for an EVENT target
+     */
+    pool?: string;
+    serviceAccount?: string;
+    /**
+     * The delivery URL. May be left out only when the source names a config entry whose value gives it (exactly one of the two). Not for an EVENT target
+     */
+    targetUrl?: string;
+    /**
+     * EVENT only: deliver a record that is not JSON as {contentType, body}. Required unless the records are known to be JSON
+     */
+    wrapNonJson?: boolean;
+};
+
+export type TestAnswer = {
+    /**
+     * The start of the answer; the platform keeps it only if the tested definition keeps failed payloads
+     */
+    excerpt?: string;
+    id: string;
+    outcome: 'RESULTS' | 'NO_RESULTS' | 'REFUSED' | 'FAILED' | 'NOT_SUPPORTED';
+    records?: number;
+    /**
+     * What happened, step by step, for a person; no secret or token
+     */
+    steps: Array<string>;
+    [key: string]: unknown | string | string | 'RESULTS' | 'NO_RESULTS' | 'REFUSED' | 'FAILED' | 'NOT_SUPPORTED' | number | Array<string> | undefined;
+};
+
+export type TestIngestionRequest = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    /**
+     * With definition: code of the owning application, which must be of type INTEGRATION
+     */
+    application?: string;
+    /**
+     * With definition: the client's id (clt_...) or identifier
+     */
+    client?: string;
+    /**
+     * With definition: the ingestion's code, which is the config entry's key for a source that says config: true
+     */
+    code?: string;
+    /**
+     * A definition to test without saving it
+     */
+    definition?: IngestionDefinition;
+    /**
+     * Test this saved ingestion's live definition
+     */
+    ingestionId?: string;
+    [key: string]: unknown | string | IngestionDefinition | undefined;
+};
+
 export type UpdateAnchorDomainRequest = {
     /**
      * A URL to the JSON Schema for this object.
@@ -2856,6 +4160,10 @@ export type UpdateApplicationRequest = {
     logo?: string;
     logoMimeType?: string;
     name?: string;
+    /**
+     * APPLICATION or INTEGRATION
+     */
+    type?: string;
     website?: string;
     [key: string]: unknown | string | undefined;
 };
@@ -2904,6 +4212,7 @@ export type UpdateConnectionRequest = {
     description?: string;
     externalId?: string;
     name: string;
+    serviceAccountId?: string;
     status?: string;
     [key: string]: unknown | string | undefined;
 };
@@ -2914,8 +4223,14 @@ export type UpdateDispatchPoolRequest = {
      */
     readonly $schema?: string;
     concurrency?: number;
+    /**
+     * Omitted leaves it; blank clears it.
+     */
     description?: string;
     name?: string;
+    /**
+     * Messages per minute. Omitted leaves it; 0 clears it (no limit).
+     */
     rateLimit?: number;
     [key: string]: unknown | string | number | undefined;
 };
@@ -2961,6 +4276,33 @@ export type UpdateIdentityProviderRequest = {
     primaryClientId?: string;
     syncRolesFromIdp?: boolean;
     [key: string]: unknown | string | Array<string> | Array<string> | Array<string> | 'ANCHOR' | 'CLIENT' | boolean | undefined;
+};
+
+export type UpdateIngestionRequest = {
+    /**
+     * A URL to the JSON Schema for this object.
+     */
+    readonly $schema?: string;
+    /**
+     * The live version the caller read (0 when none is live); a different current version is a 409
+     */
+    expectedVersion: number;
+    /**
+     * Keep the first 2 KB of a payload that failed. Off unless the client has agreed.
+     */
+    keepFailedPayloads?: boolean;
+    name: string;
+    note?: string;
+    /**
+     * Where the data comes from: {kind: http|sftp|s3|sqs|rabbitmq|database-poll|api-poll|custom, ...}
+     */
+    source: unknown;
+    /**
+     * How a payload becomes records: {kind: none|csv|json|xml, ...}
+     */
+    split: unknown;
+    target: Target;
+    [key: string]: unknown | string | number | boolean | Target | undefined;
 };
 
 export type UpdateMappingRequest = {
@@ -3241,6 +4583,18 @@ export type ApplicationRolesResponseWritable = {
     roles: Array<string>;
 };
 
+export type ApplyIngestionSetRequestWritable = {
+    /**
+     * The files the items were read from, as they are in the repository; kept with the apply (at most 2 MB in all)
+     */
+    files?: Array<SetFile>;
+    /**
+     * The set's ingestions, no two of the same application, client and code
+     */
+    items: Array<IngestionSetItem>;
+    [key: string]: unknown | Array<SetFile> | Array<IngestionSetItem> | undefined;
+};
+
 export type AssignApplicationAccessRequestWritable = {
     allApplications?: boolean;
     applicationIds: Array<string>;
@@ -3450,6 +4804,7 @@ export type ConfigListResponseWritable = {
 export type ConfigResponseWritable = {
     applicationCode: string;
     clientId?: string;
+    clientIdentifier?: string;
     createdAt: string;
     description?: string;
     id: string;
@@ -3608,9 +4963,9 @@ export type CreateEventRequestWritable = {
      */
     messageGroup?: string;
     /**
-     * Event source URI
+     * Event source URI. When absent or blank, the type's {application}:{subdomain} (its first two segments)
      */
-    source: string;
+    source?: string;
     /**
      * Event subject (optional context)
      */
@@ -3632,7 +4987,7 @@ export type CreateEventResponseWritable = {
 
 export type CreateEventTypeRequestWritable = {
     /**
-     * Optional client scope; absent means anchor-level
+     * Ignored. Event types are platform-wide and have no client; a value is accepted for compatibility and not stored (creating an event type needs anchor scope). Use clientScoped to mark events of this type as carried per client.
      */
     clientId?: string;
     /**
@@ -3702,6 +5057,58 @@ export type CreateIdpRoleMappingRequestWritable = {
     idpType: string;
     platformRoleName: string;
     [key: string]: unknown | string;
+};
+
+export type CreateIngestionRequestWritable = {
+    /**
+     * Code of the owning application, which must be of type INTEGRATION
+     */
+    application: string;
+    /**
+     * The client's id (clt_...) or identifier
+     */
+    client: string;
+    /**
+     * Lowercase letters, digits and hyphens, unique within the application and client
+     */
+    code: string;
+    /**
+     * Keep the first 2 KB of a payload that failed. Off unless the client has agreed.
+     */
+    keepFailedPayloads?: boolean;
+    /**
+     * Make the first version live. Default true; without the promote permission the first version is saved as a draft whatever this says (the answer's save says so), and someone who holds promote makes it live. false always saves a draft.
+     */
+    live?: boolean;
+    name: string;
+    note?: string;
+    /**
+     * Where the data comes from: {kind: http|sftp|s3|sqs|rabbitmq|database-poll|api-poll|custom, ...}
+     */
+    source: unknown;
+    /**
+     * How a payload becomes records: {kind: none|csv|json|xml, ...}
+     */
+    split: unknown;
+    target: Target;
+    [key: string]: unknown | string | boolean | Target | undefined;
+};
+
+export type CreateJobsRequestWritable = {
+    records: Array<JobRecord>;
+    [key: string]: unknown | Array<JobRecord>;
+};
+
+export type CreateJobsResponseWritable = {
+    /**
+     * Jobs or events made by this request; records answered with an existing one are not counted
+     */
+    created: number;
+    /**
+     * What the ingestion's target makes of a record; results[].id is a dispatch job's id or an event's
+     */
+    kind: 'DISPATCH_JOB' | 'EVENT';
+    results: Array<JobResult>;
 };
 
 export type CreateMappingRequestWritable = {
@@ -3874,6 +5281,10 @@ export type CreateServiceAccountResponseWritable = {
 
 export type CreateSubscriptionRequestWritable = {
     clientId?: string;
+    /**
+     * Subscribes to client-scoped event types. Omitted means false.
+     */
+    clientScoped?: boolean;
     code: string;
     connectionId?: string;
     customConfig?: Array<ConfigEntryDto>;
@@ -3897,9 +5308,13 @@ export type CreateSubscriptionRequestWritable = {
      * Dispatch priority: DEFAULT or HIGH_PRIORITY (matched ignoring case). Selects which of the client's two dispatch queues jobs raised from this subscription publish to. Omitted or blank leaves it unset, which publishes as DEFAULT.
      */
     queue?: string;
+    /**
+     * Orders this subscription's dispatch jobs within a message group, lower first. Omitted means 99. Not negative.
+     */
+    sequence?: number;
     serviceAccountId?: string;
     timeoutSeconds?: number;
-    [key: string]: unknown | string | Array<ConfigEntryDto> | boolean | number | Array<EventTypeBindingDto> | undefined;
+    [key: string]: unknown | string | boolean | Array<ConfigEntryDto> | number | Array<EventTypeBindingDto> | undefined;
 };
 
 export type CreateUserRequestWritable = {
@@ -3967,6 +5382,10 @@ export type DispatchJobResponseWritable = {
     mode: string;
     payload?: string;
     payloadContentType: string;
+    /**
+     * True when the job's payload could not be read from the payload store for this response (the store failed, or the payload is missing); payload is then absent. Absent otherwise.
+     */
+    payloadUnavailable?: boolean;
     protocol: string;
     retryStrategy: string;
     scheduledFor?: string;
@@ -4012,6 +5431,18 @@ export type DocResponseWritable = {
     title: string;
 };
 
+export type EditPayloadRequestWritable = {
+    /**
+     * The new payload text (UTF-8; at most the largest payload the deployment accepts: FC_PAYLOAD_MAX_BYTES while payloads are offloaded (a payload store with FC_PAYLOAD_TABLE_WRITES on), else FC_PAYLOAD_INLINE_MAX_BYTES (1 MiB by default), refused 400 PAYLOAD_TOO_LARGE; valid JSON when the content type is JSON)
+     */
+    payload: string;
+    /**
+     * New media type; omit to keep the job's
+     */
+    payloadContentType?: string;
+    [key: string]: unknown | string | string | undefined;
+};
+
 export type ErrorModelWritable = {
     details?: {
         [key: string]: unknown;
@@ -4035,6 +5466,14 @@ export type EventResponseWritable = {
     correlationId?: string;
     createdAt: string;
     data?: unknown;
+    /**
+     * The data's length in bytes, whether it is held in the database or in the payload store. Absent when the event has no data.
+     */
+    dataSize?: number;
+    /**
+     * True when the data could not be read from the payload store for this response (the store failed, or the payload is missing); data is then absent. Absent otherwise.
+     */
+    dataUnavailable?: boolean;
     deduplicationId: string;
     id: string;
     messageGroup?: string;
@@ -4120,6 +5559,374 @@ export type IdpRoleMappingListResponseWritable = {
     items: Array<IdpRoleMappingResponse>;
 };
 
+export type IngestionConfigDeletedResponseWritable = {
+    /**
+     * The codes of every ingestion that names the entry; each is now MISSING and does not run until the entry is set again
+     */
+    ingestions: Array<string>;
+    key: string;
+};
+
+export type IngestionConfigResponseWritable = {
+    /**
+     * The entry's key; absent while the settings are inline
+     */
+    key?: string;
+    /**
+     * Why the entry is INVALID
+     */
+    problems?: Array<FieldError>;
+    /**
+     * A value is checked against the kind's schema when written: always for a built-in kind, for an extension's only while a live runtime reports its settings
+     */
+    schemaChecked: boolean;
+    /**
+     * The secret settings of the entry, for a caller who can update ingestions: the path of each setting, the name of its secret and whether the secret has a value. Never a value. Write a value with secretFields (by field) or secrets (by name)
+     */
+    secrets?: Array<IngestionConfigSecret>;
+    status: 'INLINE' | 'SET' | 'MISSING' | 'INVALID';
+    updatedAt?: string;
+    /**
+     * The entry: the kind's settings as an inline source holds them (an extension kind's settings are the object itself), and optionally targetUrl. Absent when there is no entry, when it is not an object, and when valueHidden
+     */
+    value?: {
+        [key: string]: unknown;
+    };
+    /**
+     * The entry exists but its value is withheld: it is shown only to a caller who can update ingestions (ingestion:update). The status and problems are shown regardless
+     */
+    valueHidden?: boolean;
+};
+
+export type IngestionConfigWrittenWritable = {
+    /**
+     * The codes of every ingestion of the application and client that names the entry, which the value was checked against
+     */
+    ingestions: Array<string>;
+    /**
+     * The entry's key; absent while the settings are inline
+     */
+    key?: string;
+    /**
+     * Why the entry is INVALID
+     */
+    problems?: Array<FieldError>;
+    /**
+     * A value is checked against the kind's schema when written: always for a built-in kind, for an extension's only while a live runtime reports its settings
+     */
+    schemaChecked: boolean;
+    /**
+     * The secret settings of the entry, for a caller who can update ingestions: the path of each setting, the name of its secret and whether the secret has a value. Never a value. Write a value with secretFields (by field) or secrets (by name)
+     */
+    secrets?: Array<IngestionConfigSecret>;
+    status: 'INLINE' | 'SET' | 'MISSING' | 'INVALID';
+    updatedAt?: string;
+    /**
+     * The entry: the kind's settings as an inline source holds them (an extension kind's settings are the object itself), and optionally targetUrl. Absent when there is no entry, when it is not an object, and when valueHidden
+     */
+    value?: {
+        [key: string]: unknown;
+    };
+    /**
+     * The entry exists but its value is withheld: it is shown only to a caller who can update ingestions (ingestion:update). The status and problems are shown regardless
+     */
+    valueHidden?: boolean;
+    /**
+     * SCHEMA_UNCHECKED when no live runtime reports the kind's settings, so the value was not checked against them
+     */
+    warnings?: Array<string>;
+};
+
+export type IngestionEnableTraceRequestWritable = {
+    /**
+     * A runtime starts a capture at most this often, 1 to 60 seconds (default 5). 400 TRACE_SAMPLE_INVALID otherwise.
+     */
+    sampleEverySecs?: number;
+    /**
+     * How long each runtime captures: 60, 300 or 900 (default 60). 400 TRACE_WINDOW_INVALID otherwise.
+     */
+    windowSecs?: number;
+    [key: string]: unknown | number | undefined;
+};
+
+export type IngestionFailureListResponseWritable = {
+    failures: Array<IngestionFailureResponseWritable>;
+    hasMore: boolean;
+    /**
+     * Pass as after to read the next page; absent on the last
+     */
+    nextCursor?: string;
+};
+
+export type IngestionFailureResponseWritable = {
+    afterRecords: number;
+    /**
+     * payload: a record or payload the runtime could not take. rejected: a notice, the platform refused the runtime's jobs permanently
+     */
+    category: 'payload' | 'rejected';
+    createdAt: string;
+    dismissedAt?: string;
+    /**
+     * The principal who dismissed it
+     */
+    dismissedBy?: string;
+    /**
+     * The start of the payload, only for an ingestion that keeps failed payloads
+     */
+    excerpt?: string;
+    id: string;
+    kind: string;
+    message: string;
+    occurredAt: string;
+    runtimeId?: string;
+    version?: number;
+};
+
+export type IngestionHistoryResponseWritable = {
+    entries: Array<IngestionHistoryEntry>;
+    hasMore: boolean;
+};
+
+export type IngestionListResponseWritable = {
+    hasMore: boolean;
+    ingestions: Array<IngestionResponseWritable>;
+    /**
+     * Pass as after to read the next page; absent on the last
+     */
+    nextCursor?: string;
+};
+
+export type IngestionResponseWritable = {
+    applicationCode: string;
+    applicationId: string;
+    clientId: string;
+    clientIdentifier: string;
+    code: string;
+    /**
+     * Where the settings stand: INLINE (in the definition), or the config entry the source names: SET, MISSING (the ingestion does not run until it is set) or INVALID
+     */
+    config: IngestionConfigStatus;
+    createdAt: string;
+    id: string;
+    /**
+     * Keep the first 2 KB of a payload that failed. Off unless the client has agreed.
+     */
+    keepFailedPayloads?: boolean;
+    /**
+     * The newest undismissed notice's message
+     */
+    latestNotice?: string;
+    latestNoticeAt?: string;
+    latestVersion: number;
+    /**
+     * Id of the set that owns the ingestion; it is read-only until the set is released
+     */
+    managedBy?: string;
+    name: string;
+    /**
+     * Undismissed notices: rejected failures (GET .../failures?category=rejected&undismissed=true)
+     */
+    notices: number;
+    /**
+     * Set while a running ingestion runs nowhere: 'no runtime carries this kind', or, for a polled source, 'not running: no runtime has held it since <RFC 3339 time>' once no runtime has held its lease for a lease and two minutes
+     */
+    runtimeNotice?: string;
+    /**
+     * What this create or update did: saved and made live, made an existing version live, saved as a draft awaiting promote, matched an existing draft, or changed nothing
+     */
+    save?: IngestionSaveOutcome;
+    /**
+     * Where the data comes from: {kind: http|sftp|s3|sqs|rabbitmq|database-poll|api-poll|custom, ...}
+     */
+    source: unknown;
+    /**
+     * How a payload becomes records: {kind: none|csv|json|xml, ...}
+     */
+    split: unknown;
+    status: 'ACTIVE' | 'PAUSED';
+    target: Target;
+    updatedAt: string;
+    version: number;
+    /**
+     * What the definition says that will not run as meant, such as an sftp source that neither names the server's host key nor accepts any
+     */
+    warnings?: Array<string>;
+};
+
+export type IngestionSecretListResponseWritable = {
+    /**
+     * The source's settings are in a config entry and the secret names it binds are withheld: they are shown only to a caller who can update ingestions (ingestion:update)
+     */
+    namesHidden?: boolean;
+    secrets: Array<IngestionSecretResponse>;
+};
+
+export type IngestionSetApplyListResponseWritable = {
+    applies: Array<IngestionSetApplyResponse>;
+};
+
+export type IngestionSetArchiveResponseWritable = {
+    appliedAt: string;
+    appliedBy: string;
+    applyId: string;
+    files: Array<SetFile>;
+    goingBackTo?: string;
+    items: Array<IngestionSetItem>;
+    set: string;
+};
+
+export type IngestionSetListResponseWritable = {
+    sets: Array<IngestionSetResponse>;
+};
+
+export type IngestionSetPlanResponseWritable = {
+    /**
+     * The recorded apply; absent for a dry run and for an apply that changed nothing
+     */
+    applyId?: string;
+    /**
+     * Each item of the set, then each ingestion removed from it
+     */
+    changes: Array<SetChange>;
+    dryRun: boolean;
+    name: string;
+};
+
+export type IngestionSetReleaseResponseWritable = {
+    name: string;
+    released: number;
+};
+
+export type IngestionSourceKindListResponseWritable = {
+    kinds: Array<IngestionSourceKindResponse>;
+};
+
+export type IngestionTestResponseWritable = {
+    completedAt?: string;
+    createdAt: string;
+    /**
+     * The start of the answer, only for an ingestion that keeps failed payloads
+     */
+    excerpt?: string;
+    expiresAt: string;
+    id: string;
+    ingestionId?: string;
+    kind: string;
+    /**
+     * Set while no live runtime carries the kind: the test waits, nothing has failed
+     */
+    notice?: string;
+    outcome?: 'RESULTS' | 'NO_RESULTS' | 'REFUSED' | 'FAILED' | 'NOT_SUPPORTED';
+    /**
+     * How many records the split makes of the answer, when it answered
+     */
+    records?: number;
+    runtimeId?: string;
+    /**
+     * PENDING until a runtime takes it, RUNNING while it tries, DONE with its result, EXPIRED when none answered in time
+     */
+    status: 'PENDING' | 'RUNNING' | 'DONE' | 'EXPIRED';
+    /**
+     * What the runtime did, step by step, for a person
+     */
+    steps?: Array<string>;
+};
+
+export type IngestionTraceAckWritable = {
+    accepted: number;
+    dropped: number;
+};
+
+export type IngestionTraceBatchWritable = {
+    records: Array<IngestionTraceRecord>;
+    runtimeId: string;
+    [key: string]: unknown | Array<IngestionTraceRecord> | string;
+};
+
+export type IngestionTraceLogResponseWritable = {
+    /**
+     * Pass as cursor to fetch the next (older) page; null on the last page
+     */
+    nextCursor: string | null;
+    records: Array<IngestionTraceRecordResponse>;
+};
+
+export type IngestionTraceStateResponseWritable = {
+    enabledAt: string | null;
+    enabledBy: string | null;
+    /**
+     * No runtime captures past this; switching off sets it to the switch-off time
+     */
+    hardStop: string | null;
+    /**
+     * The window is open now (hardStop is in the future)
+     */
+    live: boolean;
+    /**
+     * The longest window that may be switched on
+     */
+    maxWindowSecs: number;
+    /**
+     * A runtime starts a capture of this ingestion at most this often
+     */
+    sampleEverySecs: number | null;
+    /**
+     * A new id every time tracing is switched on
+     */
+    windowId: string | null;
+    /**
+     * How long each runtime captures, counted from when it first sees the window
+     */
+    windowSecs: number | null;
+};
+
+export type IngestionVersionListResponseWritable = {
+    versions: Array<IngestionVersionResponseWritable>;
+};
+
+export type IngestionVersionResponseWritable = {
+    /**
+     * Id of the set apply that produced the version
+     */
+    appliedFrom?: string;
+    createdAt: string;
+    createdBy?: string;
+    /**
+     * sha256 (hex) of the definition's canonical form; a save whose definition has the digest of a saved version reuses that version
+     */
+    digest?: string;
+    /**
+     * A version saved after the live one (or while none is live) that is not live: it waits for someone who holds promote to make it live
+     */
+    draft: boolean;
+    id: string;
+    /**
+     * Keep the first 2 KB of a payload that failed. Off unless the client has agreed.
+     */
+    keepFailedPayloads?: boolean;
+    live: boolean;
+    name: string;
+    note?: string;
+    /**
+     * What this save did (the answer of POST .../versions only)
+     */
+    save?: IngestionSaveOutcome;
+    /**
+     * Where the data comes from: {kind: http|sftp|s3|sqs|rabbitmq|database-poll|api-poll|custom, ...}
+     */
+    source: unknown;
+    /**
+     * How a payload becomes records: {kind: none|csv|json|xml, ...}
+     */
+    split: unknown;
+    target: Target;
+    version: number;
+    /**
+     * What the saved definition says that will not run as meant, such as CONFIG_MISSING for a config entry that is not set (the answer of POST .../versions only)
+     */
+    warnings?: Array<string>;
+};
+
 export type ListOutputBodyWritable = {
     requests: Array<RequestDto>;
 };
@@ -4151,6 +5958,24 @@ export type MappingResponseWritable = {
     requiredOidcTenantId?: string;
     scopeType: string;
     updatedAt: string;
+};
+
+export type MatchEmailsRequestWritable = {
+    /**
+     * Addresses (each entry is parsed like text)
+     */
+    emails?: Array<string>;
+    /**
+     * Pasted address list: commas, semicolons, whitespace or 'Name <addr>' entries
+     */
+    text?: string;
+    [key: string]: unknown | Array<string> | string | undefined;
+};
+
+export type MatchEmailsResponseWritable = {
+    invalid: Array<string>;
+    matches: Array<PrincipalResponseWritable>;
+    unmatched: Array<string>;
 };
 
 export type MoveProviderRequestWritable = {
@@ -4226,6 +6051,54 @@ export type PermissionResponseWritable = {
     description?: string;
     name: string;
     permission: string;
+};
+
+export type PollRequestWritable = {
+    /**
+     * The built-in source kinds the runtime carries (http, sftp, s3, sqs, rabbitmq, database-poll, api-poll); absent is all of them. Only ingestions of a kind the runtime carries are listed to it, and a polled kind's fair share counts only the runtimes that carry it.
+     */
+    builtinKinds?: Array<string>;
+    /**
+     * The contract version the runtime speaks; the platform serves the current one and the one before it
+     */
+    contractVersion: number;
+    /**
+     * The runtime process, new on every start (a random UUID). While another instance that polled as this runtimeId is live (polled within one lease and has not said goodbye since), the poll is refused with 409 RUNTIME_ID_IN_USE and changes nothing. Absent: no check.
+     */
+    instanceId?: string;
+    /**
+     * The kinds the runtime's extensions add (and camel-route)
+     */
+    kinds?: Array<RuntimeKind>;
+    /**
+     * The asking runtime; unique among running runtimes
+     */
+    runtimeId: string;
+    /**
+     * Where the runtime can be reached; informational, the platform never calls it
+     */
+    url?: string;
+    [key: string]: unknown | Array<string> | number | string | Array<RuntimeKind> | string | string | undefined;
+};
+
+export type PollResponseWritable = {
+    /**
+     * When the platform read them
+     */
+    asOf: string;
+    /**
+     * Live versions only: every shared ingestion of a kind the runtime carries, and the polled ones whose lease it holds
+     */
+    ingestions: Array<RuntimeIngestion>;
+    leaseFor: string;
+    /**
+     * Pending test requests for kinds the runtime carries
+     */
+    tests: Array<RuntimeTest>;
+    /**
+     * The open trace windows (hardStop in the future) of the ingestions listed above, for this runtime; absent when none. A windowId seen for the first time starts the runtime's own window of windowSecs, ending no later than hardStop; the same windowId again changes nothing; a different one replaces the window; an ingestion no longer listed has none.
+     */
+    traces?: Array<RuntimeTrace>;
 };
 
 export type PortalAppListResponseWritable = {
@@ -4365,6 +6238,18 @@ export type RawEventResponseWritable = {
     contextData?: Array<ContextEntryDto>;
     correlationId?: string;
     data?: unknown;
+    /**
+     * True when a list left the data out because it is held in the payload store; the event's detail route returns it. Absent otherwise.
+     */
+    dataOffloaded?: boolean;
+    /**
+     * The data's length in bytes, whether it is held in the database or in the payload store. Absent when the event has no data.
+     */
+    dataSize?: number;
+    /**
+     * True when the data could not be read from the payload store for this response (the store failed, or the payload is missing); data is then absent. Absent otherwise.
+     */
+    dataUnavailable?: boolean;
     deduplicationId?: string;
     eventType: string;
     id: string;
@@ -4404,6 +6289,42 @@ export type RegisterCompleteRequestWritable = {
 
 export type RegisterCompleteResponseWritable = {
     credentialId: string;
+};
+
+export type ReleaseRequestWritable = {
+    /**
+     * The runtime is shutting down: it stops counting as live at once, for fair shares and for the instance guard.
+     */
+    goodbye: boolean;
+    /**
+     * Single-owner ingestions whose routes have stopped; their leases end now. One the runtime does not hold is ignored.
+     */
+    ingestionIds: Array<string>;
+    /**
+     * The runtime process, as on poll. When it differs from the instance stored for runtimeId the release is refused with 409 RUNTIME_ID_IN_USE and changes nothing.
+     */
+    instanceId?: string;
+    /**
+     * The releasing runtime
+     */
+    runtimeId: string;
+    [key: string]: unknown | boolean | Array<string> | string | string | undefined;
+};
+
+export type ReleaseResponseWritable = {
+    /**
+     * How many of the named leases the runtime held and now has ended
+     */
+    released: number;
+};
+
+export type ReportRequestWritable = {
+    failures?: Array<Failure>;
+    metrics?: Array<ExchangeWindow>;
+    routes?: Array<RouteState>;
+    runtimeId: string;
+    tests?: Array<TestAnswer>;
+    [key: string]: unknown | Array<Failure> | Array<ExchangeWindow> | Array<RouteState> | string | Array<TestAnswer> | undefined;
 };
 
 export type RequeueRequestWritable = {
@@ -4469,6 +6390,29 @@ export type RouterConfigWritable = {
     queues: Array<QueueConfig>;
 };
 
+export type SaveIngestionVersionRequestWritable = {
+    /**
+     * Keep the first 2 KB of a payload that failed. Off unless the client has agreed.
+     */
+    keepFailedPayloads?: boolean;
+    /**
+     * Also make the saved version live (needs the promote permission). Default false.
+     */
+    live?: boolean;
+    name: string;
+    note?: string;
+    /**
+     * Where the data comes from: {kind: http|sftp|s3|sqs|rabbitmq|database-poll|api-poll|custom, ...}
+     */
+    source: unknown;
+    /**
+     * How a payload becomes records: {kind: none|csv|json|xml, ...}
+     */
+    split: unknown;
+    target: Target;
+    [key: string]: unknown | boolean | string | Target | undefined;
+};
+
 export type ScheduledJobInstanceResponseWritable = {
     clientId?: string;
     completedAt?: string;
@@ -4516,6 +6460,23 @@ export type ScheduledJobResponseWritable = {
 export type SearchClientRequestWritable = {
     term: string;
     [key: string]: unknown | string;
+};
+
+export type SecretResponseWritable = {
+    applicationCode: string;
+    clientId?: string;
+    property: string;
+    section: string;
+    /**
+     * The value's version: it changes whenever the secret is set. Use it to detect rotation.
+     */
+    updatedAt: string;
+    value: string;
+};
+
+export type SecretValueWritable = {
+    updatedAt: string;
+    value: string;
 };
 
 export type SendPasswordResetInputBodyWritable = {
@@ -4575,6 +6536,34 @@ export type SetDeveloperCredentialResponseWritable = {
     id: string;
 };
 
+export type SetIngestionConfigRequestWritable = {
+    /**
+     * Secret values by the path of the setting they belong to (password, credential.secretAccessKey, auth.clientSecret). The platform names the secret: the name the value gives the setting, else the one the entry has now, else the entry's key and the path in kebab case (mix-positions-client-secret), writes the name into the value and the secret under it
+     */
+    secretFields?: {
+        [key: string]: string;
+    };
+    /**
+     * Secret values by secret name, written with the entry as SECRET values of the application's secrets section at the ingestion's client. Each name must be one the value names. Needs no bind-secrets permission for a name the write gives a value
+     */
+    secrets?: {
+        [key: string]: string;
+    };
+    /**
+     * The entry: the kind's settings as an inline source holds them, and optionally targetUrl. A secret setting holds the secret's name
+     */
+    value: {
+        [key: string]: unknown;
+    };
+    [key: string]: unknown | {
+        [key: string]: string;
+    } | {
+        [key: string]: string;
+    } | {
+        [key: string]: unknown;
+    } | undefined;
+};
+
 export type SetPropertyRequestWritable = {
     clientId?: string;
     description?: string;
@@ -4584,6 +6573,11 @@ export type SetPropertyRequestWritable = {
      */
     valueType?: string;
     [key: string]: unknown | string | undefined;
+};
+
+export type StateValueWritable = {
+    value: string;
+    [key: string]: unknown | string;
 };
 
 export type StatusChangeRequestWritable = {
@@ -4703,7 +6697,14 @@ export type SyncResultResponseWritable = {
     applicationCode: string;
     created: number;
     deleted: number;
+    /**
+     * Principal sync only: emails whose passwordHash was ignored because the user already exists (omitted when none)
+     */
     passwordHashIgnored?: Array<string>;
+    /**
+     * Principal sync only: role names that are not roles and so were not assigned to anyone (lower-cased, each once, in payload order; omitted when none). The rest of the sync applied.
+     */
+    skippedRoles?: Array<string>;
     syncedCodes: Array<string>;
     updated: number;
 };
@@ -4746,6 +6747,30 @@ export type SyncUsersResponseWritable = {
     updated: number;
 };
 
+export type TestIngestionRequestWritable = {
+    /**
+     * With definition: code of the owning application, which must be of type INTEGRATION
+     */
+    application?: string;
+    /**
+     * With definition: the client's id (clt_...) or identifier
+     */
+    client?: string;
+    /**
+     * With definition: the ingestion's code, which is the config entry's key for a source that says config: true
+     */
+    code?: string;
+    /**
+     * A definition to test without saving it
+     */
+    definition?: IngestionDefinition;
+    /**
+     * Test this saved ingestion's live definition
+     */
+    ingestionId?: string;
+    [key: string]: unknown | string | IngestionDefinition | undefined;
+};
+
 export type UpdateAnchorDomainRequestWritable = {
     domain: string;
     [key: string]: unknown | string;
@@ -4758,6 +6783,10 @@ export type UpdateApplicationRequestWritable = {
     logo?: string;
     logoMimeType?: string;
     name?: string;
+    /**
+     * APPLICATION or INTEGRATION
+     */
+    type?: string;
     website?: string;
     [key: string]: unknown | string | undefined;
 };
@@ -4790,14 +6819,21 @@ export type UpdateConnectionRequestWritable = {
     description?: string;
     externalId?: string;
     name: string;
+    serviceAccountId?: string;
     status?: string;
     [key: string]: unknown | string | undefined;
 };
 
 export type UpdateDispatchPoolRequestWritable = {
     concurrency?: number;
+    /**
+     * Omitted leaves it; blank clears it.
+     */
     description?: string;
     name?: string;
+    /**
+     * Messages per minute. Omitted leaves it; 0 clears it (no limit).
+     */
     rateLimit?: number;
     [key: string]: unknown | number | string | undefined;
 };
@@ -4835,6 +6871,29 @@ export type UpdateIdentityProviderRequestWritable = {
     primaryClientId?: string;
     syncRolesFromIdp?: boolean;
     [key: string]: unknown | Array<string> | Array<string> | Array<string> | 'ANCHOR' | 'CLIENT' | string | boolean | undefined;
+};
+
+export type UpdateIngestionRequestWritable = {
+    /**
+     * The live version the caller read (0 when none is live); a different current version is a 409
+     */
+    expectedVersion: number;
+    /**
+     * Keep the first 2 KB of a payload that failed. Off unless the client has agreed.
+     */
+    keepFailedPayloads?: boolean;
+    name: string;
+    note?: string;
+    /**
+     * Where the data comes from: {kind: http|sftp|s3|sqs|rabbitmq|database-poll|api-poll|custom, ...}
+     */
+    source: unknown;
+    /**
+     * How a payload becomes records: {kind: none|csv|json|xml, ...}
+     */
+    split: unknown;
+    target: Target;
+    [key: string]: unknown | number | boolean | string | Target | undefined;
 };
 
 export type UpdateMappingRequestWritable = {
@@ -6642,12 +8701,21 @@ export type SuspendClientResponse = SuspendClientResponses[keyof SuspendClientRe
 
 export type DeletePlatformConfigPropertyData = {
     body?: never;
+    headers?: {
+        /**
+         * Who the calling service account acts for (for example the application's signed-in user), recorded in the platform's audit row. Honoured only from a service account; ignored from anyone else. At most 256 printable characters.
+         */
+        'X-On-Behalf-Of'?: string;
+    };
     path: {
         app: string;
         section: string;
         property: string;
     };
     query?: {
+        /**
+         * Scope to one client: the client's id (clt_...) or its identifier (e.g. acme). The platform stores the id, so both name the same value. Omit for the application's global value. An unknown client is 404.
+         */
         clientId?: string;
     };
     url: '/api/config/{app}/{section}/{property}';
@@ -6679,6 +8747,9 @@ export type GetPlatformConfigPropertyData = {
         property: string;
     };
     query?: {
+        /**
+         * Scope to one client: the client's id (clt_...) or its identifier (e.g. acme). The platform stores the id, so both name the same value. Omit for the application's global value. An unknown client is 404.
+         */
         clientId?: string;
     };
     url: '/api/config/{app}/{section}/{property}';
@@ -6704,12 +8775,21 @@ export type GetPlatformConfigPropertyResponse = GetPlatformConfigPropertyRespons
 
 export type SetPlatformConfigPropertyData = {
     body: SetPropertyRequestWritable;
+    headers?: {
+        /**
+         * Who the calling service account acts for (for example the application's signed-in user), recorded in the platform's audit row. Honoured only from a service account; ignored from anyone else. At most 256 printable characters.
+         */
+        'X-On-Behalf-Of'?: string;
+    };
     path: {
         app: string;
         section: string;
         property: string;
     };
     query?: {
+        /**
+         * Scope to one client: the client's id (clt_...) or its identifier (e.g. acme); the platform stores the id. Omit for the application's global value. An unknown client is 404.
+         */
         clientId?: string;
     };
     url: '/api/config/{app}/{section}/{property}';
@@ -6732,6 +8812,46 @@ export type SetPlatformConfigPropertyResponses = {
 };
 
 export type SetPlatformConfigPropertyResponse = SetPlatformConfigPropertyResponses[keyof SetPlatformConfigPropertyResponses];
+
+export type RevealPlatformConfigSecretData = {
+    body?: never;
+    headers?: {
+        /**
+         * Who the calling service account acts for (for example the application's signed-in user), recorded in the platform's audit row. Honoured only from a service account; ignored from anyone else. At most 256 printable characters.
+         */
+        'X-On-Behalf-Of'?: string;
+    };
+    path: {
+        app: string;
+        section: string;
+        property: string;
+    };
+    query?: {
+        /**
+         * Scope to one client: the client's id (clt_...) or its identifier (e.g. acme). The platform stores the id, so both name the same value. Omit for the application's global value. An unknown client is 404.
+         */
+        clientId?: string;
+    };
+    url: '/api/config/{app}/{section}/{property}/secret';
+};
+
+export type RevealPlatformConfigSecretErrors = {
+    /**
+     * Error
+     */
+    default: ErrorModel;
+};
+
+export type RevealPlatformConfigSecretError = RevealPlatformConfigSecretErrors[keyof RevealPlatformConfigSecretErrors];
+
+export type RevealPlatformConfigSecretResponses = {
+    /**
+     * OK
+     */
+    200: SecretResponse;
+};
+
+export type RevealPlatformConfigSecretResponse = RevealPlatformConfigSecretResponses[keyof RevealPlatformConfigSecretResponses];
 
 export type ListConnectionsData = {
     body?: never;
@@ -7375,6 +9495,33 @@ export type CompleteDispatchJobResponses = {
 };
 
 export type CompleteDispatchJobResponse = CompleteDispatchJobResponses[keyof CompleteDispatchJobResponses];
+
+export type EditDispatchJobPayloadData = {
+    body: EditPayloadRequestWritable;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/dispatch-jobs/{id}/payload';
+};
+
+export type EditDispatchJobPayloadErrors = {
+    /**
+     * Error
+     */
+    default: ErrorModel;
+};
+
+export type EditDispatchJobPayloadError = EditDispatchJobPayloadErrors[keyof EditDispatchJobPayloadErrors];
+
+export type EditDispatchJobPayloadResponses = {
+    /**
+     * OK
+     */
+    200: DispatchJobResponse;
+};
+
+export type EditDispatchJobPayloadResponse = EditDispatchJobPayloadResponses[keyof EditDispatchJobPayloadResponses];
 
 export type GetDispatchJobRawData = {
     body?: never;
@@ -8719,6 +10866,1188 @@ export type DeleteIdpRoleMappingResponses = {
 
 export type DeleteIdpRoleMappingResponse = DeleteIdpRoleMappingResponses[keyof DeleteIdpRoleMappingResponses];
 
+export type IngestionRuntimeCreateJobsData = {
+    body: CreateJobsRequestWritable;
+    path: {
+        id: string;
+    };
+    query: {
+        /**
+         * The sending runtime, which must carry the ingestion's kind and for a polled source hold its lease
+         */
+        runtimeId: string;
+    };
+    url: '/api/ingestion-runtime/v1/ingestions/{id}/jobs';
+};
+
+export type IngestionRuntimeCreateJobsErrors = {
+    /**
+     * Error
+     */
+    default: ErrorModel;
+};
+
+export type IngestionRuntimeCreateJobsError = IngestionRuntimeCreateJobsErrors[keyof IngestionRuntimeCreateJobsErrors];
+
+export type IngestionRuntimeCreateJobsResponses = {
+    /**
+     * OK
+     */
+    200: CreateJobsResponse;
+};
+
+export type IngestionRuntimeCreateJobsResponse = IngestionRuntimeCreateJobsResponses[keyof IngestionRuntimeCreateJobsResponses];
+
+export type IngestionRuntimeGetSecretData = {
+    body?: never;
+    path: {
+        id: string;
+        /**
+         * A secret the ingestion's live definition names
+         */
+        name: string;
+    };
+    query: {
+        /**
+         * The asking runtime, which must carry the ingestion's kind and for a polled source hold its lease
+         */
+        runtimeId: string;
+    };
+    url: '/api/ingestion-runtime/v1/ingestions/{id}/secrets/{name}';
+};
+
+export type IngestionRuntimeGetSecretErrors = {
+    /**
+     * Error
+     */
+    default: ErrorModel;
+};
+
+export type IngestionRuntimeGetSecretError = IngestionRuntimeGetSecretErrors[keyof IngestionRuntimeGetSecretErrors];
+
+export type IngestionRuntimeGetSecretResponses = {
+    /**
+     * OK
+     */
+    200: SecretValue;
+};
+
+export type IngestionRuntimeGetSecretResponse = IngestionRuntimeGetSecretResponses[keyof IngestionRuntimeGetSecretResponses];
+
+export type IngestionRuntimeReleaseLeasesData = {
+    body: ReleaseRequestWritable;
+    path?: never;
+    query?: never;
+    url: '/api/ingestion-runtime/v1/leases/release';
+};
+
+export type IngestionRuntimeReleaseLeasesErrors = {
+    /**
+     * Conflict
+     */
+    409: ErrorModel;
+    /**
+     * Unprocessable Entity
+     */
+    422: ErrorModel;
+    /**
+     * Internal Server Error
+     */
+    500: ErrorModel;
+};
+
+export type IngestionRuntimeReleaseLeasesError = IngestionRuntimeReleaseLeasesErrors[keyof IngestionRuntimeReleaseLeasesErrors];
+
+export type IngestionRuntimeReleaseLeasesResponses = {
+    /**
+     * OK
+     */
+    200: ReleaseResponse;
+};
+
+export type IngestionRuntimeReleaseLeasesResponse = IngestionRuntimeReleaseLeasesResponses[keyof IngestionRuntimeReleaseLeasesResponses];
+
+export type IngestionRuntimePollData = {
+    body: PollRequestWritable;
+    path?: never;
+    query?: never;
+    url: '/api/ingestion-runtime/v1/poll';
+};
+
+export type IngestionRuntimePollErrors = {
+    /**
+     * Conflict
+     */
+    409: ErrorModel;
+    /**
+     * Unprocessable Entity
+     */
+    422: ErrorModel;
+    /**
+     * Upgrade Required
+     */
+    426: ErrorModel;
+    /**
+     * Internal Server Error
+     */
+    500: ErrorModel;
+};
+
+export type IngestionRuntimePollError = IngestionRuntimePollErrors[keyof IngestionRuntimePollErrors];
+
+export type IngestionRuntimePollResponses = {
+    /**
+     * OK
+     */
+    200: PollResponse;
+};
+
+export type IngestionRuntimePollResponse = IngestionRuntimePollResponses[keyof IngestionRuntimePollResponses];
+
+export type IngestionRuntimeReportData = {
+    body: ReportRequestWritable;
+    path?: never;
+    query?: never;
+    url: '/api/ingestion-runtime/v1/report';
+};
+
+export type IngestionRuntimeReportErrors = {
+    /**
+     * Error
+     */
+    default: ErrorModel;
+};
+
+export type IngestionRuntimeReportError = IngestionRuntimeReportErrors[keyof IngestionRuntimeReportErrors];
+
+export type IngestionRuntimeReportResponses = {
+    /**
+     * No Content
+     */
+    204: void;
+};
+
+export type IngestionRuntimeReportResponse = IngestionRuntimeReportResponses[keyof IngestionRuntimeReportResponses];
+
+export type IngestionRuntimeGetStateData = {
+    body?: never;
+    path: {
+        ingestionId: string;
+        key: string;
+    };
+    query: {
+        /**
+         * The asking runtime, which must hold the ingestion's lease
+         */
+        runtimeId: string;
+    };
+    url: '/api/ingestion-runtime/v1/state/{ingestionId}/{key}';
+};
+
+export type IngestionRuntimeGetStateErrors = {
+    /**
+     * Error
+     */
+    default: ErrorModel;
+};
+
+export type IngestionRuntimeGetStateError = IngestionRuntimeGetStateErrors[keyof IngestionRuntimeGetStateErrors];
+
+export type IngestionRuntimeGetStateResponses = {
+    /**
+     * OK
+     */
+    200: StateValue;
+};
+
+export type IngestionRuntimeGetStateResponse = IngestionRuntimeGetStateResponses[keyof IngestionRuntimeGetStateResponses];
+
+export type IngestionRuntimePutStateData = {
+    body: StateValueWritable;
+    path: {
+        ingestionId: string;
+        key: string;
+    };
+    query: {
+        /**
+         * The writing runtime, which must hold the ingestion's lease
+         */
+        runtimeId: string;
+    };
+    url: '/api/ingestion-runtime/v1/state/{ingestionId}/{key}';
+};
+
+export type IngestionRuntimePutStateErrors = {
+    /**
+     * Error
+     */
+    default: ErrorModel;
+};
+
+export type IngestionRuntimePutStateError = IngestionRuntimePutStateErrors[keyof IngestionRuntimePutStateErrors];
+
+export type IngestionRuntimePutStateResponses = {
+    /**
+     * No Content
+     */
+    204: void;
+};
+
+export type IngestionRuntimePutStateResponse = IngestionRuntimePutStateResponses[keyof IngestionRuntimePutStateResponses];
+
+export type IngestionRuntimeTracesData = {
+    body: IngestionTraceBatchWritable;
+    path?: never;
+    query?: never;
+    url: '/api/ingestion-runtime/v1/traces';
+};
+
+export type IngestionRuntimeTracesErrors = {
+    /**
+     * Error
+     */
+    default: ErrorModel;
+};
+
+export type IngestionRuntimeTracesError = IngestionRuntimeTracesErrors[keyof IngestionRuntimeTracesErrors];
+
+export type IngestionRuntimeTracesResponses = {
+    /**
+     * Accepted
+     */
+    202: IngestionTraceAck;
+};
+
+export type IngestionRuntimeTracesResponse = IngestionRuntimeTracesResponses[keyof IngestionRuntimeTracesResponses];
+
+export type ListIngestionSetsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/ingestion-sets';
+};
+
+export type ListIngestionSetsErrors = {
+    /**
+     * Error
+     */
+    default: ErrorModel;
+};
+
+export type ListIngestionSetsError = ListIngestionSetsErrors[keyof ListIngestionSetsErrors];
+
+export type ListIngestionSetsResponses = {
+    /**
+     * OK
+     */
+    200: IngestionSetListResponse;
+};
+
+export type ListIngestionSetsResponse = ListIngestionSetsResponses[keyof ListIngestionSetsResponses];
+
+export type ApplyIngestionSetData = {
+    body: ApplyIngestionSetRequestWritable;
+    path: {
+        /**
+         * The set's name: lowercase letters, digits and hyphens
+         */
+        name: string;
+    };
+    query?: {
+        /**
+         * Do all the checks and say what would be done, writing nothing
+         */
+        dryRun?: boolean;
+    };
+    url: '/api/ingestion-sets/{name}';
+};
+
+export type ApplyIngestionSetErrors = {
+    /**
+     * Error
+     */
+    default: ErrorModel;
+};
+
+export type ApplyIngestionSetError = ApplyIngestionSetErrors[keyof ApplyIngestionSetErrors];
+
+export type ApplyIngestionSetResponses = {
+    /**
+     * OK
+     */
+    200: IngestionSetPlanResponse;
+};
+
+export type ApplyIngestionSetResponse = ApplyIngestionSetResponses[keyof ApplyIngestionSetResponses];
+
+export type ListIngestionSetAppliesData = {
+    body?: never;
+    path: {
+        /**
+         * The set's name: lowercase letters, digits and hyphens
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/ingestion-sets/{name}/applies';
+};
+
+export type ListIngestionSetAppliesErrors = {
+    /**
+     * Error
+     */
+    default: ErrorModel;
+};
+
+export type ListIngestionSetAppliesError = ListIngestionSetAppliesErrors[keyof ListIngestionSetAppliesErrors];
+
+export type ListIngestionSetAppliesResponses = {
+    /**
+     * OK
+     */
+    200: IngestionSetApplyListResponse;
+};
+
+export type ListIngestionSetAppliesResponse = ListIngestionSetAppliesResponses[keyof ListIngestionSetAppliesResponses];
+
+export type GetIngestionSetApplyData = {
+    body?: never;
+    path: {
+        name: string;
+        applyId: string;
+    };
+    query?: never;
+    url: '/api/ingestion-sets/{name}/applies/{applyId}';
+};
+
+export type GetIngestionSetApplyErrors = {
+    /**
+     * Error
+     */
+    default: ErrorModel;
+};
+
+export type GetIngestionSetApplyError = GetIngestionSetApplyErrors[keyof GetIngestionSetApplyErrors];
+
+export type GetIngestionSetApplyResponses = {
+    /**
+     * OK
+     */
+    200: IngestionSetArchiveResponse;
+};
+
+export type GetIngestionSetApplyResponse = GetIngestionSetApplyResponses[keyof GetIngestionSetApplyResponses];
+
+export type ReapplyIngestionSetData = {
+    body?: never;
+    path: {
+        name: string;
+        applyId: string;
+    };
+    query?: {
+        /**
+         * Do all the checks and say what would be done, writing nothing
+         */
+        dryRun?: boolean;
+    };
+    url: '/api/ingestion-sets/{name}/applies/{applyId}/reapply';
+};
+
+export type ReapplyIngestionSetErrors = {
+    /**
+     * Error
+     */
+    default: ErrorModel;
+};
+
+export type ReapplyIngestionSetError = ReapplyIngestionSetErrors[keyof ReapplyIngestionSetErrors];
+
+export type ReapplyIngestionSetResponses = {
+    /**
+     * OK
+     */
+    200: IngestionSetPlanResponse;
+};
+
+export type ReapplyIngestionSetResponse = ReapplyIngestionSetResponses[keyof ReapplyIngestionSetResponses];
+
+export type ReleaseIngestionSetData = {
+    body?: never;
+    path: {
+        /**
+         * The set's name: lowercase letters, digits and hyphens
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/ingestion-sets/{name}/release';
+};
+
+export type ReleaseIngestionSetErrors = {
+    /**
+     * Error
+     */
+    default: ErrorModel;
+};
+
+export type ReleaseIngestionSetError = ReleaseIngestionSetErrors[keyof ReleaseIngestionSetErrors];
+
+export type ReleaseIngestionSetResponses = {
+    /**
+     * OK
+     */
+    200: IngestionSetReleaseResponse;
+};
+
+export type ReleaseIngestionSetResponse = ReleaseIngestionSetResponses[keyof ReleaseIngestionSetResponses];
+
+export type ListIngestionSourceKindsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/ingestion-source-kinds';
+};
+
+export type ListIngestionSourceKindsErrors = {
+    /**
+     * Error
+     */
+    default: ErrorModel;
+};
+
+export type ListIngestionSourceKindsError = ListIngestionSourceKindsErrors[keyof ListIngestionSourceKindsErrors];
+
+export type ListIngestionSourceKindsResponses = {
+    /**
+     * OK
+     */
+    200: IngestionSourceKindListResponse;
+};
+
+export type ListIngestionSourceKindsResponse = ListIngestionSourceKindsResponses[keyof ListIngestionSourceKindsResponses];
+
+export type TestIngestionConnectionData = {
+    body: TestIngestionRequestWritable;
+    path?: never;
+    query?: never;
+    url: '/api/ingestion-tests';
+};
+
+export type TestIngestionConnectionErrors = {
+    /**
+     * Error
+     */
+    default: ErrorModel;
+};
+
+export type TestIngestionConnectionError = TestIngestionConnectionErrors[keyof TestIngestionConnectionErrors];
+
+export type TestIngestionConnectionResponses = {
+    /**
+     * Accepted
+     */
+    202: IngestionTestResponse;
+};
+
+export type TestIngestionConnectionResponse = TestIngestionConnectionResponses[keyof TestIngestionConnectionResponses];
+
+export type GetIngestionTestData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/ingestion-tests/{id}';
+};
+
+export type GetIngestionTestErrors = {
+    /**
+     * Error
+     */
+    default: ErrorModel;
+};
+
+export type GetIngestionTestError = GetIngestionTestErrors[keyof GetIngestionTestErrors];
+
+export type GetIngestionTestResponses = {
+    /**
+     * OK
+     */
+    200: IngestionTestResponse;
+};
+
+export type GetIngestionTestResponse = GetIngestionTestResponses[keyof GetIngestionTestResponses];
+
+export type ListIngestionsData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Only the ingestions of this application
+         */
+        applicationCode?: string;
+        /**
+         * Only the ingestions of this client: its id or identifier
+         */
+        clientId?: string;
+        /**
+         * Matches the code or name, ignoring case
+         */
+        q?: string;
+        status?: 'ACTIVE' | 'PAUSED';
+        /**
+         * A source kind; for an extension's kind, its type
+         */
+        kind?: string;
+        /**
+         * Cursor from a previous page's nextCursor
+         */
+        after?: string;
+        /**
+         * Page size (default 50, at most 200)
+         */
+        limit?: number;
+    };
+    url: '/api/ingestions';
+};
+
+export type ListIngestionsErrors = {
+    /**
+     * Error
+     */
+    default: ErrorModel;
+};
+
+export type ListIngestionsError = ListIngestionsErrors[keyof ListIngestionsErrors];
+
+export type ListIngestionsResponses = {
+    /**
+     * OK
+     */
+    200: IngestionListResponse;
+};
+
+export type ListIngestionsResponse = ListIngestionsResponses[keyof ListIngestionsResponses];
+
+export type CreateIngestionData = {
+    body: CreateIngestionRequestWritable;
+    path?: never;
+    query?: never;
+    url: '/api/ingestions';
+};
+
+export type CreateIngestionErrors = {
+    /**
+     * Error
+     */
+    default: ErrorModel;
+};
+
+export type CreateIngestionError = CreateIngestionErrors[keyof CreateIngestionErrors];
+
+export type CreateIngestionResponses = {
+    /**
+     * Created
+     */
+    201: IngestionResponse;
+};
+
+export type CreateIngestionResponse = CreateIngestionResponses[keyof CreateIngestionResponses];
+
+export type DeleteIngestionData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/ingestions/{id}';
+};
+
+export type DeleteIngestionErrors = {
+    /**
+     * Error
+     */
+    default: ErrorModel;
+};
+
+export type DeleteIngestionError = DeleteIngestionErrors[keyof DeleteIngestionErrors];
+
+export type DeleteIngestionResponses = {
+    /**
+     * No Content
+     */
+    204: void;
+};
+
+export type DeleteIngestionResponse = DeleteIngestionResponses[keyof DeleteIngestionResponses];
+
+export type GetIngestionData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/ingestions/{id}';
+};
+
+export type GetIngestionErrors = {
+    /**
+     * Error
+     */
+    default: ErrorModel;
+};
+
+export type GetIngestionError = GetIngestionErrors[keyof GetIngestionErrors];
+
+export type GetIngestionResponses = {
+    /**
+     * OK
+     */
+    200: IngestionResponse;
+};
+
+export type GetIngestionResponse = GetIngestionResponses[keyof GetIngestionResponses];
+
+export type UpdateIngestionData = {
+    body: UpdateIngestionRequestWritable;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/ingestions/{id}';
+};
+
+export type UpdateIngestionErrors = {
+    /**
+     * Error
+     */
+    default: ErrorModel;
+};
+
+export type UpdateIngestionError = UpdateIngestionErrors[keyof UpdateIngestionErrors];
+
+export type UpdateIngestionResponses = {
+    /**
+     * OK
+     */
+    200: IngestionResponse;
+};
+
+export type UpdateIngestionResponse = UpdateIngestionResponses[keyof UpdateIngestionResponses];
+
+export type DeleteIngestionConfigData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/ingestions/{id}/config';
+};
+
+export type DeleteIngestionConfigErrors = {
+    /**
+     * Error
+     */
+    default: ErrorModel;
+};
+
+export type DeleteIngestionConfigError = DeleteIngestionConfigErrors[keyof DeleteIngestionConfigErrors];
+
+export type DeleteIngestionConfigResponses = {
+    /**
+     * OK
+     */
+    200: IngestionConfigDeletedResponse;
+};
+
+export type DeleteIngestionConfigResponse = DeleteIngestionConfigResponses[keyof DeleteIngestionConfigResponses];
+
+export type GetIngestionConfigData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/ingestions/{id}/config';
+};
+
+export type GetIngestionConfigErrors = {
+    /**
+     * Error
+     */
+    default: ErrorModel;
+};
+
+export type GetIngestionConfigError = GetIngestionConfigErrors[keyof GetIngestionConfigErrors];
+
+export type GetIngestionConfigResponses = {
+    /**
+     * OK
+     */
+    200: IngestionConfigResponse;
+};
+
+export type GetIngestionConfigResponse = GetIngestionConfigResponses[keyof GetIngestionConfigResponses];
+
+export type SetIngestionConfigData = {
+    body: SetIngestionConfigRequestWritable;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/ingestions/{id}/config';
+};
+
+export type SetIngestionConfigErrors = {
+    /**
+     * Error
+     */
+    default: ErrorModel;
+};
+
+export type SetIngestionConfigError = SetIngestionConfigErrors[keyof SetIngestionConfigErrors];
+
+export type SetIngestionConfigResponses = {
+    /**
+     * OK
+     */
+    200: IngestionConfigWritten;
+};
+
+export type SetIngestionConfigResponse = SetIngestionConfigResponses[keyof SetIngestionConfigResponses];
+
+export type GetIngestionDefinitionData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/ingestions/{id}/definition';
+};
+
+export type GetIngestionDefinitionErrors = {
+    /**
+     * Error
+     */
+    default: ErrorModel;
+};
+
+export type GetIngestionDefinitionError = GetIngestionDefinitionErrors[keyof GetIngestionDefinitionErrors];
+
+export type GetIngestionDefinitionResponses = {
+    /**
+     * The definition file `fcdev ingest apply` reads back
+     */
+    200: string;
+};
+
+export type GetIngestionDefinitionResponse = GetIngestionDefinitionResponses[keyof GetIngestionDefinitionResponses];
+
+export type ListIngestionFailuresData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: {
+        /**
+         * Cursor from a previous page's nextCursor
+         */
+        after?: string;
+        /**
+         * Page size (default 50, at most 200)
+         */
+        limit?: number;
+        /**
+         * Only the failures nobody has dismissed
+         */
+        undismissed?: boolean;
+        /**
+         * Only this category; rejected is the notices
+         */
+        category?: 'payload' | 'rejected';
+    };
+    url: '/api/ingestions/{id}/failures';
+};
+
+export type ListIngestionFailuresErrors = {
+    /**
+     * Error
+     */
+    default: ErrorModel;
+};
+
+export type ListIngestionFailuresError = ListIngestionFailuresErrors[keyof ListIngestionFailuresErrors];
+
+export type ListIngestionFailuresResponses = {
+    /**
+     * OK
+     */
+    200: IngestionFailureListResponse;
+};
+
+export type ListIngestionFailuresResponse = ListIngestionFailuresResponses[keyof ListIngestionFailuresResponses];
+
+export type DismissIngestionFailureData = {
+    body?: never;
+    path: {
+        id: string;
+        failureId: string;
+    };
+    query?: never;
+    url: '/api/ingestions/{id}/failures/{failureId}/dismiss';
+};
+
+export type DismissIngestionFailureErrors = {
+    /**
+     * Error
+     */
+    default: ErrorModel;
+};
+
+export type DismissIngestionFailureError = DismissIngestionFailureErrors[keyof DismissIngestionFailureErrors];
+
+export type DismissIngestionFailureResponses = {
+    /**
+     * OK
+     */
+    200: IngestionFailureResponse;
+};
+
+export type DismissIngestionFailureResponse = DismissIngestionFailureResponses[keyof DismissIngestionFailureResponses];
+
+export type ListIngestionHistoryData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: {
+        /**
+         * Page size (default 50, at most 200)
+         */
+        limit?: number;
+        offset?: number;
+    };
+    url: '/api/ingestions/{id}/history';
+};
+
+export type ListIngestionHistoryErrors = {
+    /**
+     * Error
+     */
+    default: ErrorModel;
+};
+
+export type ListIngestionHistoryError = ListIngestionHistoryErrors[keyof ListIngestionHistoryErrors];
+
+export type ListIngestionHistoryResponses = {
+    /**
+     * OK
+     */
+    200: IngestionHistoryResponse;
+};
+
+export type ListIngestionHistoryResponse = ListIngestionHistoryResponses[keyof ListIngestionHistoryResponses];
+
+export type PauseIngestionData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/ingestions/{id}/pause';
+};
+
+export type PauseIngestionErrors = {
+    /**
+     * Error
+     */
+    default: ErrorModel;
+};
+
+export type PauseIngestionError = PauseIngestionErrors[keyof PauseIngestionErrors];
+
+export type PauseIngestionResponses = {
+    /**
+     * OK
+     */
+    200: IngestionResponse;
+};
+
+export type PauseIngestionResponse = PauseIngestionResponses[keyof PauseIngestionResponses];
+
+export type ResumeIngestionData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/ingestions/{id}/resume';
+};
+
+export type ResumeIngestionErrors = {
+    /**
+     * Error
+     */
+    default: ErrorModel;
+};
+
+export type ResumeIngestionError = ResumeIngestionErrors[keyof ResumeIngestionErrors];
+
+export type ResumeIngestionResponses = {
+    /**
+     * OK
+     */
+    200: IngestionResponse;
+};
+
+export type ResumeIngestionResponse = ResumeIngestionResponses[keyof ResumeIngestionResponses];
+
+export type ListIngestionSecretsData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/ingestions/{id}/secrets';
+};
+
+export type ListIngestionSecretsErrors = {
+    /**
+     * Error
+     */
+    default: ErrorModel;
+};
+
+export type ListIngestionSecretsError = ListIngestionSecretsErrors[keyof ListIngestionSecretsErrors];
+
+export type ListIngestionSecretsResponses = {
+    /**
+     * OK
+     */
+    200: IngestionSecretListResponse;
+};
+
+export type ListIngestionSecretsResponse = ListIngestionSecretsResponses[keyof ListIngestionSecretsResponses];
+
+export type DisableIngestionTraceData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/ingestions/{id}/trace';
+};
+
+export type DisableIngestionTraceErrors = {
+    /**
+     * Error
+     */
+    default: ErrorModel;
+};
+
+export type DisableIngestionTraceError = DisableIngestionTraceErrors[keyof DisableIngestionTraceErrors];
+
+export type DisableIngestionTraceResponses = {
+    /**
+     * No Content
+     */
+    204: void;
+};
+
+export type DisableIngestionTraceResponse = DisableIngestionTraceResponses[keyof DisableIngestionTraceResponses];
+
+export type GetIngestionTraceData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/ingestions/{id}/trace';
+};
+
+export type GetIngestionTraceErrors = {
+    /**
+     * Error
+     */
+    default: ErrorModel;
+};
+
+export type GetIngestionTraceError = GetIngestionTraceErrors[keyof GetIngestionTraceErrors];
+
+export type GetIngestionTraceResponses = {
+    /**
+     * OK
+     */
+    200: IngestionTraceStateResponse;
+};
+
+export type GetIngestionTraceResponse = GetIngestionTraceResponses[keyof GetIngestionTraceResponses];
+
+export type EnableIngestionTraceData = {
+    body: IngestionEnableTraceRequestWritable;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/ingestions/{id}/trace';
+};
+
+export type EnableIngestionTraceErrors = {
+    /**
+     * Error
+     */
+    default: ErrorModel;
+};
+
+export type EnableIngestionTraceError = EnableIngestionTraceErrors[keyof EnableIngestionTraceErrors];
+
+export type EnableIngestionTraceResponses = {
+    /**
+     * OK
+     */
+    200: IngestionTraceStateResponse;
+};
+
+export type EnableIngestionTraceResponse = EnableIngestionTraceResponses[keyof EnableIngestionTraceResponses];
+
+export type ListIngestionTraceLogData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: {
+        /**
+         * Only this record kind
+         */
+        kind?: 'poll' | 'exchange' | 'http' | 'error';
+        /**
+         * Only this runtime's records
+         */
+        runtimeId?: string;
+        /**
+         * One capture's records
+         */
+        captureId?: string;
+        /**
+         * Oldest record time: RFC 3339 or unix milliseconds
+         */
+        since?: string;
+        /**
+         * Newest record time: RFC 3339 or unix milliseconds
+         */
+        until?: string;
+        /**
+         * Page size, default 100, max 500
+         */
+        limit?: number;
+        /**
+         * nextCursor of the previous page
+         */
+        cursor?: string;
+    };
+    url: '/api/ingestions/{id}/trace-log';
+};
+
+export type ListIngestionTraceLogErrors = {
+    /**
+     * Error
+     */
+    default: ErrorModel;
+};
+
+export type ListIngestionTraceLogError = ListIngestionTraceLogErrors[keyof ListIngestionTraceLogErrors];
+
+export type ListIngestionTraceLogResponses = {
+    /**
+     * OK
+     */
+    200: IngestionTraceLogResponse;
+};
+
+export type ListIngestionTraceLogResponse = ListIngestionTraceLogResponses[keyof ListIngestionTraceLogResponses];
+
+export type ListIngestionVersionsData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/ingestions/{id}/versions';
+};
+
+export type ListIngestionVersionsErrors = {
+    /**
+     * Error
+     */
+    default: ErrorModel;
+};
+
+export type ListIngestionVersionsError = ListIngestionVersionsErrors[keyof ListIngestionVersionsErrors];
+
+export type ListIngestionVersionsResponses = {
+    /**
+     * OK
+     */
+    200: IngestionVersionListResponse;
+};
+
+export type ListIngestionVersionsResponse = ListIngestionVersionsResponses[keyof ListIngestionVersionsResponses];
+
+export type SaveIngestionVersionData = {
+    body: SaveIngestionVersionRequestWritable;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/ingestions/{id}/versions';
+};
+
+export type SaveIngestionVersionErrors = {
+    /**
+     * Error
+     */
+    default: ErrorModel;
+};
+
+export type SaveIngestionVersionError = SaveIngestionVersionErrors[keyof SaveIngestionVersionErrors];
+
+export type SaveIngestionVersionResponses = {
+    /**
+     * Created
+     */
+    201: IngestionVersionResponse;
+};
+
+export type SaveIngestionVersionResponse = SaveIngestionVersionResponses[keyof SaveIngestionVersionResponses];
+
+export type MakeIngestionVersionLiveData = {
+    body?: never;
+    path: {
+        id: string;
+        version: number;
+    };
+    query?: never;
+    url: '/api/ingestions/{id}/versions/{version}/live';
+};
+
+export type MakeIngestionVersionLiveErrors = {
+    /**
+     * Error
+     */
+    default: ErrorModel;
+};
+
+export type MakeIngestionVersionLiveError = MakeIngestionVersionLiveErrors[keyof MakeIngestionVersionLiveErrors];
+
+export type MakeIngestionVersionLiveResponses = {
+    /**
+     * OK
+     */
+    200: IngestionResponse;
+};
+
+export type MakeIngestionVersionLiveResponse = MakeIngestionVersionLiveResponses[keyof MakeIngestionVersionLiveResponses];
+
 export type ListLoginAttemptsData = {
     body?: never;
     path?: never;
@@ -9727,6 +13056,31 @@ export type ListDeveloperUsersResponses = {
 };
 
 export type ListDeveloperUsersResponse = ListDeveloperUsersResponses[keyof ListDeveloperUsersResponses];
+
+export type MatchPrincipalEmailsData = {
+    body: MatchEmailsRequestWritable;
+    path?: never;
+    query?: never;
+    url: '/api/principals/match-emails';
+};
+
+export type MatchPrincipalEmailsErrors = {
+    /**
+     * Error
+     */
+    default: ErrorModel;
+};
+
+export type MatchPrincipalEmailsError = MatchPrincipalEmailsErrors[keyof MatchPrincipalEmailsErrors];
+
+export type MatchPrincipalEmailsResponses = {
+    /**
+     * OK
+     */
+    200: MatchEmailsResponse;
+};
+
+export type MatchPrincipalEmailsResponse = MatchPrincipalEmailsResponses[keyof MatchPrincipalEmailsResponses];
 
 export type SyncUsersData = {
     body: SyncUsersRequestWritable;

@@ -2,8 +2,11 @@
 
 namespace FlowCatalyst\Generated\Model;
 
-class CreateEventTypeRequest extends \ArrayObject
+use FlowCatalyst\Generated\Runtime\AdditionalAndPatternProperties;
+use FlowCatalyst\Generated\Runtime\AdditionalPropertiesInterface;
+class CreateEventTypeRequest implements AdditionalPropertiesInterface
 {
+    use AdditionalAndPatternProperties;
     /**
      * @var array
      */
@@ -19,7 +22,7 @@ class CreateEventTypeRequest extends \ArrayObject
      */
     protected $dollarSchema;
     /**
-     * Optional client scope; absent means anchor-level
+     * Ignored. Event types are platform-wide and have no client; a value is accepted for compatibility and not stored (creating an event type needs anchor scope). Use clientScoped to mark events of this type as carried per client.
      *
      * @var string|null
      */
@@ -75,7 +78,7 @@ class CreateEventTypeRequest extends \ArrayObject
         return $this;
     }
     /**
-     * Optional client scope; absent means anchor-level
+     * Ignored. Event types are platform-wide and have no client; a value is accepted for compatibility and not stored (creating an event type needs anchor scope). Use clientScoped to mark events of this type as carried per client.
      *
      * @return string|null
      */
@@ -84,7 +87,7 @@ class CreateEventTypeRequest extends \ArrayObject
         return $this->clientId;
     }
     /**
-     * Optional client scope; absent means anchor-level
+     * Ignored. Event types are platform-wide and have no client; a value is accepted for compatibility and not stored (creating an event type needs anchor scope). Use clientScoped to mark events of this type as carried per client.
      *
      * @param string|null $clientId
      *
@@ -201,5 +204,9 @@ class CreateEventTypeRequest extends \ArrayObject
         $this->initialized['schema'] = true;
         $this->schema = $schema;
         return $this;
+    }
+    public function definedProperties(): array
+    {
+        return ['dollarSchema' => ['$schema', 'getDollarSchema', 'setDollarSchema'], 'clientId' => ['clientId', 'getClientId', 'setClientId'], 'clientScoped' => ['clientScoped', 'getClientScoped', 'setClientScoped'], 'code' => ['code', 'getCode', 'setCode'], 'description' => ['description', 'getDescription', 'setDescription'], 'name' => ['name', 'getName', 'setName'], 'schema' => ['schema', 'getSchema', 'setSchema']];
     }
 }

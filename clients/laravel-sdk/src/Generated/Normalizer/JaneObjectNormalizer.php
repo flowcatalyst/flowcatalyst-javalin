@@ -56,6 +56,8 @@ class JaneObjectNormalizer implements DenormalizerInterface, NormalizerInterface
         
         \FlowCatalyst\Generated\Model\ApplicationServiceAccountCredentials::class => \FlowCatalyst\Generated\Normalizer\ApplicationServiceAccountCredentialsNormalizer::class,
         
+        \FlowCatalyst\Generated\Model\ApplyIngestionSetRequest::class => \FlowCatalyst\Generated\Normalizer\ApplyIngestionSetRequestNormalizer::class,
+        
         \FlowCatalyst\Generated\Model\AssignApplicationAccessRequest::class => \FlowCatalyst\Generated\Normalizer\AssignApplicationAccessRequestNormalizer::class,
         
         \FlowCatalyst\Generated\Model\AssignPrincipalRolesRequest::class => \FlowCatalyst\Generated\Normalizer\AssignPrincipalRolesRequestNormalizer::class,
@@ -166,6 +168,12 @@ class JaneObjectNormalizer implements DenormalizerInterface, NormalizerInterface
         
         \FlowCatalyst\Generated\Model\CreateIdpRoleMappingRequest::class => \FlowCatalyst\Generated\Normalizer\CreateIdpRoleMappingRequestNormalizer::class,
         
+        \FlowCatalyst\Generated\Model\CreateIngestionRequest::class => \FlowCatalyst\Generated\Normalizer\CreateIngestionRequestNormalizer::class,
+        
+        \FlowCatalyst\Generated\Model\CreateJobsRequest::class => \FlowCatalyst\Generated\Normalizer\CreateJobsRequestNormalizer::class,
+        
+        \FlowCatalyst\Generated\Model\CreateJobsResponse::class => \FlowCatalyst\Generated\Normalizer\CreateJobsResponseNormalizer::class,
+        
         \FlowCatalyst\Generated\Model\CreateMappingRequest::class => \FlowCatalyst\Generated\Normalizer\CreateMappingRequestNormalizer::class,
         
         \FlowCatalyst\Generated\Model\CreateOAuthClientRequest::class => \FlowCatalyst\Generated\Normalizer\CreateOAuthClientRequestNormalizer::class,
@@ -218,6 +226,8 @@ class JaneObjectNormalizer implements DenormalizerInterface, NormalizerInterface
         
         \FlowCatalyst\Generated\Model\DocSummary::class => \FlowCatalyst\Generated\Normalizer\DocSummaryNormalizer::class,
         
+        \FlowCatalyst\Generated\Model\EditPayloadRequest::class => \FlowCatalyst\Generated\Normalizer\EditPayloadRequestNormalizer::class,
+        
         \FlowCatalyst\Generated\Model\ErrorModel::class => \FlowCatalyst\Generated\Normalizer\ErrorModelNormalizer::class,
         
         \FlowCatalyst\Generated\Model\EventFilterOption::class => \FlowCatalyst\Generated\Normalizer\EventFilterOptionNormalizer::class,
@@ -233,6 +243,12 @@ class JaneObjectNormalizer implements DenormalizerInterface, NormalizerInterface
         \FlowCatalyst\Generated\Model\EventTypeListResponse::class => \FlowCatalyst\Generated\Normalizer\EventTypeListResponseNormalizer::class,
         
         \FlowCatalyst\Generated\Model\EventTypeResponse::class => \FlowCatalyst\Generated\Normalizer\EventTypeResponseNormalizer::class,
+        
+        \FlowCatalyst\Generated\Model\ExchangeWindow::class => \FlowCatalyst\Generated\Normalizer\ExchangeWindowNormalizer::class,
+        
+        \FlowCatalyst\Generated\Model\Failure::class => \FlowCatalyst\Generated\Normalizer\FailureNormalizer::class,
+        
+        \FlowCatalyst\Generated\Model\FieldError::class => \FlowCatalyst\Generated\Normalizer\FieldErrorNormalizer::class,
         
         \FlowCatalyst\Generated\Model\FireNowRequest::class => \FlowCatalyst\Generated\Normalizer\FireNowRequestNormalizer::class,
         
@@ -250,6 +266,82 @@ class JaneObjectNormalizer implements DenormalizerInterface, NormalizerInterface
         
         \FlowCatalyst\Generated\Model\IdpRoleMappingResponse::class => \FlowCatalyst\Generated\Normalizer\IdpRoleMappingResponseNormalizer::class,
         
+        \FlowCatalyst\Generated\Model\IngestionConfigDeletedResponse::class => \FlowCatalyst\Generated\Normalizer\IngestionConfigDeletedResponseNormalizer::class,
+        
+        \FlowCatalyst\Generated\Model\IngestionConfigResponse::class => \FlowCatalyst\Generated\Normalizer\IngestionConfigResponseNormalizer::class,
+        
+        \FlowCatalyst\Generated\Model\IngestionConfigSecret::class => \FlowCatalyst\Generated\Normalizer\IngestionConfigSecretNormalizer::class,
+        
+        \FlowCatalyst\Generated\Model\IngestionConfigStatus::class => \FlowCatalyst\Generated\Normalizer\IngestionConfigStatusNormalizer::class,
+        
+        \FlowCatalyst\Generated\Model\IngestionConfigWritten::class => \FlowCatalyst\Generated\Normalizer\IngestionConfigWrittenNormalizer::class,
+        
+        \FlowCatalyst\Generated\Model\IngestionDefinition::class => \FlowCatalyst\Generated\Normalizer\IngestionDefinitionNormalizer::class,
+        
+        \FlowCatalyst\Generated\Model\IngestionEnableTraceRequest::class => \FlowCatalyst\Generated\Normalizer\IngestionEnableTraceRequestNormalizer::class,
+        
+        \FlowCatalyst\Generated\Model\IngestionFailureListResponse::class => \FlowCatalyst\Generated\Normalizer\IngestionFailureListResponseNormalizer::class,
+        
+        \FlowCatalyst\Generated\Model\IngestionFailureResponse::class => \FlowCatalyst\Generated\Normalizer\IngestionFailureResponseNormalizer::class,
+        
+        \FlowCatalyst\Generated\Model\IngestionHistoryEntry::class => \FlowCatalyst\Generated\Normalizer\IngestionHistoryEntryNormalizer::class,
+        
+        \FlowCatalyst\Generated\Model\IngestionHistoryResponse::class => \FlowCatalyst\Generated\Normalizer\IngestionHistoryResponseNormalizer::class,
+        
+        \FlowCatalyst\Generated\Model\IngestionListResponse::class => \FlowCatalyst\Generated\Normalizer\IngestionListResponseNormalizer::class,
+        
+        \FlowCatalyst\Generated\Model\IngestionResponse::class => \FlowCatalyst\Generated\Normalizer\IngestionResponseNormalizer::class,
+        
+        \FlowCatalyst\Generated\Model\IngestionSaveOutcome::class => \FlowCatalyst\Generated\Normalizer\IngestionSaveOutcomeNormalizer::class,
+        
+        \FlowCatalyst\Generated\Model\IngestionSecretFetchResponse::class => \FlowCatalyst\Generated\Normalizer\IngestionSecretFetchResponseNormalizer::class,
+        
+        \FlowCatalyst\Generated\Model\IngestionSecretListResponse::class => \FlowCatalyst\Generated\Normalizer\IngestionSecretListResponseNormalizer::class,
+        
+        \FlowCatalyst\Generated\Model\IngestionSecretResponse::class => \FlowCatalyst\Generated\Normalizer\IngestionSecretResponseNormalizer::class,
+        
+        \FlowCatalyst\Generated\Model\IngestionSetApplyListResponse::class => \FlowCatalyst\Generated\Normalizer\IngestionSetApplyListResponseNormalizer::class,
+        
+        \FlowCatalyst\Generated\Model\IngestionSetApplyResponse::class => \FlowCatalyst\Generated\Normalizer\IngestionSetApplyResponseNormalizer::class,
+        
+        \FlowCatalyst\Generated\Model\IngestionSetArchiveResponse::class => \FlowCatalyst\Generated\Normalizer\IngestionSetArchiveResponseNormalizer::class,
+        
+        \FlowCatalyst\Generated\Model\IngestionSetItem::class => \FlowCatalyst\Generated\Normalizer\IngestionSetItemNormalizer::class,
+        
+        \FlowCatalyst\Generated\Model\IngestionSetListResponse::class => \FlowCatalyst\Generated\Normalizer\IngestionSetListResponseNormalizer::class,
+        
+        \FlowCatalyst\Generated\Model\IngestionSetPlanResponse::class => \FlowCatalyst\Generated\Normalizer\IngestionSetPlanResponseNormalizer::class,
+        
+        \FlowCatalyst\Generated\Model\IngestionSetReleaseResponse::class => \FlowCatalyst\Generated\Normalizer\IngestionSetReleaseResponseNormalizer::class,
+        
+        \FlowCatalyst\Generated\Model\IngestionSetResponse::class => \FlowCatalyst\Generated\Normalizer\IngestionSetResponseNormalizer::class,
+        
+        \FlowCatalyst\Generated\Model\IngestionSourceKindListResponse::class => \FlowCatalyst\Generated\Normalizer\IngestionSourceKindListResponseNormalizer::class,
+        
+        \FlowCatalyst\Generated\Model\IngestionSourceKindResponse::class => \FlowCatalyst\Generated\Normalizer\IngestionSourceKindResponseNormalizer::class,
+        
+        \FlowCatalyst\Generated\Model\IngestionTestResponse::class => \FlowCatalyst\Generated\Normalizer\IngestionTestResponseNormalizer::class,
+        
+        \FlowCatalyst\Generated\Model\IngestionTraceAck::class => \FlowCatalyst\Generated\Normalizer\IngestionTraceAckNormalizer::class,
+        
+        \FlowCatalyst\Generated\Model\IngestionTraceBatch::class => \FlowCatalyst\Generated\Normalizer\IngestionTraceBatchNormalizer::class,
+        
+        \FlowCatalyst\Generated\Model\IngestionTraceLogResponse::class => \FlowCatalyst\Generated\Normalizer\IngestionTraceLogResponseNormalizer::class,
+        
+        \FlowCatalyst\Generated\Model\IngestionTraceRecord::class => \FlowCatalyst\Generated\Normalizer\IngestionTraceRecordNormalizer::class,
+        
+        \FlowCatalyst\Generated\Model\IngestionTraceRecordResponse::class => \FlowCatalyst\Generated\Normalizer\IngestionTraceRecordResponseNormalizer::class,
+        
+        \FlowCatalyst\Generated\Model\IngestionTraceStateResponse::class => \FlowCatalyst\Generated\Normalizer\IngestionTraceStateResponseNormalizer::class,
+        
+        \FlowCatalyst\Generated\Model\IngestionVersionListResponse::class => \FlowCatalyst\Generated\Normalizer\IngestionVersionListResponseNormalizer::class,
+        
+        \FlowCatalyst\Generated\Model\IngestionVersionResponse::class => \FlowCatalyst\Generated\Normalizer\IngestionVersionResponseNormalizer::class,
+        
+        \FlowCatalyst\Generated\Model\JobRecord::class => \FlowCatalyst\Generated\Normalizer\JobRecordNormalizer::class,
+        
+        \FlowCatalyst\Generated\Model\JobResult::class => \FlowCatalyst\Generated\Normalizer\JobResultNormalizer::class,
+        
         \FlowCatalyst\Generated\Model\LinkedOAuthClient::class => \FlowCatalyst\Generated\Normalizer\LinkedOAuthClientNormalizer::class,
         
         \FlowCatalyst\Generated\Model\ListOutputBody::class => \FlowCatalyst\Generated\Normalizer\ListOutputBodyNormalizer::class,
@@ -261,6 +353,10 @@ class JaneObjectNormalizer implements DenormalizerInterface, NormalizerInterface
         \FlowCatalyst\Generated\Model\MappingListResponse::class => \FlowCatalyst\Generated\Normalizer\MappingListResponseNormalizer::class,
         
         \FlowCatalyst\Generated\Model\MappingResponse::class => \FlowCatalyst\Generated\Normalizer\MappingResponseNormalizer::class,
+        
+        \FlowCatalyst\Generated\Model\MatchEmailsRequest::class => \FlowCatalyst\Generated\Normalizer\MatchEmailsRequestNormalizer::class,
+        
+        \FlowCatalyst\Generated\Model\MatchEmailsResponse::class => \FlowCatalyst\Generated\Normalizer\MatchEmailsResponseNormalizer::class,
         
         \FlowCatalyst\Generated\Model\MetadataDTO::class => \FlowCatalyst\Generated\Normalizer\MetadataDTONormalizer::class,
         
@@ -283,6 +379,10 @@ class JaneObjectNormalizer implements DenormalizerInterface, NormalizerInterface
         \FlowCatalyst\Generated\Model\PermissionListResponse::class => \FlowCatalyst\Generated\Normalizer\PermissionListResponseNormalizer::class,
         
         \FlowCatalyst\Generated\Model\PermissionResponse::class => \FlowCatalyst\Generated\Normalizer\PermissionResponseNormalizer::class,
+        
+        \FlowCatalyst\Generated\Model\PollRequest::class => \FlowCatalyst\Generated\Normalizer\PollRequestNormalizer::class,
+        
+        \FlowCatalyst\Generated\Model\PollResponse::class => \FlowCatalyst\Generated\Normalizer\PollResponseNormalizer::class,
         
         \FlowCatalyst\Generated\Model\PoolConfig::class => \FlowCatalyst\Generated\Normalizer\PoolConfigNormalizer::class,
         
@@ -344,6 +444,12 @@ class JaneObjectNormalizer implements DenormalizerInterface, NormalizerInterface
         
         \FlowCatalyst\Generated\Model\RegisterCompleteResponse::class => \FlowCatalyst\Generated\Normalizer\RegisterCompleteResponseNormalizer::class,
         
+        \FlowCatalyst\Generated\Model\ReleaseRequest::class => \FlowCatalyst\Generated\Normalizer\ReleaseRequestNormalizer::class,
+        
+        \FlowCatalyst\Generated\Model\ReleaseResponse::class => \FlowCatalyst\Generated\Normalizer\ReleaseResponseNormalizer::class,
+        
+        \FlowCatalyst\Generated\Model\ReportRequest::class => \FlowCatalyst\Generated\Normalizer\ReportRequestNormalizer::class,
+        
         \FlowCatalyst\Generated\Model\RequestDTO::class => \FlowCatalyst\Generated\Normalizer\RequestDTONormalizer::class,
         
         \FlowCatalyst\Generated\Model\RequestSummary::class => \FlowCatalyst\Generated\Normalizer\RequestSummaryNormalizer::class,
@@ -368,7 +474,19 @@ class JaneObjectNormalizer implements DenormalizerInterface, NormalizerInterface
         
         \FlowCatalyst\Generated\Model\RotateOAuthClientSecretResponse::class => \FlowCatalyst\Generated\Normalizer\RotateOAuthClientSecretResponseNormalizer::class,
         
+        \FlowCatalyst\Generated\Model\RouteState::class => \FlowCatalyst\Generated\Normalizer\RouteStateNormalizer::class,
+        
         \FlowCatalyst\Generated\Model\RouterConfig::class => \FlowCatalyst\Generated\Normalizer\RouterConfigNormalizer::class,
+        
+        \FlowCatalyst\Generated\Model\RuntimeIngestion::class => \FlowCatalyst\Generated\Normalizer\RuntimeIngestionNormalizer::class,
+        
+        \FlowCatalyst\Generated\Model\RuntimeKind::class => \FlowCatalyst\Generated\Normalizer\RuntimeKindNormalizer::class,
+        
+        \FlowCatalyst\Generated\Model\RuntimeTest::class => \FlowCatalyst\Generated\Normalizer\RuntimeTestNormalizer::class,
+        
+        \FlowCatalyst\Generated\Model\RuntimeTrace::class => \FlowCatalyst\Generated\Normalizer\RuntimeTraceNormalizer::class,
+        
+        \FlowCatalyst\Generated\Model\SaveIngestionVersionRequest::class => \FlowCatalyst\Generated\Normalizer\SaveIngestionVersionRequestNormalizer::class,
         
         \FlowCatalyst\Generated\Model\ScheduledJobInstanceLogResponse::class => \FlowCatalyst\Generated\Normalizer\ScheduledJobInstanceLogResponseNormalizer::class,
         
@@ -377,6 +495,10 @@ class JaneObjectNormalizer implements DenormalizerInterface, NormalizerInterface
         \FlowCatalyst\Generated\Model\ScheduledJobResponse::class => \FlowCatalyst\Generated\Normalizer\ScheduledJobResponseNormalizer::class,
         
         \FlowCatalyst\Generated\Model\SearchClientRequest::class => \FlowCatalyst\Generated\Normalizer\SearchClientRequestNormalizer::class,
+        
+        \FlowCatalyst\Generated\Model\SecretResponse::class => \FlowCatalyst\Generated\Normalizer\SecretResponseNormalizer::class,
+        
+        \FlowCatalyst\Generated\Model\SecretValue::class => \FlowCatalyst\Generated\Normalizer\SecretValueNormalizer::class,
         
         \FlowCatalyst\Generated\Model\SendPasswordResetInputBody::class => \FlowCatalyst\Generated\Normalizer\SendPasswordResetInputBodyNormalizer::class,
         
@@ -396,11 +518,19 @@ class JaneObjectNormalizer implements DenormalizerInterface, NormalizerInterface
         
         \FlowCatalyst\Generated\Model\SetApplicationAccessResponse::class => \FlowCatalyst\Generated\Normalizer\SetApplicationAccessResponseNormalizer::class,
         
+        \FlowCatalyst\Generated\Model\SetChange::class => \FlowCatalyst\Generated\Normalizer\SetChangeNormalizer::class,
+        
         \FlowCatalyst\Generated\Model\SetDeveloperCredentialResponse::class => \FlowCatalyst\Generated\Normalizer\SetDeveloperCredentialResponseNormalizer::class,
+        
+        \FlowCatalyst\Generated\Model\SetFile::class => \FlowCatalyst\Generated\Normalizer\SetFileNormalizer::class,
+        
+        \FlowCatalyst\Generated\Model\SetIngestionConfigRequest::class => \FlowCatalyst\Generated\Normalizer\SetIngestionConfigRequestNormalizer::class,
         
         \FlowCatalyst\Generated\Model\SetPropertyRequest::class => \FlowCatalyst\Generated\Normalizer\SetPropertyRequestNormalizer::class,
         
         \FlowCatalyst\Generated\Model\SpecVersionResponse::class => \FlowCatalyst\Generated\Normalizer\SpecVersionResponseNormalizer::class,
+        
+        \FlowCatalyst\Generated\Model\StateValue::class => \FlowCatalyst\Generated\Normalizer\StateValueNormalizer::class,
         
         \FlowCatalyst\Generated\Model\StatusChangeRequest::class => \FlowCatalyst\Generated\Normalizer\StatusChangeRequestNormalizer::class,
         
@@ -468,6 +598,12 @@ class JaneObjectNormalizer implements DenormalizerInterface, NormalizerInterface
         
         \FlowCatalyst\Generated\Model\SyncUsersResponse::class => \FlowCatalyst\Generated\Normalizer\SyncUsersResponseNormalizer::class,
         
+        \FlowCatalyst\Generated\Model\Target::class => \FlowCatalyst\Generated\Normalizer\TargetNormalizer::class,
+        
+        \FlowCatalyst\Generated\Model\TestAnswer::class => \FlowCatalyst\Generated\Normalizer\TestAnswerNormalizer::class,
+        
+        \FlowCatalyst\Generated\Model\TestIngestionRequest::class => \FlowCatalyst\Generated\Normalizer\TestIngestionRequestNormalizer::class,
+        
         \FlowCatalyst\Generated\Model\UpdateAnchorDomainRequest::class => \FlowCatalyst\Generated\Normalizer\UpdateAnchorDomainRequestNormalizer::class,
         
         \FlowCatalyst\Generated\Model\UpdateApplicationRequest::class => \FlowCatalyst\Generated\Normalizer\UpdateApplicationRequestNormalizer::class,
@@ -485,6 +621,8 @@ class JaneObjectNormalizer implements DenormalizerInterface, NormalizerInterface
         \FlowCatalyst\Generated\Model\UpdateEventTypeRequest::class => \FlowCatalyst\Generated\Normalizer\UpdateEventTypeRequestNormalizer::class,
         
         \FlowCatalyst\Generated\Model\UpdateIdentityProviderRequest::class => \FlowCatalyst\Generated\Normalizer\UpdateIdentityProviderRequestNormalizer::class,
+        
+        \FlowCatalyst\Generated\Model\UpdateIngestionRequest::class => \FlowCatalyst\Generated\Normalizer\UpdateIngestionRequestNormalizer::class,
         
         \FlowCatalyst\Generated\Model\UpdateMappingRequest::class => \FlowCatalyst\Generated\Normalizer\UpdateMappingRequestNormalizer::class,
         
@@ -548,256 +686,6 @@ class JaneObjectNormalizer implements DenormalizerInterface, NormalizerInterface
     }
     public function getSupportedTypes(?string $format = null): array
     {
-        return [
-            
-            \FlowCatalyst\Generated\Model\AddNoteRequest::class => false,
-            \FlowCatalyst\Generated\Model\AddOriginRequest::class => false,
-            \FlowCatalyst\Generated\Model\AddRoleRequest::class => false,
-            \FlowCatalyst\Generated\Model\AddSchemaRequest::class => false,
-            \FlowCatalyst\Generated\Model\AllowedOriginResponse::class => false,
-            \FlowCatalyst\Generated\Model\AnchorDomainListResponse::class => false,
-            \FlowCatalyst\Generated\Model\AnchorDomainResponse::class => false,
-            \FlowCatalyst\Generated\Model\AppDocsGroup::class => false,
-            \FlowCatalyst\Generated\Model\ApplicationAccessListResponse::class => false,
-            \FlowCatalyst\Generated\Model\ApplicationAccessResponse::class => false,
-            \FlowCatalyst\Generated\Model\ApplicationFilterListResponse::class => false,
-            \FlowCatalyst\Generated\Model\ApplicationListResponse::class => false,
-            \FlowCatalyst\Generated\Model\ApplicationLoginClientCredentials::class => false,
-            \FlowCatalyst\Generated\Model\ApplicationOAuthClientCredentials::class => false,
-            \FlowCatalyst\Generated\Model\ApplicationProvisionLoginClientResponse::class => false,
-            \FlowCatalyst\Generated\Model\ApplicationProvisionServiceAccountResponse::class => false,
-            \FlowCatalyst\Generated\Model\ApplicationResponse::class => false,
-            \FlowCatalyst\Generated\Model\ApplicationRolesResponse::class => false,
-            \FlowCatalyst\Generated\Model\ApplicationServiceAccountCredentials::class => false,
-            \FlowCatalyst\Generated\Model\AssignApplicationAccessRequest::class => false,
-            \FlowCatalyst\Generated\Model\AssignPrincipalRolesRequest::class => false,
-            \FlowCatalyst\Generated\Model\AssignRolesRequest::class => false,
-            \FlowCatalyst\Generated\Model\AssignUnassignedBody::class => false,
-            \FlowCatalyst\Generated\Model\AssignUnassignedResponse::class => false,
-            \FlowCatalyst\Generated\Model\AttachServiceAccountRequest::class => false,
-            \FlowCatalyst\Generated\Model\AttemptDTO::class => false,
-            \FlowCatalyst\Generated\Model\AuditLogApplicationIDsResponse::class => false,
-            \FlowCatalyst\Generated\Model\AuditLogClientIDsResponse::class => false,
-            \FlowCatalyst\Generated\Model\AuditLogEntityTypesResponse::class => false,
-            \FlowCatalyst\Generated\Model\AuditLogListResponse::class => false,
-            \FlowCatalyst\Generated\Model\AuditLogOperationsResponse::class => false,
-            \FlowCatalyst\Generated\Model\AuditLogResponse::class => false,
-            \FlowCatalyst\Generated\Model\AuthConfigListResponse::class => false,
-            \FlowCatalyst\Generated\Model\AuthConfigResponse::class => false,
-            \FlowCatalyst\Generated\Model\AuthenticateBeginRequest::class => false,
-            \FlowCatalyst\Generated\Model\AuthenticateBeginResponse::class => false,
-            \FlowCatalyst\Generated\Model\AuthenticateCompleteRequest::class => false,
-            \FlowCatalyst\Generated\Model\BatchEventItem::class => false,
-            \FlowCatalyst\Generated\Model\BatchRequest::class => false,
-            \FlowCatalyst\Generated\Model\BatchResponse::class => false,
-            \FlowCatalyst\Generated\Model\BatchResultItem::class => false,
-            \FlowCatalyst\Generated\Model\BulkImportRequest::class => false,
-            \FlowCatalyst\Generated\Model\BulkImportResponse::class => false,
-            \FlowCatalyst\Generated\Model\BulkImportResult::class => false,
-            \FlowCatalyst\Generated\Model\BulkImportUser::class => false,
-            \FlowCatalyst\Generated\Model\CheckEmailDomainResponse::class => false,
-            \FlowCatalyst\Generated\Model\ClientAccessGrantListResponse::class => false,
-            \FlowCatalyst\Generated\Model\ClientAccessGrantResponse::class => false,
-            \FlowCatalyst\Generated\Model\ClientApplicationResponse::class => false,
-            \FlowCatalyst\Generated\Model\ClientApplicationsResponse::class => false,
-            \FlowCatalyst\Generated\Model\ClientAssociationRequest::class => false,
-            \FlowCatalyst\Generated\Model\ClientConfigListResponse::class => false,
-            \FlowCatalyst\Generated\Model\ClientConfigResponse::class => false,
-            \FlowCatalyst\Generated\Model\ClientListResponse::class => false,
-            \FlowCatalyst\Generated\Model\ClientResponse::class => false,
-            \FlowCatalyst\Generated\Model\CompleteInstanceRequest::class => false,
-            \FlowCatalyst\Generated\Model\ConfigEntryDTO::class => false,
-            \FlowCatalyst\Generated\Model\ConfigListResponse::class => false,
-            \FlowCatalyst\Generated\Model\ConfigResponse::class => false,
-            \FlowCatalyst\Generated\Model\ConnectionListResponse::class => false,
-            \FlowCatalyst\Generated\Model\ConnectionResponse::class => false,
-            \FlowCatalyst\Generated\Model\ContextEntryDTO::class => false,
-            \FlowCatalyst\Generated\Model\CorsOriginListResponse::class => false,
-            \FlowCatalyst\Generated\Model\CreateAnchorDomainRequest::class => false,
-            \FlowCatalyst\Generated\Model\CreateApplicationRequest::class => false,
-            \FlowCatalyst\Generated\Model\CreateAuthConfigRequest::class => false,
-            \FlowCatalyst\Generated\Model\CreateClientRequest::class => false,
-            \FlowCatalyst\Generated\Model\CreateConnectionRequest::class => false,
-            \FlowCatalyst\Generated\Model\CreateDispatchPoolRequest::class => false,
-            \FlowCatalyst\Generated\Model\CreateEventRequest::class => false,
-            \FlowCatalyst\Generated\Model\CreateEventResponse::class => false,
-            \FlowCatalyst\Generated\Model\CreateEventTypeRequest::class => false,
-            \FlowCatalyst\Generated\Model\CreateIdentityProviderRequest::class => false,
-            \FlowCatalyst\Generated\Model\CreateIdpRoleMappingRequest::class => false,
-            \FlowCatalyst\Generated\Model\CreateMappingRequest::class => false,
-            \FlowCatalyst\Generated\Model\CreateOAuthClientRequest::class => false,
-            \FlowCatalyst\Generated\Model\CreateOAuthClientResponse::class => false,
-            \FlowCatalyst\Generated\Model\CreatePortalAppRequest::class => false,
-            \FlowCatalyst\Generated\Model\CreatePortalAppResponse::class => false,
-            \FlowCatalyst\Generated\Model\CreatePrincipalRequest::class => false,
-            \FlowCatalyst\Generated\Model\CreatePrincipalResponse::class => false,
-            \FlowCatalyst\Generated\Model\CreateProcessRequest::class => false,
-            \FlowCatalyst\Generated\Model\CreateRoleRequest::class => false,
-            \FlowCatalyst\Generated\Model\CreateScheduledJobRequest::class => false,
-            \FlowCatalyst\Generated\Model\CreateServiceAccountRequest::class => false,
-            \FlowCatalyst\Generated\Model\CreateServiceAccountResponse::class => false,
-            \FlowCatalyst\Generated\Model\CreateSubscriptionRequest::class => false,
-            \FlowCatalyst\Generated\Model\CreateUserRequest::class => false,
-            \FlowCatalyst\Generated\Model\CreatedEvent::class => false,
-            \FlowCatalyst\Generated\Model\CreatedResponse::class => false,
-            \FlowCatalyst\Generated\Model\DeliveryPlan::class => false,
-            \FlowCatalyst\Generated\Model\DeveloperUserListResponse::class => false,
-            \FlowCatalyst\Generated\Model\DispatchJobFilterOptionsResponse::class => false,
-            \FlowCatalyst\Generated\Model\DispatchJobRead::class => false,
-            \FlowCatalyst\Generated\Model\DispatchJobResponse::class => false,
-            \FlowCatalyst\Generated\Model\DispatchPoolListResponse::class => false,
-            \FlowCatalyst\Generated\Model\DispatchPoolResponse::class => false,
-            \FlowCatalyst\Generated\Model\DocListResponse::class => false,
-            \FlowCatalyst\Generated\Model\DocResponse::class => false,
-            \FlowCatalyst\Generated\Model\DocSummary::class => false,
-            \FlowCatalyst\Generated\Model\ErrorModel::class => false,
-            \FlowCatalyst\Generated\Model\EventFilterOption::class => false,
-            \FlowCatalyst\Generated\Model\EventFilterOptionsResponse::class => false,
-            \FlowCatalyst\Generated\Model\EventRead::class => false,
-            \FlowCatalyst\Generated\Model\EventResponse::class => false,
-            \FlowCatalyst\Generated\Model\EventTypeBindingDTO::class => false,
-            \FlowCatalyst\Generated\Model\EventTypeListResponse::class => false,
-            \FlowCatalyst\Generated\Model\EventTypeResponse::class => false,
-            \FlowCatalyst\Generated\Model\FireNowRequest::class => false,
-            \FlowCatalyst\Generated\Model\FireNowResponse::class => false,
-            \FlowCatalyst\Generated\Model\GrantClientAccessRequest::class => false,
-            \FlowCatalyst\Generated\Model\GrantPermissionRequest::class => false,
-            \FlowCatalyst\Generated\Model\IdentityProviderListResponse::class => false,
-            \FlowCatalyst\Generated\Model\IdentityProviderResponse::class => false,
-            \FlowCatalyst\Generated\Model\IdpRoleMappingListResponse::class => false,
-            \FlowCatalyst\Generated\Model\IdpRoleMappingResponse::class => false,
-            \FlowCatalyst\Generated\Model\LinkedOAuthClient::class => false,
-            \FlowCatalyst\Generated\Model\ListOutputBody::class => false,
-            \FlowCatalyst\Generated\Model\LoginAttemptListResponse::class => false,
-            \FlowCatalyst\Generated\Model\LoginAttemptResponse::class => false,
-            \FlowCatalyst\Generated\Model\MappingListResponse::class => false,
-            \FlowCatalyst\Generated\Model\MappingResponse::class => false,
-            \FlowCatalyst\Generated\Model\MetadataDTO::class => false,
-            \FlowCatalyst\Generated\Model\MoveProviderRequest::class => false,
-            \FlowCatalyst\Generated\Model\MoveProviderResponse::class => false,
-            \FlowCatalyst\Generated\Model\NoteResponse::class => false,
-            \FlowCatalyst\Generated\Model\OAuthClientApplicationRef::class => false,
-            \FlowCatalyst\Generated\Model\OAuthClientListResponse::class => false,
-            \FlowCatalyst\Generated\Model\OAuthClientResponse::class => false,
-            \FlowCatalyst\Generated\Model\OffsetPageScheduledJobInstanceResponse::class => false,
-            \FlowCatalyst\Generated\Model\OffsetPageScheduledJobResponse::class => false,
-            \FlowCatalyst\Generated\Model\PermissionListResponse::class => false,
-            \FlowCatalyst\Generated\Model\PermissionResponse::class => false,
-            \FlowCatalyst\Generated\Model\PoolConfig::class => false,
-            \FlowCatalyst\Generated\Model\PortalAppListResponse::class => false,
-            \FlowCatalyst\Generated\Model\PortalAppResponse::class => false,
-            \FlowCatalyst\Generated\Model\PortalUserAppGrantBody::class => false,
-            \FlowCatalyst\Generated\Model\PortalUserAppRef::class => false,
-            \FlowCatalyst\Generated\Model\PortalUserClientBody::class => false,
-            \FlowCatalyst\Generated\Model\PortalUserListItem::class => false,
-            \FlowCatalyst\Generated\Model\PortalUserListResponse::class => false,
-            \FlowCatalyst\Generated\Model\PortalUserRequest::class => false,
-            \FlowCatalyst\Generated\Model\PortalUserResponse::class => false,
-            \FlowCatalyst\Generated\Model\PrincipalAvailableApplication::class => false,
-            \FlowCatalyst\Generated\Model\PrincipalAvailableApplicationsResponse::class => false,
-            \FlowCatalyst\Generated\Model\PrincipalListResponse::class => false,
-            \FlowCatalyst\Generated\Model\PrincipalResponse::class => false,
-            \FlowCatalyst\Generated\Model\PrincipalRoleAssignmentDTO::class => false,
-            \FlowCatalyst\Generated\Model\PrincipalRoleListResponse::class => false,
-            \FlowCatalyst\Generated\Model\PrincipalVersionResponse::class => false,
-            \FlowCatalyst\Generated\Model\ProcessListResponse::class => false,
-            \FlowCatalyst\Generated\Model\ProcessResponse::class => false,
-            \FlowCatalyst\Generated\Model\ProvisionLoginClientRequest::class => false,
-            \FlowCatalyst\Generated\Model\PublicAllowedResponse::class => false,
-            \FlowCatalyst\Generated\Model\QueueConfig::class => false,
-            \FlowCatalyst\Generated\Model\RawDispatchJobResponse::class => false,
-            \FlowCatalyst\Generated\Model\RawEventResponse::class => false,
-            \FlowCatalyst\Generated\Model\RegenerateAuthTokenResponse::class => false,
-            \FlowCatalyst\Generated\Model\RegenerateSigningSecretResponse::class => false,
-            \FlowCatalyst\Generated\Model\RegisterBeginRequest::class => false,
-            \FlowCatalyst\Generated\Model\RegisterBeginResponse::class => false,
-            \FlowCatalyst\Generated\Model\RegisterCompleteRequest::class => false,
-            \FlowCatalyst\Generated\Model\RegisterCompleteResponse::class => false,
-            \FlowCatalyst\Generated\Model\RequestDTO::class => false,
-            \FlowCatalyst\Generated\Model\RequestSummary::class => false,
-            \FlowCatalyst\Generated\Model\RequeueRequest::class => false,
-            \FlowCatalyst\Generated\Model\RequeueResponse::class => false,
-            \FlowCatalyst\Generated\Model\ResetPasswordRequest::class => false,
-            \FlowCatalyst\Generated\Model\RoleAssignmentDTO::class => false,
-            \FlowCatalyst\Generated\Model\RoleListResponse::class => false,
-            \FlowCatalyst\Generated\Model\RolePermissionListResponse::class => false,
-            \FlowCatalyst\Generated\Model\RoleResponse::class => false,
-            \FlowCatalyst\Generated\Model\RolesAssignedResponse::class => false,
-            \FlowCatalyst\Generated\Model\RotateOAuthClientSecretRequest::class => false,
-            \FlowCatalyst\Generated\Model\RotateOAuthClientSecretResponse::class => false,
-            \FlowCatalyst\Generated\Model\RouterConfig::class => false,
-            \FlowCatalyst\Generated\Model\ScheduledJobInstanceLogResponse::class => false,
-            \FlowCatalyst\Generated\Model\ScheduledJobInstanceResponse::class => false,
-            \FlowCatalyst\Generated\Model\ScheduledJobResponse::class => false,
-            \FlowCatalyst\Generated\Model\SearchClientRequest::class => false,
-            \FlowCatalyst\Generated\Model\SendPasswordResetInputBody::class => false,
-            \FlowCatalyst\Generated\Model\ServiceAccountListResponse::class => false,
-            \FlowCatalyst\Generated\Model\ServiceAccountOAuthSecrets::class => false,
-            \FlowCatalyst\Generated\Model\ServiceAccountResponse::class => false,
-            \FlowCatalyst\Generated\Model\ServiceAccountRoleListResponse::class => false,
-            \FlowCatalyst\Generated\Model\ServiceAccountRolesAssignedResponse::class => false,
-            \FlowCatalyst\Generated\Model\ServiceAccountTokenResponse::class => false,
-            \FlowCatalyst\Generated\Model\ServiceAccountWebhookSecrets::class => false,
-            \FlowCatalyst\Generated\Model\SetApplicationAccessResponse::class => false,
-            \FlowCatalyst\Generated\Model\SetDeveloperCredentialResponse::class => false,
-            \FlowCatalyst\Generated\Model\SetPropertyRequest::class => false,
-            \FlowCatalyst\Generated\Model\SpecVersionResponse::class => false,
-            \FlowCatalyst\Generated\Model\StatusChangeRequest::class => false,
-            \FlowCatalyst\Generated\Model\StatusChangeResponse::class => false,
-            \FlowCatalyst\Generated\Model\SubscriptionListResponse::class => false,
-            \FlowCatalyst\Generated\Model\SubscriptionResponse::class => false,
-            \FlowCatalyst\Generated\Model\SuccessResponse::class => false,
-            \FlowCatalyst\Generated\Model\SuspendClientRequest::class => false,
-            \FlowCatalyst\Generated\Model\SyncConnectionInputRequest::class => false,
-            \FlowCatalyst\Generated\Model\SyncConnectionsRequest::class => false,
-            \FlowCatalyst\Generated\Model\SyncDispatchPoolInputRequest::class => false,
-            \FlowCatalyst\Generated\Model\SyncDispatchPoolsRequest::class => false,
-            \FlowCatalyst\Generated\Model\SyncDocInputRequest::class => false,
-            \FlowCatalyst\Generated\Model\SyncDocsRequest::class => false,
-            \FlowCatalyst\Generated\Model\SyncEventTypeInputRequest::class => false,
-            \FlowCatalyst\Generated\Model\SyncEventTypesRequest::class => false,
-            \FlowCatalyst\Generated\Model\SyncOpenApiSpecResponse::class => false,
-            \FlowCatalyst\Generated\Model\SyncOpenapiRequest::class => false,
-            \FlowCatalyst\Generated\Model\SyncPrincipalInputRequest::class => false,
-            \FlowCatalyst\Generated\Model\SyncPrincipalsRequest::class => false,
-            \FlowCatalyst\Generated\Model\SyncProcessInputRequest::class => false,
-            \FlowCatalyst\Generated\Model\SyncProcessesByBodyRequest::class => false,
-            \FlowCatalyst\Generated\Model\SyncProcessesRequest::class => false,
-            \FlowCatalyst\Generated\Model\SyncResultResponse::class => false,
-            \FlowCatalyst\Generated\Model\SyncRoleInputRequest::class => false,
-            \FlowCatalyst\Generated\Model\SyncRolesRequest::class => false,
-            \FlowCatalyst\Generated\Model\SyncScheduledJobInputRequest::class => false,
-            \FlowCatalyst\Generated\Model\SyncScheduledJobsRequest::class => false,
-            \FlowCatalyst\Generated\Model\SyncScheduledJobsResultResponse::class => false,
-            \FlowCatalyst\Generated\Model\SyncSubscriptionEventTypeRequest::class => false,
-            \FlowCatalyst\Generated\Model\SyncSubscriptionInputRequest::class => false,
-            \FlowCatalyst\Generated\Model\SyncSubscriptionsRequest::class => false,
-            \FlowCatalyst\Generated\Model\SyncUserInput::class => false,
-            \FlowCatalyst\Generated\Model\SyncUsersRequest::class => false,
-            \FlowCatalyst\Generated\Model\SyncUsersResponse::class => false,
-            \FlowCatalyst\Generated\Model\UpdateAnchorDomainRequest::class => false,
-            \FlowCatalyst\Generated\Model\UpdateApplicationRequest::class => false,
-            \FlowCatalyst\Generated\Model\UpdateAuthConfigRequest::class => false,
-            \FlowCatalyst\Generated\Model\UpdateClientApplicationsRequest::class => false,
-            \FlowCatalyst\Generated\Model\UpdateClientRequest::class => false,
-            \FlowCatalyst\Generated\Model\UpdateConnectionRequest::class => false,
-            \FlowCatalyst\Generated\Model\UpdateDispatchPoolRequest::class => false,
-            \FlowCatalyst\Generated\Model\UpdateEventTypeRequest::class => false,
-            \FlowCatalyst\Generated\Model\UpdateIdentityProviderRequest::class => false,
-            \FlowCatalyst\Generated\Model\UpdateMappingRequest::class => false,
-            \FlowCatalyst\Generated\Model\UpdateOAuthClientRequest::class => false,
-            \FlowCatalyst\Generated\Model\UpdatePortalAppRequest::class => false,
-            \FlowCatalyst\Generated\Model\UpdatePrincipalRequest::class => false,
-            \FlowCatalyst\Generated\Model\UpdateProcessRequest::class => false,
-            \FlowCatalyst\Generated\Model\UpdateRoleRequest::class => false,
-            \FlowCatalyst\Generated\Model\UpdateScheduledJobRequest::class => false,
-            \FlowCatalyst\Generated\Model\UpdateServiceAccountRequest::class => false,
-            \FlowCatalyst\Generated\Model\UpdateSubscriptionRequest::class => false,
-            \FlowCatalyst\Generated\Model\WebauthnAuthenticateCompleteResponse::class => false,
-            \FlowCatalyst\Generated\Model\WebauthnCredentialSummary::class => false,
-            \FlowCatalyst\Generated\Model\WebhookCredentialsDTO::class => false,
-            \FlowCatalyst\Generated\Model\WriteInstanceLogRequest::class => false,
-            \Jane\Component\JsonSchemaRuntime\Reference::class => false,
-        ];
+        return array_combine(array_keys($this->normalizers), array_fill(0, count($this->normalizers), false));
     }
 }

@@ -85,6 +85,8 @@ class RawDispatchJobResponse
      */
     protected $payloadContentType;
     /**
+     * The payload's length in bytes, whether it is held in the database or in the payload store
+     *
      * @var int|null
      */
     protected $payloadLength;
@@ -461,6 +463,8 @@ class RawDispatchJobResponse
         return $this;
     }
     /**
+     * The payload's length in bytes, whether it is held in the database or in the payload store
+     *
      * @return int|null
      */
     public function getPayloadLength(): ?int
@@ -468,6 +472,8 @@ class RawDispatchJobResponse
         return $this->payloadLength;
     }
     /**
+     * The payload's length in bytes, whether it is held in the database or in the payload store
+     *
      * @param int|null $payloadLength
      *
      * @return self

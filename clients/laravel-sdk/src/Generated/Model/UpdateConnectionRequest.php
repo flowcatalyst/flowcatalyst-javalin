@@ -2,8 +2,11 @@
 
 namespace FlowCatalyst\Generated\Model;
 
-class UpdateConnectionRequest extends \ArrayObject
+use FlowCatalyst\Generated\Runtime\AdditionalAndPatternProperties;
+use FlowCatalyst\Generated\Runtime\AdditionalPropertiesInterface;
+class UpdateConnectionRequest implements AdditionalPropertiesInterface
 {
+    use AdditionalAndPatternProperties;
     /**
      * @var array
      */
@@ -34,6 +37,10 @@ class UpdateConnectionRequest extends \ArrayObject
      * @var string|null
      */
     protected $name;
+    /**
+     * @var string|null
+     */
+    protected $serviceAccountId;
     /**
      * @var string|null
      */
@@ -135,6 +142,24 @@ class UpdateConnectionRequest extends \ArrayObject
     /**
      * @return string|null
      */
+    public function getServiceAccountId(): ?string
+    {
+        return $this->serviceAccountId;
+    }
+    /**
+     * @param string|null $serviceAccountId
+     *
+     * @return self
+     */
+    public function setServiceAccountId(?string $serviceAccountId): self
+    {
+        $this->initialized['serviceAccountId'] = true;
+        $this->serviceAccountId = $serviceAccountId;
+        return $this;
+    }
+    /**
+     * @return string|null
+     */
     public function getStatus(): ?string
     {
         return $this->status;
@@ -149,5 +174,9 @@ class UpdateConnectionRequest extends \ArrayObject
         $this->initialized['status'] = true;
         $this->status = $status;
         return $this;
+    }
+    public function definedProperties(): array
+    {
+        return ['dollarSchema' => ['$schema', 'getDollarSchema', 'setDollarSchema'], 'applicationCode' => ['applicationCode', 'getApplicationCode', 'setApplicationCode'], 'description' => ['description', 'getDescription', 'setDescription'], 'externalId' => ['externalId', 'getExternalId', 'setExternalId'], 'name' => ['name', 'getName', 'setName'], 'serviceAccountId' => ['serviceAccountId', 'getServiceAccountId', 'setServiceAccountId'], 'status' => ['status', 'getStatus', 'setStatus']];
     }
 }
