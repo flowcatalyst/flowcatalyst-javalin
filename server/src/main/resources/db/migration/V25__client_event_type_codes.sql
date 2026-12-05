@@ -59,4 +59,4 @@ UPDATE msg_event_type_spec_versions sv
        ) AS s(code, old_schema, new_schema)
  WHERE et.id = sv.event_type_id
    AND et.code = s.code
-   AND sv.schema_content = s.old_schema::jsonb;
+   AND sv.schema_content::jsonb = s.old_schema::jsonb;

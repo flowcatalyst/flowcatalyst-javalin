@@ -70,5 +70,5 @@ UPDATE msg_event_type_spec_versions sv
  WHERE et.id = sv.event_type_id
    AND et.code = 'platform:iam:application:deleted'
    AND sv.version = '1.0'
-   AND sv.schema_content = '{"$schema":"http://json-schema.org/draft-07/schema#","additionalProperties":false,"properties":{"applicationId":{"type":"string"},"code":{"type":"string"}},"required":["applicationId","code"],"type":"object"}'::jsonb;
+   AND sv.schema_content::jsonb = '{"$schema":"http://json-schema.org/draft-07/schema#","additionalProperties":false,"properties":{"applicationId":{"type":"string"},"code":{"type":"string"}},"required":["applicationId","code"],"type":"object"}'::jsonb;
 

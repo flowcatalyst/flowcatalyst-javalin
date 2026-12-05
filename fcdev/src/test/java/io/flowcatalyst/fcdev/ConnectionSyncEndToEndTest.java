@@ -169,7 +169,7 @@ class ConnectionSyncEndToEndTest {
     private String applicationId;
     private String oauthClientId;
     private String oauthClientSecret;
-    private String serviceAccountPrincipalId;
+    private String serviceAccountId;
 
     private void seedApplicationClientAndServiceAccount(Optional<Encryption> encryption) {
         var applications = new ApplicationRepository(pool);
@@ -194,7 +194,9 @@ class ConnectionSyncEndToEndTest {
                 .run(uow, new ProvisionServiceAccountCommand(applicationId), ec));
         oauthClientId = provisioned.oauthClientClientId();
         oauthClientSecret = provisioned.oauthClientSecret();
-        serviceAccountPrincipalId = provisioned.principalId();
+        // SyncConnections stores the service account's own id (sac_…), not its
+        // linked principal id (prn_…) — Go F17.
+        serviceAccountId = serviceAccounts.findByIdOrServicePrincipalId(provisioned.principalId()).orElseThrow().id();
 
         // A bare tnt_clients row — client CRUD is not this test's business,
         // same shorthand SdkSyncApiTest uses.
@@ -251,7 +253,7 @@ class ConnectionSyncEndToEndTest {
         assertThat(connRow.get(MSG_CONNECTIONS.APPLICATION_CODE)).isEqualTo(APP_CODE);
         assertThat(connRow.get(MSG_CONNECTIONS.CLIENT_ID)).as("global — not client-scoped").isNull();
         assertThat(connRow.get(MSG_CONNECTIONS.SERVICE_ACCOUNT_ID)).as("the application's own provisioned service account")
-                .isEqualTo(serviceAccountPrincipalId);
+                .isEqualTo(serviceAccountId);
         connectionId = connRow.get(MSG_CONNECTIONS.ID);
 
         Record subRow = db.select(MSG_SUBSCRIPTIONS.CLIENT_ID, MSG_SUBSCRIPTIONS.CONNECTION_ID)
