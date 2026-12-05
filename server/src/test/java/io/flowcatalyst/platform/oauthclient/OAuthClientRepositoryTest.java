@@ -18,6 +18,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
@@ -25,6 +26,7 @@ import java.util.UUID;
 import static io.flowcatalyst.db.generated.Tables.OAUTH_CLIENTS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.within;
 
 /// `OAuthClientRepository` against embedded Postgres (spec `auth-core.md`
 /// §3.6): the full round trip of every column and all five junctions, the
@@ -95,7 +97,7 @@ class OAuthClientRepositoryTest {
         assertThat(stored.principalId()).isNull();
         assertThat(stored.portalClientId()).isNull();
         assertThat(stored.apiAccess()).isTrue();
-        assertThat(stored.createdAt()).isEqualTo(rotated.createdAt());
+        assertThat(stored.createdAt()).isCloseTo(rotated.createdAt(), within(1, ChronoUnit.MICROS));
 
         // findByClientId resolves the same row.
         assertThat(repo.findByClientId(rotated.clientId())).contains(stored);

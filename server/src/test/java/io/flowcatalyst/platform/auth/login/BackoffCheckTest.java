@@ -16,6 +16,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
@@ -147,7 +148,7 @@ class BackoffCheckTest {
     void retryAfterIsHonestAndDeniedAttemptsDoNotExtendTheLock() {
         var policy = new BackoffPolicy(1000, 2, 300, 600, 5, 900); // no pair delay; ceiling 5; lock 15 min > window 10 min
         var check = new BackoffCheck(REPO, policy);
-        Instant now = Instant.now();
+        Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
         Instant fifth = now.minusSeconds(10);
         for (int i = 0; i < 5; i++) {
             failureAt(ID, fifth.minusSeconds(60L * (4 - i))); // the fifth (most recent) is 10 s ago
@@ -173,7 +174,7 @@ class BackoffCheckTest {
         String id = "backoff-success-" + UUID.randomUUID().toString().substring(0, 6) + "@example.com";
         var policy = new BackoffPolicy(1000, 2, 300, 600, 3, 900);
         var check = new BackoffCheck(REPO, policy);
-        Instant now = Instant.now();
+        Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
         failureAt(id, now.minusSeconds(30));
         failureAt(id, now.minusSeconds(20));
         failureAt(id, now.minusSeconds(15));

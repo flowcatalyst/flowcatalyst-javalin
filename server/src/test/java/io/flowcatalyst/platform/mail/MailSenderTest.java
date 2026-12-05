@@ -10,6 +10,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -59,7 +60,7 @@ class MailSenderTest {
     @Timeout(15)
     void aFailingTransportAdvancesNextAttemptAtByTheLadder() throws Exception {
         var repo = new MailOutboxRepository(DS);
-        ManualClock clock = new ManualClock(Instant.now());
+        ManualClock clock = new ManualClock(Instant.now().truncatedTo(ChronoUnit.MICROS));
         String to = unique();
         String id = repo.insertPending(new Mail(to, "s", "<p>h</p>"), clock.instant());
 
@@ -91,7 +92,7 @@ class MailSenderTest {
     @Timeout(30)
     void afterSixFailuresTheRowIsDeadAndNoLongerClaimed() throws Exception {
         var repo = new MailOutboxRepository(DS);
-        ManualClock clock = new ManualClock(Instant.now());
+        ManualClock clock = new ManualClock(Instant.now().truncatedTo(ChronoUnit.MICROS));
         String to = unique();
         String id = repo.insertPending(new Mail(to, "s", "<p>h</p>"), clock.instant());
 

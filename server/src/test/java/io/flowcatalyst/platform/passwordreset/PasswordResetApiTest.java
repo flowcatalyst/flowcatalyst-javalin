@@ -73,6 +73,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -478,7 +479,7 @@ class PasswordResetApiTest {
     void anExpiredTokenBurnsTheSubjectsTokens() {
         String email = "expired-" + RUN + "@example.com";
         String pid = user(email, PasswordHash.hash(OLD_PASSWORD), null);
-        Instant t0 = Instant.now();
+        Instant t0 = Instant.now().truncatedTo(ChronoUnit.MICROS);
         CLOCK.set(t0);
         SENT.clear();
         http.post("/auth/password-reset/request", Json.write(Map.of("email", email)));
