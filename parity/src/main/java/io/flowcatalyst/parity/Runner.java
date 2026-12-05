@@ -150,10 +150,11 @@ public final class Runner {
         if (options == null) {
             throw new IllegalStateException("authenticator step '" + step.id() + "' has no prior response to act on");
         }
+        String webauthnOrigin = baseUrl.replace("://127.0.0.1", "://localhost");
         try {
             return switch (step.authenticator()) {
-                case "register" -> authenticator.register(options, baseUrl);
-                case "assert" -> authenticator.assertion(options, baseUrl, vars.resolve("admin.id"));
+                case "register" -> authenticator.register(options, webauthnOrigin);
+                case "assert" -> authenticator.assertion(options, webauthnOrigin, vars.resolve("admin.id"));
                 default -> throw new IllegalArgumentException("unknown authenticator step: " + step.authenticator());
             };
         } catch (RuntimeException e) {

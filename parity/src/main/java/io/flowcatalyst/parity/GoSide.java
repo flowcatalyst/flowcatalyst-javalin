@@ -60,7 +60,7 @@ public final class GoSide implements Side {
         merged.put("FC_METRICS_PORT", "0");
         merged.put("FC_JWT_ISSUER", baseUrl);
         merged.put("FC_EXTERNAL_BASE_URL", baseUrl);
-        merged.put("FC_WEBAUTHN_ORIGINS", baseUrl);
+        merged.put("FC_WEBAUTHN_ORIGINS", "http://localhost:" + port);
 
         ProcessBuilder pb = new ProcessBuilder(fcServerBinary.toString())
                 .redirectErrorStream(true)
