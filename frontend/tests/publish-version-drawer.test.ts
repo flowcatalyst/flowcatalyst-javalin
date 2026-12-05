@@ -68,8 +68,10 @@ function setFile(input: HTMLInputElement, file: File) {
  * to observe the upload call that follows the sha256 hashing step.
  */
 async function settle() {
-	await flushPromises();
-	await new Promise((resolve) => setTimeout(resolve, 0));
+	for (let i = 0; i < 3; i++) {
+		await flushPromises();
+		await new Promise((resolve) => setTimeout(resolve, 10));
+	}
 	await flushPromises();
 }
 

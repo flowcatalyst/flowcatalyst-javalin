@@ -152,7 +152,7 @@ jobs:
   native:
     name: native-image (${{ matrix.binary }}, ${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 70
     strategy:
       fail-fast: false
       matrix:
@@ -216,6 +216,9 @@ jobs:
     name: Go/Java parity corpus
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    # The Java platform port is paused (docs/go-mirror/2026-11-22-pause-and-decisions.md);
+    # keep running the corpus against Go main and uploading the report as advisory.
+    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - name: Check out the Go reference (read-only)
